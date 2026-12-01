@@ -27,7 +27,12 @@ const offerInstall = (page: Page) =>
   });
 
 // a phone in portrait, in French (the longest label), where the full screen button shows too
-test.use({ locale: 'fr-FR', hasTouch: true, isMobile: true, viewport: { width: 360, height: 740 } });
+test.use({
+  locale: 'fr-FR',
+  hasTouch: true,
+  isMobile: true,
+  viewport: { width: 360, height: 740 },
+});
 
 test("the menu's Install button: only on the browser's offer, opens its box once", async ({
   page,

@@ -8,7 +8,13 @@ import { goToLevel } from './select';
 const levelsDir = fileURLToPath(new URL('../../../levels', import.meta.url));
 const levels = loadPack(levelsDir).levels;
 
-type Ambience = { rock: number; torchlight: boolean; dust: boolean; vignette: boolean; tint: string | null };
+type Ambience = {
+  rock: number;
+  torchlight: boolean;
+  dust: boolean;
+  vignette: boolean;
+  tint: string | null;
+};
 type Layout = { scale: number; x: number; y: number; width: number; height: number };
 type Pc = {
   scene?: string;
