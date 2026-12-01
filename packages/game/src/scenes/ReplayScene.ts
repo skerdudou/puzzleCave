@@ -1,5 +1,12 @@
 import Phaser from 'phaser';
-import { Session, initialState, type Dir, type LevelData, type Mode } from '@puzzlecave/core';
+import {
+  Session,
+  initialState,
+  normalizeMoves,
+  type Dir,
+  type LevelData,
+  type Mode,
+} from '@puzzlecave/core';
 import { app } from '../app';
 import { setDebug } from '../debug';
 import { ellipsize } from '../format';
@@ -118,9 +125,12 @@ export class ReplayScene extends Phaser.Scene {
   }
 
   init(data: ReplaySceneData): void {
-    this.info = data;
     this.level = levelById(data.levelId);
-    this.playback = new Playback(data.moves.length);
+    // a replay holds only the moves that moved the player: one imported as text may hold refused
+    // ones too (it is not checked against the level), dropped here under its own rules
+    const moves = normalizeMoves(this.level, data.moves, data.mode ?? 'normal').moves;
+    this.info = { ...data, moves };
+    this.playback = new Playback(moves.length);
     this.hud = [];
     this.shown = 0;
     this.seeking = null;

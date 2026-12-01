@@ -1,5 +1,17 @@
 import Phaser from 'phaser';
-import type { GameEvent, GameState, ObjKind, Pos, Terrain } from '@puzzlecave/core';
+import { DELTA } from '@puzzlecave/core';
+import type { BumpKind, Dir, GameEvent, GameState, ObjKind, Pos, Terrain } from '@puzzlecave/core';
+import {
+  BUMP_BACK_MS,
+  BUMP_OUT_MS,
+  BUMP_PX,
+  CHOC_MS,
+  PEBBLES_MS,
+  chocPixels,
+  contactPoint,
+  pebbles,
+  recoil,
+} from './bumpFx';
 import { shoreAt, shoreTexture } from './shore';
 import { SUNK_STEPS, WATERLINE, shownTerrain, sunkCells, sunkKey } from './sunk';
 import { SMOOTH_FACTOR, SPRITE_PAD, addPixels, smoothKey, texturePixels } from './smoothing';
@@ -55,6 +67,11 @@ const SPLASH_MS = 480;
 const RIPPLE_MS = 750;
 const DROP_COLOR = 0xb4b9ff;
 const RING_COLOR = 0x6c72d6;
+/** A bump's pebbles (the gravel's own greys) and choc. */
+const PEBBLE_LIGHT = 0x5c7678;
+const PEBBLE_MID = 0x4e5964;
+const PEBBLE_DARK = 0x312e3d;
+const CHOC_COLOR = 0xc9ccd6;
 /** A splash's drops (the same each time): where they start, how they fly (art px per ms). */
 const DROPS = Array.from({ length: 7 }, (_, n) => {
   const a = Math.sin((n + 1) * 12.9898) * 43758.5453;
@@ -107,6 +124,8 @@ export class BoardView {
   private sunkLayer: Phaser.GameObjects.Container | null = null;
   /** the splashes and ripples, over the sunk barrels */
   private fxLayer: Phaser.GameObjects.Container | null = null;
+  /** the effects drawn over the things (a bump's choc) */
+  private topFxLayer: Phaser.GameObjects.Container | null = null;
   /** the effects running (a splash, a ripple, a barrel stepped on): stopped with the things */
   private fx: { stop: () => void }[] = [];
   /** the sunk barrel's art (which of its pixels hide the water under a ripple) */
@@ -240,6 +259,8 @@ export class BoardView {
     this.player.setFlipX(state.facing === 'left');
     if (state.status === 'drowned') this.player.setAlpha(0.4);
     items.add(this.player);
+    this.topFxLayer = this.scene.add.container(0, 0);
+    items.add(this.topFxLayer);
     this.report();
   }
 
@@ -418,6 +439,74 @@ export class BoardView {
     this.ripple(i, 200, 0.7);
   }
 
+  /**
+   * A refused move (`kind`, from bumpOf): the hero, and the barrel he pushed, give BUMP_PX toward
+   * the obstacle and come back; at the contact, pebbles out of gravel or a choc (the hero alone:
+   * none). The recoil is pending like a slide: the next move finishes it at once, never waits.
+   */
+  bump(state: GameState, dir: Dir, kind: BumpKind): void {
+    this.finishAll();
+    const d = DELTA[dir];
+    const dest = { x: state.player.x + d.x, y: state.player.y + d.y };
+    const moving: [Phaser.GameObjects.Image, Pos][] = [[this.player, state.player]];
+    const barrel = kind === 'hero' ? null : (this.objects[this.at(dest)] ?? null);
+    if (barrel) moving.push([barrel, dest]);
+    const place = (r: number) => {
+      for (const [img, cell] of moving)
+        if (img.active)
+          img.setPosition(cell.x * TILE + d.x * BUMP_PX * r, cell.y * TILE + d.y * BUMP_PX * r);
+    };
+    const entry: Pending = { stop: () => {}, finish: () => place(0), done: false };
+    const total = BUMP_OUT_MS + BUMP_BACK_MS;
+    const tween = this.scene.tweens.addCounter({
+      from: 0,
+      to: total,
+      duration: total,
+      onUpdate: (tw) => {
+        if (!entry.done) place(recoil(tw.getValue() ?? 0));
+      },
+      onComplete: () => {
+        if (entry.done) return;
+        entry.done = true;
+        place(0);
+      },
+    });
+    entry.stop = () => tween.stop();
+    this.pending.push(entry);
+    if (kind === 'hero') return;
+    const c = contactPoint(dest, dir);
+    if (kind === 'gravel') {
+      this.effect(BUMP_OUT_MS, PEBBLES_MS, (g, t) => {
+        for (const p of pebbles(dir, t)) {
+          const x = Math.round(c.x + p.x);
+          const y = Math.round(c.y + p.y);
+          const top = y - p.z;
+          if (p.z > 0) g.fillStyle(PEBBLE_DARK, p.alpha).fillRect(x, y + 1, 2, 1);
+          g.fillStyle(PEBBLE_LIGHT, p.alpha).fillRect(x, top - 1, 1, 1);
+          g.fillStyle(PEBBLE_MID, p.alpha)
+            .fillRect(x + 1, top - 1, 1, 1)
+            .fillRect(x, top, 1, 1);
+          g.fillStyle(PEBBLE_DARK, p.alpha).fillRect(x + 1, top, 1, 1);
+        }
+      });
+      return;
+    }
+    this.effect(
+      BUMP_OUT_MS,
+      CHOC_MS,
+      (g, t) => {
+        for (const p of chocPixels(dir, t))
+          g.fillStyle(CHOC_COLOR, p.alpha).fillRect(
+            Math.round(c.x + p.x),
+            Math.round(c.y + p.y),
+            1,
+            1,
+          );
+      },
+      this.topFxLayer,
+    );
+  }
+
   /** The player stepping onto the sunk barrel at cell `i`: it gives 1 px, a small ripple. */
   private stepOnSunk(i: number, durationMs: number): void {
     const img = this.sunk[i];
@@ -440,8 +529,8 @@ export class BoardView {
     delay: number,
     ms: number,
     draw: (g: Phaser.GameObjects.Graphics, t: number) => void,
+    layer = this.fxLayer,
   ): void {
-    const layer = this.fxLayer;
     if (!layer) return;
     const g = this.scene.add.graphics();
     layer.add(g);

@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import {
   Session,
   award,
+  bumpOf,
   initialState,
   masterTimeLimitMs,
   recordRun,
@@ -28,14 +29,15 @@ import { AnimClock } from '../render/animTiming';
 import { AmbienceView, HUD_DEPTH } from '../render/AmbienceView';
 import { BoardView } from '../render/BoardView';
 import { boardLayout, fractionalZoom, type BoardLayout } from '../render/layout';
-import { HapticFeed, vibrate } from '../haptics';
+import { hapticFor, vibrate } from '../haptics';
 import { DragSteps, dynamicDragStep } from '../input/drag';
 import { HoldRepeat } from '../input/holdRepeat';
 import { boundsOf, centreOf, zoneArea, zoneAt, zonePolygon, type Box } from '../input/tapZones';
 import { DEEP_THOUGHT, Stillness } from '../achievements';
 import { COUNTDOWN_WARN_MS, RunClock, countdown } from '../runClock';
 import { showNotice } from '../notice';
-import { SfxFeed, playSfx, type Sfx } from '../sfx';
+import { playSfx, sfxFor, type Sfx } from '../sfx';
+import { BumpGate } from '../input/bumpGate';
 import {
   dpadDirAt,
   dpadHitBox,
@@ -128,8 +130,8 @@ export class GameScene extends Phaser.Scene {
   private timedOut = false;
   /** master mode's last seconds: the countdown's second the heartbeat last sounded on */
   private beatSecond: number | undefined;
-  private readonly haptics = new HapticFeed();
-  private readonly sounds = new SfxFeed();
+  /** one refused attempt per press: a held direction stops trying once refused */
+  private readonly gate = new BumpGate();
   private finished = false;
   private movesText?: Phaser.GameObjects.Text;
   private timeText?: Phaser.GameObjects.Text;
@@ -156,8 +158,7 @@ export class GameScene extends Phaser.Scene {
         ? masterTimeLimitMs(resolveThresholds(this.level.thresholds))
         : undefined;
     this.timedOut = false;
-    this.haptics.reset();
-    this.sounds.reset();
+    this.gate.reset();
     setDebug({ timeLeftMs: null, timeWarn: false, failedShown: false });
     this.finished = false;
     this.anim.reset();
@@ -199,10 +200,9 @@ export class GameScene extends Phaser.Scene {
     this.showBanner();
     this.controls = new InputController((a) => this.handle(a), app.data.settings.repeatRate);
     const down = (e: KeyboardEvent) => {
-      // a new press (not the key's own repeat): a bump vibrates (and sounds) again
+      // a new press (not the key's own repeat): a refused direction may be tried again
       if (!e.repeat) {
-        this.haptics.reset();
-        this.sounds.reset();
+        this.gate.reset();
       }
       // Space hides the level's intro banner
       if (e.key === ' ' && this.banner) {
@@ -236,10 +236,9 @@ export class GameScene extends Phaser.Scene {
       (p: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) => {
         this.dragMoved = false;
         this.zonePress = false;
-        // a press on the d-pad has already started its feed (its first bump has vibrated)
+        // a press on the d-pad has already started (its first attempt has been tried)
         if (p.id !== this.padPointer) {
-          this.haptics.reset();
-          this.sounds.reset();
+          this.gate.reset();
         }
         if (over.length) {
           this.drags.delete(p.id);
@@ -976,6 +975,7 @@ export class GameScene extends Phaser.Scene {
       case 'undo': {
         const restoring = this.session.canUndoRestart;
         if (this.session.undo()) {
+          this.gate.reset();
           this.sfx('undo');
           if (restoring) this.clock.undoRestart();
           this.stillness.act(this.clock.elapsed(performance.now()));
@@ -988,6 +988,7 @@ export class GameScene extends Phaser.Scene {
       case 'restart':
         this.sfx('undo');
         this.session.restart();
+        this.gate.reset();
         // The previous game stays recoverable via “Undo”: its clock is kept too.
         this.clock.restart(this.session.canUndoRestart);
         this.stillness.reset();
@@ -1011,22 +1012,34 @@ export class GameScene extends Phaser.Scene {
     if (before.status !== 'playing' || this.timedOut) return;
     // a move after the time limit (between two frames) is too late: the run has failed
     if (this.checkTimeLimit(performance.now())) return;
-    // for the e2e tests: move attempts, bumps included (they no longer all vibrate)
+    // a held direction refused once is not tried again (BumpGate)
+    if (!this.gate.allows(dir)) return;
+    // for the e2e tests: move attempts, bumps included
     this.attempts++;
     setDebug({ attempts: this.attempts });
     const events = this.session.move(dir);
     this.stillness.act(this.clock.elapsed(performance.now()));
-    vibrate(this.haptics.next(events), app.data.settings.vibration);
-    playSfx(this.sounds.next(events), app.data.settings.sfx);
-    if (events.length === 0) return;
+    vibrate(hapticFor(events), app.data.settings.vibration);
+    playSfx(sfxFor(events), app.data.settings.sfx);
     const after = this.session.state;
-    const now = performance.now();
     const moved = after.moves > before.moves;
-    if (moved) {
-      this.clock.begin(now);
-      this.stillness.act(this.clock.elapsed(now));
+    this.gate.settle(dir, moved);
+    if (!moved) {
+      // a turn first (apply ends what runs), then the bump on the board (its recoil and effect)
+      if (events.length) this.board.apply(after, events, 0);
+      const kind = bumpOf(before, dir);
+      if (kind) this.board.bump(after, dir, kind);
+      setDebug({ lastBump: kind });
+      if (events.length) {
+        this.hideBanner();
+        this.updateHud();
+      }
+      return;
     }
-    this.board.apply(after, events, moved ? this.anim.next(now) : 0);
+    const now = performance.now();
+    this.clock.begin(now);
+    this.stillness.act(this.clock.elapsed(now));
+    this.board.apply(after, events, this.anim.next(now));
     this.hideBanner();
     this.updateHud();
     if (after.status === 'won') this.finish(now);
@@ -1060,9 +1073,8 @@ export class GameScene extends Phaser.Scene {
     if (dir === this.padDir) return;
     this.padShow(dir);
     if (!dir) return this.hold.release(p.id);
-    // a new direction: a bump vibrates (and sounds) again
-    this.haptics.reset();
-    this.sounds.reset();
+    // a new direction: it may be tried even if refused before
+    this.gate.reset();
     this.hold.press(p.id, dir, () => p.isDown && this.padPointer === p.id && this.padDir === dir);
   }
 

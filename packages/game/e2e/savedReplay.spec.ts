@@ -135,6 +135,21 @@ test('Delete asks twice, then the replay is gone', async ({ page }) => {
   await expect.poll(() => field(page, 'cameraHasReplay')).toBe(false);
 });
 
+test('a stored replay with a refused move holds only the real moves', async ({ page }) => {
+  // pc-01: up, at the start, walks into the wall
+  await preload(page, {
+    version: 2,
+    settings: {},
+    levels: {},
+    replays: { 'pc-01': { mode: 'normal', moves: 'U' + solutionLetters } },
+  });
+  await toSelect(page);
+  await expect.poll(() => field(page, 'cameraHasReplay')).toBe(true);
+  await page.keyboard.press('KeyV');
+  await waitScene(page, 'Replay');
+  await expect.poll(() => field(page, 'replayTotal')).toBe(solution.length);
+});
+
 // pc-31 (Medium chapter): a prefix of its solution, then a move into water
 const WATER_ID = 'pc-31';
 const waterLevel = parseTmx(read(`${WATER_ID}.tmx`), WATER_ID, (src) => read(src));
@@ -178,8 +193,11 @@ for (const mode of ['master', 'normal'] as const) {
     // it opens paused; played, it goes to the end by itself
     await expect.poll(() => field(page, 'replayPlaying')).toBe(false);
     await page.keyboard.press('Space');
-    await expect.poll(() => field(page, 'replayIndex'), { timeout: 30_000 }).toBe(moves.length);
-    // water drowns the hero in master mode; in normal mode the move is only blocked
+    // water drowns the hero in master mode; in normal mode the move is only refused, and a
+    // replay holds no refused move: it is dropped when the replay is read
+    const real = mode === 'master' ? moves.length : moves.length - 1;
+    expect(await field(page, 'replayTotal')).toBe(real);
+    await expect.poll(() => field(page, 'replayIndex'), { timeout: 30_000 }).toBe(real);
     await expect
       .poll(() => field(page, 'replayStatus'))
       .toBe(mode === 'master' ? 'drowned' : 'playing');

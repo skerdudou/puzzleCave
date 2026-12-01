@@ -44,25 +44,6 @@ export function sfxFor(events: readonly GameEvent[]): Sfx {
   return 'bump';
 }
 
-/**
- * The sounds of successive move attempts: a bump sounds only the first time, not again while
- * the player keeps walking into the same obstacle (a held key repeats it ten times a second).
- */
-export class SfxFeed {
-  private bumping = false;
-
-  next(events: readonly GameEvent[]): Sfx | null {
-    const s = sfxFor(events);
-    const repeat = s === 'bump' && this.bumping;
-    this.bumping = s === 'bump';
-    return repeat ? null : s;
-  }
-
-  reset(): void {
-    this.bumping = false;
-  }
-}
-
 let zzfx: (typeof import('zzfx'))['ZZFX'] | null = null;
 let context: AudioContext | null = null;
 /** The effects' volume at 100 % in the options (ZzFX's master volume). */

@@ -188,23 +188,24 @@ test('d-pad: a tap moves once, holding repeats; sliding off, lifting or cancelli
   expect(((await field(page, 'player')) as { x: number }).x).toBeLessThan(9);
   await f.up();
 
-  // hold left: back to the start, then a bump against the wall at each repeat…
+  // hold left: back to the start, then one bump against the wall, not repeated while held
+  const b0 = await bumps();
   await f.down(lx, ly);
   await expect.poll(() => field(page, 'player'), { timeout: 3000 }).toEqual({ x: 1, y: 1 });
-  await expect.poll(bumps).toBeGreaterThanOrEqual(2);
-  // …until lifted
-  await f.up();
+  await expect.poll(bumps).toBe(b0 + 1);
   await steady(bumps);
-  // the repeated bumps of one press vibrate once
+  expect(await bumps()).toBe(b0 + 1);
+  await f.up();
+  // one bump, one vibration
   expect(await vibrations(page)).toEqual([[10]]);
 
-  // a cancelled touch stops it too
+  // a new press tries again: one more bump (and vibration); a cancelled touch ends the hold
   const before = await bumps();
   await f.down(lx, ly);
-  await expect.poll(bumps).toBeGreaterThanOrEqual(before + 2);
+  await expect.poll(bumps).toBe(before + 1);
   await f.cancel();
   await steady(bumps);
-  // a new press bumps (and vibrates) again
+  expect(await bumps()).toBe(before + 1);
   expect(await vibrations(page)).toEqual([[10], [10]]);
 });
 
@@ -271,19 +272,17 @@ test('d-pad: a corner between two buttons counts; sliding to another direction t
   await f.up();
   await expect.poll(() => field(page, 'player')).toEqual({ x: 3, y: 1 });
   // hold right, then slide down to the down button, still pressed: the repeat turns down (a
-  // wall: bumps), and stops when lifted
+  // wall: one bump, not repeated while held)
   await f.down(...pad.right!);
   await expect.poll(() => field(page, 'moves'), { timeout: 2000 }).toBeGreaterThanOrEqual(3);
   await f.to(dx, dy, 8);
   const moved = (await field(page, 'moves')) as number;
   const tries = async () => ((await field(page, 'attempts')) as number) - moved;
-  await expect.poll(tries).toBeGreaterThanOrEqual(3);
+  await expect.poll(tries).toBe(1);
   expect(await field(page, 'moves')).toBe(moved);
+  await page.waitForTimeout(600);
+  expect(await tries()).toBe(1);
   await f.up();
-  await page.waitForTimeout(150);
-  const after = await tries();
-  await page.waitForTimeout(500);
-  expect(await tries()).toBe(after);
 });
 
 test('dynamic drag: a move per board cell on the screen', async ({ page }) => {

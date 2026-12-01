@@ -24,26 +24,6 @@ export function hapticFor(events: readonly GameEvent[]): Haptic | null {
   return null;
 }
 
-/**
- * The haptics of successive move attempts: a bump vibrates only the first time, not again while
- * the player keeps walking into the same obstacle (a held key, d-pad or tap zone repeats it
- * ten times a second).
- */
-export class HapticFeed {
-  private bumping = false;
-
-  next(events: readonly GameEvent[]): Haptic | null {
-    const h = hapticFor(events);
-    const repeat = h === 'bump' && this.bumping;
-    this.bumping = h === 'bump';
-    return repeat ? null : h;
-  }
-
-  reset(): void {
-    this.bumping = false;
-  }
-}
-
 type Vibrate = (pattern: number | number[]) => boolean;
 
 /** navigator.vibrate when the browser has it (not iOS Safari, not most desktops' effect). */

@@ -16,6 +16,15 @@ test('normalizeMoves removes moves without effect and those played after victory
   expect(normalizeMoves(level, ['right']).status).toBe('playing');
 });
 
+test('normalizeMoves plays the given mode: water drowns in master mode, refuses in normal mode', () => {
+  const level = fromAscii(['@~E']);
+  expect(normalizeMoves(level, ['right'], 'master')).toEqual({
+    moves: ['right'],
+    status: 'drowned',
+  });
+  expect(normalizeMoves(level, ['right'])).toEqual({ moves: [], status: 'playing' });
+});
+
 test('checkpoints: one point after each interaction (key, door, push, victory)', () => {
   // key (1,0), block (2,0) pushed into the water (3,0), then exit (4,0)
   const level = fromAscii(['@kB~E']);

@@ -1,6 +1,7 @@
 export * from './types';
 export * from './state';
 export * from './step';
+export * from './bump';
 export * from './ascii';
 export * from './session';
 export * from './replay';

@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { step, fromAscii, initialState, type Dir, type GameEvent } from '@puzzlecave/core';
-import { HAPTICS, HapticFeed, canVibrate, hapticFor, vibrate } from './haptics';
+import { HAPTICS, canVibrate, hapticFor, vibrate } from './haptics';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -43,20 +43,6 @@ test('patterns: only bump, fail and won; a short tick, outcomes within 0.3 s', (
     expect(total(h), h).toBeLessThanOrEqual(300);
   }
   expect(HAPTICS.fail).not.toEqual(HAPTICS.won);
-});
-
-test('HapticFeed: walking into the same obstacle again does not vibrate again', () => {
-  const s0 = initialState(fromAscii(['#####', '#@..#', '#####']));
-  const wall = step(s0, 'left').events;
-  const walk = step(s0, 'right').events;
-  const feed = new HapticFeed();
-  expect(feed.next(wall)).toBe('bump');
-  expect(feed.next(wall)).toBeNull(); // held: the repeated attempts are silent
-  expect(feed.next(wall)).toBeNull();
-  expect(feed.next(walk)).toBeNull();
-  expect(feed.next(wall)).toBe('bump'); // a new bump after a step
-  feed.reset(); // a new press
-  expect(feed.next(wall)).toBe('bump');
 });
 
 test('vibrate: calls navigator.vibrate when on, nothing when off or unsupported', () => {

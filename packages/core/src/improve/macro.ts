@@ -3,17 +3,19 @@
 // the compact engine (compactModel, compactStore).
 import { initialState } from '../state';
 import { step } from '../step';
-import type { Dir, GameState, LevelData, LevelObject, Status } from '../types';
+import type { Dir, GameState, LevelData, LevelObject, Mode, Status } from '../types';
 
 /**
  * Moves that have an effect (the move counter advances), up to and including victory or drowning.
  * A move without effect only changes the orientation, which affects nothing: the game is the same.
+ * `mode`: the game the moves were played in (in master mode water drowns instead of refusing).
  */
 export function normalizeMoves(
   level: LevelData,
   moves: readonly Dir[],
+  mode: Mode = 'normal',
 ): { moves: Dir[]; status: Status } {
-  let s = initialState(level, 'normal');
+  let s = initialState(level, mode);
   const kept: Dir[] = [];
   for (const m of moves) {
     if (s.status !== 'playing') break;

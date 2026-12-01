@@ -1,0 +1,2219 @@
+<title>Gravier, pistes visuelles</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Silkscreen&family=Inter:wght@400;600&display=swap"
+/>
+<style>
+  /* Layout: one column. Shared controls, a playable board (bump animation), then a grid of the 7 variants in the same test level, then close-ups of a 3×3 field. Single dark look taken from the game's palette. */
+  :root {
+    --bg: #1d1b24;
+    --panel: #26232e;
+    --fg: #d1cfc8;
+    --muted: #8f8a99;
+    --accent: #7c82e0;
+    --line: #3a3644;
+    --pick: #ffd25e;
+    --display: Silkscreen, 'Courier New', monospace;
+    --body: Inter, system-ui, sans-serif;
+    color-scheme: dark;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--body);
+    line-height: 1.5;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 24px 48px;
+  }
+  main {
+    max-width: 1040px;
+    margin: 0 auto;
+    display: grid;
+    gap: 28px;
+  }
+  h1 {
+    font-family: var(--display);
+    font-weight: 400;
+    font-size: 1.9rem;
+    margin: 0;
+    text-wrap: balance;
+    letter-spacing: 0.02em;
+  }
+  h2 {
+    font-family: var(--display);
+    font-weight: 400;
+    font-size: 1.15rem;
+    margin: 0;
+    letter-spacing: 0.03em;
+  }
+  p {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--muted);
+  }
+  section {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 22px;
+    padding: 12px 16px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    align-items: center;
+  }
+  .group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .tag {
+    font-family: var(--display);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin-right: 2px;
+  }
+  .controls label {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    cursor: pointer;
+    user-select: none;
+  }
+  .controls input {
+    accent-color: var(--accent);
+    width: 16px;
+    height: 16px;
+  }
+  button {
+    font: inherit;
+    font-size: 0.85rem;
+    color: var(--fg);
+    background: #2f2b38;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 4px 10px;
+    cursor: pointer;
+  }
+  button[aria-pressed='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #14121a;
+  }
+  button:hover {
+    border-color: var(--muted);
+  }
+  button:focus-visible,
+  input:focus-visible,
+  canvas:focus-visible {
+    outline: 2px solid var(--pick);
+    outline-offset: 2px;
+  }
+  canvas {
+    image-rendering: pixelated;
+    display: block;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    background: #28252f;
+    max-width: 100%;
+  }
+  .gray canvas {
+    filter: grayscale(1);
+  }
+  .xbr canvas {
+    image-rendering: auto;
+  }
+  .play {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: flex-start;
+  }
+  .play .board {
+    overflow-x: auto;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .side {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 220px;
+  }
+  .pad {
+    display: grid;
+    grid-template-columns: repeat(3, 48px);
+    grid-template-rows: repeat(2, 44px);
+    gap: 4px;
+  }
+  .pad button {
+    font-family: var(--display);
+    font-size: 1rem;
+    padding: 0;
+  }
+  .pad .u {
+    grid-column: 2;
+  }
+  .pad .l {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .pad .d {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .pad .r {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .status {
+    font-size: 0.9rem;
+    color: var(--muted);
+    min-height: 1.5em;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 18px;
+  }
+  figure {
+    margin: 0;
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    align-content: start;
+  }
+  figure canvas {
+    width: 100%;
+    cursor: pointer;
+  }
+  figure.on canvas {
+    outline: 2px solid var(--pick);
+    outline-offset: 2px;
+  }
+  figcaption {
+    display: grid;
+    gap: 2px;
+  }
+  figcaption .name {
+    font-family: var(--display);
+    font-size: 0.95rem;
+  }
+  figcaption .name b {
+    color: var(--accent);
+    font-weight: 400;
+    margin-right: 6px;
+  }
+  figcaption p {
+    font-size: 0.85rem;
+  }
+  .zoom {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .zoom figure {
+    width: 160px;
+  }
+  .zoom canvas {
+    width: 160px;
+    cursor: default;
+  }
+  .zoom figcaption {
+    font-size: 0.78rem;
+    color: var(--muted);
+    text-align: center;
+  }
+  kbd {
+    font-family: var(--display);
+    font-size: 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 0 4px;
+  }
+</style>
+<main id="root">
+  <header style="display: grid; gap: 8px">
+    <h1>Gravier, pistes visuelles</h1>
+    <p>
+      Maquettes avec les vraies textures du jeu (16 px, sans le lissage xBR du jeu). Règle à faire
+      comprendre : le héros marche sur le gravier, un tonneau ne peut pas y être poussé. Pistes : A
+      souches, B éboulis, C terre meuble, et leurs mélanges.
+    </p>
+  </header>
+
+  <div class="controls" role="group" aria-label="Réglages">
+    <div class="group" id="tint">
+      <span class="tag">Teinte</span> <button data-v="none" aria-pressed="true">Aucune</button
+      ><button data-v="easy">Facile</button><button data-v="medium">Moyen</button
+      ><button data-v="hard">Difficile</button><button data-v="expert">Expert</button>
+    </div>
+    <label><input type="checkbox" id="gray" /> Niveaux de gris</label>
+    <label><input type="checkbox" id="xbr" /> Lissage xBR (comme le jeu)</label>
+  </div>
+
+  <section>
+    <h2>Essai jouable</h2>
+    <p>
+      Déplace le héros (<kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd> ou les flèches). Pousse un
+      tonneau vers le gravier, un mur ou un autre tonneau : le tonneau et le héros avancent d'un
+      rien puis reviennent. Un effet marque le contact : un pour le gravier, un autre contre un mur
+      ou un tonneau (le « poc »). Clique une variante plus bas pour la charger ici.
+    </p>
+    <div class="controls" role="group" aria-label="Animation de refus">
+      <div class="group" id="amp">
+        <span class="tag">Recul</span> <button data-v="1" aria-pressed="true">1 px</button
+        ><button data-v="2">2 px</button><button data-v="3">3 px</button
+        ><button data-v="4">4 px</button>
+      </div>
+      <div class="group" id="dustsel">
+        <span class="tag">Effet sur le gravier</span> <button data-v="puff">Petit nuage</button
+        ><button data-v="pebbles" aria-pressed="true">Gravillons</button
+        ><button data-v="shake">Frémissement</button><button data-v="impact">Choc</button
+        ><button data-v="grains">Grains (v1)</button><button data-v="none">Aucun</button>
+      </div>
+      <div class="group" id="hardsel">
+        <span class="tag">Contre un mur ou un tonneau</span>
+        <button data-v="impact" aria-pressed="true">Choc</button
+        ><button data-v="puff">Petit nuage</button><button data-v="none">Aucun</button>
+      </div>
+      <label><input type="checkbox" id="slow" /> Ralenti ×3</label>
+      <div class="group" id="zoomsel">
+        <span class="tag">Zoom</span> <button data-v="2">×2</button
+        ><button data-v="3" aria-pressed="true">×3</button><button data-v="4">×4</button>
+      </div>
+    </div>
+    <div class="play">
+      <div class="board">
+        <canvas id="play" tabindex="0" aria-label="Niveau test jouable"></canvas>
+      </div>
+      <div class="side">
+        <div class="name" style="font-family: var(--display)" id="playname"></div>
+        <div class="pad" role="group" aria-label="Déplacements">
+          <button class="u" data-d="0,-1" aria-label="Haut">↑</button>
+          <button class="l" data-d="-1,0" aria-label="Gauche">←</button>
+          <button class="d" data-d="0,1" aria-label="Bas">↓</button>
+          <button class="r" data-d="1,0" aria-label="Droite">→</button>
+        </div>
+        <div class="group">
+          <button id="demo">Montrer un refus</button><button id="reset">Recommencer</button>
+        </div>
+        <div class="status" id="status" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Les variantes dans le même niveau</h2>
+    <p>
+      Chaque niveau montre une case isolée dans un coin, un couloir d'une case de large, une zone
+      3×3, du gravier contre l'eau et un tonneau collé à la zone.
+    </p>
+    <div class="grid" id="grid"></div>
+  </section>
+
+  <section>
+    <h2>Zone 3×3 de près</h2>
+    <div class="zoom" id="zoom"></div>
+  </section>
+</main>
+<script>
+  /* xbr-js 2.0.1 (MIT) — the same xBR the game uses (packages/game/src/render/xbr.ts) */
+  // Options
+  const USE_3X_ORIGINAL_IMPLEMENTATION = false;
+
+  const REDMASK = 0x000000ff, // &MASK	>>0
+    GREENMASK = 0x0000ff00, // &MASK	>>8
+    BLUEMASK = 0x00ff0000, // &MASK	>>16
+    ALPHAMASK = 0xff000000, // &MASK	>>24
+    THRESHHOLD_Y = 48,
+    THRESHHOLD_U = 7,
+    THRESHHOLD_V = 6;
+
+  // Convert an ARGB byte to YUV
+  function getYuv(p) {
+    const r = p & REDMASK,
+      g = (p & GREENMASK) >> 8,
+      b = (p & BLUEMASK) >> 16,
+      y = r * 0.299 + g * 0.587 + b * 0.114,
+      u = r * -0.168736 + g * -0.331264 + b * 0.5,
+      v = r * 0.5 + g * -0.418688 + b * -0.081312;
+    return [y, u, v];
+  }
+
+  function yuvDifference(A, B, scaleAlpha) {
+    const alphaA = ((A & ALPHAMASK) >> 24) & 0xff,
+      alphaB = ((B & ALPHAMASK) >> 24) & 0xff;
+
+    if (alphaA === 0 && alphaB === 0) {
+      return 0;
+    }
+
+    if (!scaleAlpha && (alphaA < 255 || alphaB < 255)) {
+      // Very large value not attainable by the thresholds
+      return 1000000;
+    }
+
+    if (alphaA === 0 || alphaB === 0) {
+      // Very large value not attainable by the thresholds
+      return 1000000;
+    }
+
+    const yuvA = getYuv(A),
+      yuvB = getYuv(B);
+
+    /*Add HQx filters threshold & return*/
+    return (
+      Math.abs(yuvA[0] - yuvB[0]) * THRESHHOLD_Y +
+      Math.abs(yuvA[1] - yuvB[1]) * THRESHHOLD_U +
+      Math.abs(yuvA[2] - yuvB[2]) * THRESHHOLD_V
+    );
+  }
+
+  function isEqual(A, B, scaleAlpha) {
+    const alphaA = ((A & ALPHAMASK) >> 24) & 0xff,
+      alphaB = ((B & ALPHAMASK) >> 24) & 0xff;
+
+    if (alphaA === 0 && alphaB === 0) {
+      return true;
+    }
+
+    if (!scaleAlpha && (alphaA < 255 || alphaB < 255)) {
+      return false;
+    }
+
+    if (alphaA === 0 || alphaB === 0) {
+      return false;
+    }
+
+    const yuvA = getYuv(A),
+      yuvB = getYuv(B);
+
+    if (Math.abs(yuvA[0] - yuvB[0]) > THRESHHOLD_Y) {
+      return false;
+    }
+    if (Math.abs(yuvA[1] - yuvB[1]) > THRESHHOLD_U) {
+      return false;
+    }
+    if (Math.abs(yuvA[2] - yuvB[2]) > THRESHHOLD_V) {
+      return false;
+    }
+
+    return true;
+  }
+
+  function pixelInterpolate(A, B, q1, q2) {
+    const alphaA = ((A & ALPHAMASK) >> 24) & 0xff,
+      alphaB = ((B & ALPHAMASK) >> 24) & 0xff;
+
+    /*Extract each value from 32bit Uint & blend colors together*/
+    let r, g, b, a;
+
+    if (alphaA === 0) {
+      r = B & REDMASK;
+      g = (B & GREENMASK) >> 8;
+      b = (B & BLUEMASK) >> 16;
+    } else if (alphaB === 0) {
+      r = A & REDMASK;
+      g = (A & GREENMASK) >> 8;
+      b = (A & BLUEMASK) >> 16;
+    } else {
+      r = (q2 * (B & REDMASK) + q1 * (A & REDMASK)) / (q1 + q2);
+      g = (q2 * ((B & GREENMASK) >> 8) + q1 * ((A & GREENMASK) >> 8)) / (q1 + q2);
+      b = (q2 * ((B & BLUEMASK) >> 16) + q1 * ((A & BLUEMASK) >> 16)) / (q1 + q2);
+    }
+    a = (q2 * alphaB + q1 * alphaA) / (q1 + q2);
+    /*The bit hack '~~' is used to floor the values like Math.floor, but faster*/
+    return ~~r | (~~g << 8) | (~~b << 16) | (~~a << 24);
+  }
+
+  function getRelatedPoints(oriPixelView, oriX, oriY, oriW, oriH) {
+    let xm1 = oriX - 1;
+    if (xm1 < 0) {
+      xm1 = 0;
+    }
+    let xm2 = oriX - 2;
+    if (xm2 < 0) {
+      xm2 = 0;
+    }
+    let xp1 = oriX + 1;
+    if (xp1 >= oriW) {
+      xp1 = oriW - 1;
+    }
+    let xp2 = oriX + 2;
+    if (xp2 >= oriW) {
+      xp2 = oriW - 1;
+    }
+    let ym1 = oriY - 1;
+    if (ym1 < 0) {
+      ym1 = 0;
+    }
+    let ym2 = oriY - 2;
+    if (ym2 < 0) {
+      ym2 = 0;
+    }
+    let yp1 = oriY + 1;
+    if (yp1 >= oriH) {
+      yp1 = oriH - 1;
+    }
+    let yp2 = oriY + 2;
+    if (yp2 >= oriH) {
+      yp2 = oriH - 1;
+    }
+
+    return [
+      oriPixelView[xm1 + ym2 * oriW] /* a1 */,
+      oriPixelView[oriX + ym2 * oriW] /* b1 */,
+      oriPixelView[xp1 + ym2 * oriW] /* c1 */,
+
+      oriPixelView[xm2 + ym1 * oriW] /* a0 */,
+      oriPixelView[xm1 + ym1 * oriW] /* pa */,
+      oriPixelView[oriX + ym1 * oriW] /* pb */,
+      oriPixelView[xp1 + ym1 * oriW] /* pc */,
+      oriPixelView[xp2 + ym1 * oriW] /* c4 */,
+
+      oriPixelView[xm2 + oriY * oriW] /* d0 */,
+      oriPixelView[xm1 + oriY * oriW] /* pd */,
+      oriPixelView[oriX + oriY * oriW] /* pe */,
+      oriPixelView[xp1 + oriY * oriW] /* pf */,
+      oriPixelView[xp2 + oriY * oriW] /* f4 */,
+
+      oriPixelView[xm2 + yp1 * oriW] /* g0 */,
+      oriPixelView[xm1 + yp1 * oriW] /* pg */,
+      oriPixelView[oriX + yp1 * oriW] /* ph */,
+      oriPixelView[xp1 + yp1 * oriW] /* pi */,
+      oriPixelView[xp2 + yp1 * oriW] /* i4 */,
+
+      oriPixelView[xm1 + yp2 * oriW] /* g5 */,
+      oriPixelView[oriX + yp2 * oriW] /* h5 */,
+      oriPixelView[xp1 + yp2 * oriW] /* i5 */,
+    ];
+  }
+
+  // This is the XBR2x by Hyllian (see http://board.byuu.org/viewtopic.php?f=10&t=2248)
+  function computeXbr2x(
+    oriPixelView,
+    oriX,
+    oriY,
+    oriW,
+    oriH,
+    dstPixelView,
+    dstX,
+    dstY,
+    dstW,
+    blendColors,
+    scaleAlpha,
+  ) {
+    const relatedPoints = getRelatedPoints(oriPixelView, oriX, oriY, oriW, oriH);
+    const [a1, b1, c1, a0, pa, pb, pc, c4, d0, pd, pe, pf, f4, g0, pg, ph, pi, i4, g5, h5, i5] =
+      relatedPoints;
+    let e0, e1, e2, e3;
+    e0 = e1 = e2 = e3 = pe;
+
+    [e1, e2, e3] = kernel2Xv5(
+      pe,
+      pi,
+      ph,
+      pf,
+      pg,
+      pc,
+      pd,
+      pb,
+      f4,
+      i4,
+      h5,
+      i5,
+      e1,
+      e2,
+      e3,
+      blendColors,
+      scaleAlpha,
+    );
+    [e0, e3, e1] = kernel2Xv5(
+      pe,
+      pc,
+      pf,
+      pb,
+      pi,
+      pa,
+      ph,
+      pd,
+      b1,
+      c1,
+      f4,
+      c4,
+      e0,
+      e3,
+      e1,
+      blendColors,
+      scaleAlpha,
+    );
+    [e2, e1, e0] = kernel2Xv5(
+      pe,
+      pa,
+      pb,
+      pd,
+      pc,
+      pg,
+      pf,
+      ph,
+      d0,
+      a0,
+      b1,
+      a1,
+      e2,
+      e1,
+      e0,
+      blendColors,
+      scaleAlpha,
+    );
+    [e3, e0, e2] = kernel2Xv5(
+      pe,
+      pg,
+      pd,
+      ph,
+      pa,
+      pi,
+      pb,
+      pf,
+      h5,
+      g5,
+      d0,
+      g0,
+      e3,
+      e0,
+      e2,
+      blendColors,
+      scaleAlpha,
+    );
+
+    dstPixelView[dstX + dstY * dstW] = e0;
+    dstPixelView[dstX + 1 + dstY * dstW] = e1;
+    dstPixelView[dstX + (dstY + 1) * dstW] = e2;
+    dstPixelView[dstX + 1 + (dstY + 1) * dstW] = e3;
+  }
+
+  function computeXbr3x(
+    oriPixelView,
+    oriX,
+    oriY,
+    oriW,
+    oriH,
+    dstPixelView,
+    dstX,
+    dstY,
+    dstW,
+    blendColors,
+    scaleAlpha,
+  ) {
+    const relatedPoints = getRelatedPoints(oriPixelView, oriX, oriY, oriW, oriH);
+    const [a1, b1, c1, a0, pa, pb, pc, c4, d0, pd, pe, pf, f4, g0, pg, ph, pi, i4, g5, h5, i5] =
+      relatedPoints;
+    let e0, e1, e2, e3, e4, e5, e6, e7, e8;
+    e0 = e1 = e2 = e3 = e4 = e5 = e6 = e7 = e8 = pe;
+
+    [e2, e5, e6, e7, e8] = kernel3X(
+      pe,
+      pi,
+      ph,
+      pf,
+      pg,
+      pc,
+      pd,
+      pb,
+      f4,
+      i4,
+      h5,
+      i5,
+      e2,
+      e5,
+      e6,
+      e7,
+      e8,
+      blendColors,
+      scaleAlpha,
+    );
+    [e0, e1, e8, e5, e2] = kernel3X(
+      pe,
+      pc,
+      pf,
+      pb,
+      pi,
+      pa,
+      ph,
+      pd,
+      b1,
+      c1,
+      f4,
+      c4,
+      e0,
+      e1,
+      e8,
+      e5,
+      e2,
+      blendColors,
+      scaleAlpha,
+    );
+    [e6, e3, e2, e1, e0] = kernel3X(
+      pe,
+      pa,
+      pb,
+      pd,
+      pc,
+      pg,
+      pf,
+      ph,
+      d0,
+      a0,
+      b1,
+      a1,
+      e6,
+      e3,
+      e2,
+      e1,
+      e0,
+      blendColors,
+      scaleAlpha,
+    );
+    [e8, e7, e0, e3, e6] = kernel3X(
+      pe,
+      pg,
+      pd,
+      ph,
+      pa,
+      pi,
+      pb,
+      pf,
+      h5,
+      g5,
+      d0,
+      g0,
+      e8,
+      e7,
+      e0,
+      e3,
+      e6,
+      blendColors,
+      scaleAlpha,
+    );
+
+    dstPixelView[dstX + dstY * dstW] = e0;
+    dstPixelView[dstX + 1 + dstY * dstW] = e1;
+    dstPixelView[dstX + 2 + dstY * dstW] = e2;
+    dstPixelView[dstX + (dstY + 1) * dstW] = e3;
+    dstPixelView[dstX + 1 + (dstY + 1) * dstW] = e4;
+    dstPixelView[dstX + 2 + (dstY + 1) * dstW] = e5;
+    dstPixelView[dstX + (dstY + 2) * dstW] = e6;
+    dstPixelView[dstX + 1 + (dstY + 2) * dstW] = e7;
+    dstPixelView[dstX + 2 + (dstY + 2) * dstW] = e8;
+  }
+
+  function computeXbr4x(
+    oriPixelView,
+    oriX,
+    oriY,
+    oriW,
+    oriH,
+    dstPixelView,
+    dstX,
+    dstY,
+    dstW,
+    blendColors,
+    scaleAlpha,
+  ) {
+    const relatedPoints = getRelatedPoints(oriPixelView, oriX, oriY, oriW, oriH);
+    const [a1, b1, c1, a0, pa, pb, pc, c4, d0, pd, pe, pf, f4, g0, pg, ph, pi, i4, g5, h5, i5] =
+      relatedPoints;
+    let e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, ea, eb, ec, ed, ee, ef;
+    e0 = e1 = e2 = e3 = e4 = e5 = e6 = e7 = e8 = e9 = ea = eb = ec = ed = ee = ef = pe;
+
+    [ef, ee, eb, e3, e7, ea, ed, ec] = kernel4Xv2(
+      pe,
+      pi,
+      ph,
+      pf,
+      pg,
+      pc,
+      pd,
+      pb,
+      f4,
+      i4,
+      h5,
+      i5,
+      ef,
+      ee,
+      eb,
+      e3,
+      e7,
+      ea,
+      ed,
+      ec,
+      blendColors,
+      scaleAlpha,
+    );
+    [e3, e7, e2, e0, e1, e6, eb, ef] = kernel4Xv2(
+      pe,
+      pc,
+      pf,
+      pb,
+      pi,
+      pa,
+      ph,
+      pd,
+      b1,
+      c1,
+      f4,
+      c4,
+      e3,
+      e7,
+      e2,
+      e0,
+      e1,
+      e6,
+      eb,
+      ef,
+      blendColors,
+      scaleAlpha,
+    );
+    [e0, e1, e4, ec, e8, e5, e2, e3] = kernel4Xv2(
+      pe,
+      pa,
+      pb,
+      pd,
+      pc,
+      pg,
+      pf,
+      ph,
+      d0,
+      a0,
+      b1,
+      a1,
+      e0,
+      e1,
+      e4,
+      ec,
+      e8,
+      e5,
+      e2,
+      e3,
+      blendColors,
+      scaleAlpha,
+    );
+    [ec, e8, ed, ef, ee, e9, e4, e0] = kernel4Xv2(
+      pe,
+      pg,
+      pd,
+      ph,
+      pa,
+      pi,
+      pb,
+      pf,
+      h5,
+      g5,
+      d0,
+      g0,
+      ec,
+      e8,
+      ed,
+      ef,
+      ee,
+      e9,
+      e4,
+      e0,
+      blendColors,
+      scaleAlpha,
+    );
+
+    dstPixelView[dstX + dstY * dstW] = e0;
+    dstPixelView[dstX + 1 + dstY * dstW] = e1;
+    dstPixelView[dstX + 2 + dstY * dstW] = e2;
+    dstPixelView[dstX + 3 + dstY * dstW] = e3;
+    dstPixelView[dstX + (dstY + 1) * dstW] = e4;
+    dstPixelView[dstX + 1 + (dstY + 1) * dstW] = e5;
+    dstPixelView[dstX + 2 + (dstY + 1) * dstW] = e6;
+    dstPixelView[dstX + 3 + (dstY + 1) * dstW] = e7;
+    dstPixelView[dstX + (dstY + 2) * dstW] = e8;
+    dstPixelView[dstX + 1 + (dstY + 2) * dstW] = e9;
+    dstPixelView[dstX + 2 + (dstY + 2) * dstW] = ea;
+    dstPixelView[dstX + 3 + (dstY + 2) * dstW] = eb;
+    dstPixelView[dstX + (dstY + 3) * dstW] = ec;
+    dstPixelView[dstX + 1 + (dstY + 3) * dstW] = ed;
+    dstPixelView[dstX + 2 + (dstY + 3) * dstW] = ee;
+    dstPixelView[dstX + 3 + (dstY + 3) * dstW] = ef;
+  }
+
+  function alphaBlend32W(dst, src, blendColors) {
+    if (blendColors) {
+      return pixelInterpolate(dst, src, 7, 1);
+    }
+
+    return dst;
+  }
+
+  function alphaBlend64W(dst, src, blendColors) {
+    if (blendColors) {
+      return pixelInterpolate(dst, src, 3, 1);
+    }
+    return dst;
+  }
+
+  function alphaBlend128W(dst, src, blendColors) {
+    if (blendColors) {
+      return pixelInterpolate(dst, src, 1, 1);
+    }
+    return dst;
+  }
+
+  function alphaBlend192W(dst, src, blendColors) {
+    if (blendColors) {
+      return pixelInterpolate(dst, src, 1, 3);
+    }
+    return src;
+  }
+
+  function alphaBlend224W(dst, src, blendColors) {
+    if (blendColors) {
+      return pixelInterpolate(dst, src, 1, 7);
+    }
+    return src;
+  }
+
+  function leftUp2_2X(n3, n2, pixel, blendColors) {
+    const blendedN2 = alphaBlend64W(n2, pixel, blendColors);
+    return [alphaBlend224W(n3, pixel, blendColors), blendedN2, blendedN2];
+  }
+
+  function left2_2X(n3, n2, pixel, blendColors) {
+    return [alphaBlend192W(n3, pixel, blendColors), alphaBlend64W(n2, pixel, blendColors)];
+  }
+
+  function up2_2X(n3, n1, pixel, blendColors) {
+    return [alphaBlend192W(n3, pixel, blendColors), alphaBlend64W(n1, pixel, blendColors)];
+  }
+
+  function dia_2X(n3, pixel, blendColors) {
+    return alphaBlend128W(n3, pixel, blendColors);
+  }
+
+  function kernel2Xv5(
+    pe,
+    pi,
+    ph,
+    pf,
+    pg,
+    pc,
+    pd,
+    pb,
+    f4,
+    i4,
+    h5,
+    i5,
+    n1,
+    n2,
+    n3,
+    blendColors,
+    scaleAlpha,
+  ) {
+    let ex = pe != ph && pe != pf;
+    if (!ex) {
+      return [n1, n2, n3];
+    }
+    let e =
+        yuvDifference(pe, pc, scaleAlpha) +
+        yuvDifference(pe, pg, scaleAlpha) +
+        yuvDifference(pi, h5, scaleAlpha) +
+        yuvDifference(pi, f4, scaleAlpha) +
+        (yuvDifference(ph, pf) << 2),
+      i =
+        yuvDifference(ph, pd, scaleAlpha) +
+        yuvDifference(ph, i5, scaleAlpha) +
+        yuvDifference(pf, i4, scaleAlpha) +
+        yuvDifference(pf, pb, scaleAlpha) +
+        (yuvDifference(pe, pi, scaleAlpha) << 2),
+      px = yuvDifference(pe, pf, scaleAlpha) <= yuvDifference(pe, ph, scaleAlpha) ? pf : ph;
+
+    if (
+      e < i &&
+      ((!isEqual(pf, pb, scaleAlpha) && !isEqual(ph, pd, scaleAlpha)) ||
+        (isEqual(pe, pi, scaleAlpha) &&
+          !isEqual(pf, i4, scaleAlpha) &&
+          !isEqual(ph, i5, scaleAlpha)) ||
+        isEqual(pe, pg, scaleAlpha) ||
+        isEqual(pe, pc, scaleAlpha))
+    ) {
+      let ke = yuvDifference(pf, pg, scaleAlpha),
+        ki = yuvDifference(ph, pc, scaleAlpha),
+        ex2 = pe != pc && pb != pc,
+        ex3 = pe != pg && pd != pg;
+      if ((ke << 1 <= ki && ex3) || (ke >= ki << 1 && ex2)) {
+        if (ke << 1 <= ki && ex3) {
+          let leftOut = left2_2X(n3, n2, px, blendColors);
+          n3 = leftOut[0];
+          n2 = leftOut[1];
+        }
+        if (ke >= ki << 1 && ex2) {
+          let upOut = up2_2X(n3, n1, px, blendColors);
+          n3 = upOut[0];
+          n1 = upOut[1];
+        }
+      } else {
+        n3 = dia_2X(n3, px, blendColors);
+      }
+    } else if (e <= i) {
+      n3 = alphaBlend64W(n3, px, blendColors);
+    }
+    return [n1, n2, n3];
+  }
+
+  function leftUp2_3X(n7, n5, n6, n2, n8, pixel, blendColors) {
+    const blendedN7 = alphaBlend192W(n7, pixel, blendColors),
+      blendedN6 = alphaBlend64W(n6, pixel, blendColors);
+    return [blendedN7, blendedN7, blendedN6, blendedN6, pixel];
+  }
+
+  function left2_3X(n7, n5, n6, n8, pixel, blendColors) {
+    return [
+      alphaBlend192W(n7, pixel, blendColors),
+      alphaBlend64W(n5, pixel, blendColors),
+      alphaBlend64W(n6, pixel, blendColors),
+      pixel,
+    ];
+  }
+
+  function up2_3X(n5, n7, n2, n8, pixel, blendColors) {
+    return [
+      alphaBlend192W(n5, pixel, blendColors),
+      alphaBlend64W(n7, pixel, blendColors),
+      alphaBlend64W(n2, pixel, blendColors),
+      pixel,
+    ];
+  }
+
+  function dia_3X(n8, n5, n7, pixel, blendColors) {
+    return [
+      alphaBlend224W(n8, pixel, blendColors),
+      alphaBlend32W(n5, pixel, blendColors),
+      alphaBlend32W(n7, pixel, blendColors),
+    ];
+  }
+
+  function kernel3X(
+    pe,
+    pi,
+    ph,
+    pf,
+    pg,
+    pc,
+    pd,
+    pb,
+    f4,
+    i4,
+    h5,
+    i5,
+    n2,
+    n5,
+    n6,
+    n7,
+    n8,
+    blendColors,
+    scaleAlpha,
+  ) {
+    const ex = pe != ph && pe != pf;
+    if (!ex) {
+      return [n2, n5, n6, n7, n8];
+    }
+
+    const e =
+        yuvDifference(pe, pc, scaleAlpha) +
+        yuvDifference(pe, pg, scaleAlpha) +
+        yuvDifference(pi, h5, scaleAlpha) +
+        yuvDifference(pi, f4, scaleAlpha) +
+        (yuvDifference(ph, pf, scaleAlpha) << 2),
+      i =
+        yuvDifference(ph, pd, scaleAlpha) +
+        yuvDifference(ph, i5, scaleAlpha) +
+        yuvDifference(pf, i4, scaleAlpha) +
+        yuvDifference(pf, pb, scaleAlpha) +
+        (yuvDifference(pe, pi, scaleAlpha) << 2);
+
+    let state;
+    if (USE_3X_ORIGINAL_IMPLEMENTATION) {
+      state =
+        e < i &&
+        ((!isEqual(pf, pb, scaleAlpha) && !isEqual(ph, pd, scaleAlpha)) ||
+          (isEqual(pe, pi, scaleAlpha) &&
+            !isEqual(pf, i4, scaleAlpha) &&
+            !isEqual(ph, i5, scaleAlpha)) ||
+          isEqual(pe, pg, scaleAlpha) ||
+          isEqual(pe, pc, scaleAlpha));
+    } else {
+      state =
+        e < i &&
+        ((!isEqual(pf, pb, scaleAlpha) && !isEqual(pf, pc, scaleAlpha)) ||
+          (!isEqual(ph, pd, scaleAlpha) && !isEqual(ph, pg, scaleAlpha)) ||
+          (isEqual(pe, pi, scaleAlpha) &&
+            ((!isEqual(pf, f4, scaleAlpha) && !isEqual(pf, i4, scaleAlpha)) ||
+              (!isEqual(ph, h5, scaleAlpha) && !isEqual(ph, i5, scaleAlpha)))) ||
+          isEqual(pe, pg, scaleAlpha) ||
+          isEqual(pe, pc, scaleAlpha));
+    }
+
+    if (state) {
+      const ke = yuvDifference(pf, pg, scaleAlpha),
+        ki = yuvDifference(ph, pc, scaleAlpha),
+        ex2 = pe != pc && pb != pc,
+        ex3 = pe != pg && pd != pg,
+        px = yuvDifference(pe, pf, scaleAlpha) <= yuvDifference(pe, ph, scaleAlpha) ? pf : ph;
+      if (ke << 1 <= ki && ex3 && ke >= ki << 1 && ex2) {
+        [n7, n5, n6, n2, n8] = leftUp2_3X(n7, n5, n6, n2, n8, px, blendColors);
+      } else if (ke << 1 <= ki && ex3) {
+        [n7, n5, n6, n8] = left2_3X(n7, n5, n6, n8, px, blendColors);
+      } else if (ke >= ki << 1 && ex2) {
+        [n5, n7, n2, n8] = up2_3X(n5, n7, n2, n8, px, blendColors);
+      } else {
+        [n8, n5, n7] = dia_3X(n8, n5, n7, px, blendColors);
+      }
+    } else if (e <= i) {
+      n8 = alphaBlend128W(
+        n8,
+        yuvDifference(pe, pf, scaleAlpha) <= yuvDifference(pe, ph, scaleAlpha) ? pf : ph,
+        blendColors,
+      );
+    }
+    return [n2, n5, n6, n7, n8];
+  }
+
+  // 4xBR
+  function leftUp2(n15, n14, n11, n13, n12, n10, n7, n3, pixel, blendColors) {
+    const blendedN13 = alphaBlend192W(n13, pixel, blendColors),
+      blendedN12 = alphaBlend64W(n12, pixel, blendColors);
+
+    return [pixel, pixel, pixel, blendedN12, blendedN12, blendedN12, blendedN13, n3];
+  }
+
+  function left2(n15, n14, n11, n13, n12, n10, pixel, blendColors) {
+    return [
+      pixel,
+      pixel,
+      alphaBlend192W(n11, pixel, blendColors),
+      alphaBlend192W(n13, pixel, blendColors),
+      alphaBlend64W(n12, pixel, blendColors),
+      alphaBlend64W(n10, pixel, blendColors),
+    ];
+  }
+
+  function up2(n15, n14, n11, n3, n7, n10, pixel, blendColors) {
+    return [
+      pixel,
+      alphaBlend192W(n14, pixel, blendColors),
+      pixel,
+      alphaBlend64W(n3, pixel, blendColors),
+      alphaBlend192W(n7, pixel, blendColors),
+      alphaBlend64W(n10, pixel, blendColors),
+    ];
+  }
+
+  function dia(n15, n14, n11, pixel, blendColors) {
+    return [
+      pixel,
+      alphaBlend128W(n14, pixel, blendColors),
+      alphaBlend128W(n11, pixel, blendColors),
+    ];
+  }
+
+  function kernel4Xv2(
+    pe,
+    pi,
+    ph,
+    pf,
+    pg,
+    pc,
+    pd,
+    pb,
+    f4,
+    i4,
+    h5,
+    i5,
+    n15,
+    n14,
+    n11,
+    n3,
+    n7,
+    n10,
+    n13,
+    n12,
+    blendColors,
+    scaleAlpha,
+  ) {
+    var ex = pe != ph && pe != pf;
+    if (!ex) {
+      return [n15, n14, n11, n3, n7, n10, n13, n12];
+    }
+    const e =
+        yuvDifference(pe, pc, scaleAlpha) +
+        yuvDifference(pe, pg, scaleAlpha) +
+        yuvDifference(pi, h5, scaleAlpha) +
+        yuvDifference(pi, f4, scaleAlpha) +
+        (yuvDifference(ph, pf, scaleAlpha) << 2),
+      i =
+        yuvDifference(ph, pd, scaleAlpha) +
+        yuvDifference(ph, i5, scaleAlpha) +
+        yuvDifference(pf, i4, scaleAlpha) +
+        yuvDifference(pf, pb, scaleAlpha) +
+        (yuvDifference(pe, pi, scaleAlpha) << 2),
+      px = yuvDifference(pe, pf, scaleAlpha) <= yuvDifference(pe, ph, scaleAlpha) ? pf : ph;
+    if (
+      e < i &&
+      ((!isEqual(pf, pb, scaleAlpha) && !isEqual(ph, pd, scaleAlpha)) ||
+        (isEqual(pe, pi, scaleAlpha) &&
+          !isEqual(pf, i4, scaleAlpha) &&
+          !isEqual(ph, i5, scaleAlpha)) ||
+        isEqual(pe, pg, scaleAlpha) ||
+        isEqual(pe, pc, scaleAlpha))
+    ) {
+      const ke = yuvDifference(pf, pg, scaleAlpha),
+        ki = yuvDifference(ph, pc, scaleAlpha),
+        ex2 = pe != pc && pb != pc,
+        ex3 = pe != pg && pd != pg;
+      if ((ke << 1 <= ki && ex3) || (ke >= ki << 1 && ex2)) {
+        if (ke << 1 <= ki && ex3) {
+          [n15, n14, n11, n13, n12, n10] = left2(n15, n14, n11, n13, n12, n10, px, blendColors);
+        }
+        if (ke >= ki << 1 && ex2) {
+          [n15, n14, n11, n3, n7, n10] = up2(n15, n14, n11, n3, n7, n10, px, blendColors);
+        }
+      } else {
+        [n15, n14, n11] = dia(n15, n14, n11, px, blendColors);
+      }
+    } else if (e <= i) {
+      n15 = alphaBlend128W(n15, px, blendColors);
+    }
+
+    return [n15, n14, n11, n3, n7, n10, n13, n12];
+  }
+
+  function parseOptions(rawOpts) {
+    let blendColors = true,
+      scaleAlpha = false;
+
+    if (rawOpts) {
+      if (rawOpts.blendColors === false) {
+        blendColors = false;
+      }
+
+      if (rawOpts.scaleAlpha === true) {
+        scaleAlpha = true;
+      }
+    }
+
+    return { blendColors, scaleAlpha };
+  }
+
+  function xbr2x(pixelArray, width, height, options) {
+    const { blendColors, scaleAlpha } = parseOptions(options);
+    const scaledPixelArray = new Uint32Array(width * height * 4);
+    for (let c = 0; c < width; c++) {
+      for (let d = 0; d < height; d++) {
+        computeXbr2x(
+          pixelArray,
+          c,
+          d,
+          width,
+          height,
+          scaledPixelArray,
+          c * 2,
+          d * 2,
+          width * 2,
+          blendColors,
+          scaleAlpha,
+        );
+      }
+    }
+    return scaledPixelArray;
+  }
+
+  function xbr3x(pixelArray, width, height, options) {
+    const { blendColors, scaleAlpha } = parseOptions(options);
+    const scaledPixelArray = new Uint32Array(width * height * 9);
+    for (let c = 0; c < width; c++) {
+      for (let d = 0; d < height; d++) {
+        computeXbr3x(
+          pixelArray,
+          c,
+          d,
+          width,
+          height,
+          scaledPixelArray,
+          c * 3,
+          d * 3,
+          width * 3,
+          blendColors,
+          scaleAlpha,
+        );
+      }
+    }
+    return scaledPixelArray;
+  }
+
+  function xbr4x(pixelArray, width, height, options) {
+    const { blendColors, scaleAlpha } = parseOptions(options);
+    const scaledPixelArray = new Uint32Array(width * height * 16);
+    for (let c = 0; c < width; c++) {
+      for (let d = 0; d < height; d++) {
+        computeXbr4x(
+          pixelArray,
+          c,
+          d,
+          width,
+          height,
+          scaledPixelArray,
+          c * 4,
+          d * 4,
+          width * 4,
+          blendColors,
+          scaleAlpha,
+        );
+      }
+    }
+    return scaledPixelArray;
+  }
+</script>
+<script>
+  const TEX = {
+    BLOCK:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAnUlEQVR42o2TUQqAMAxDdxlBUCYiCH54Ay/g/Q9SiVAIXTr9CJSueUtlFjMrSuOwGCubS43HtNu1za9QZ6DG7MYIYFAKUKYo9CVAxc5qTpEC4q2/APdZP78BZroJMADFBN7vJoCigY0487m1niYTfL0Dr1NANHAyPpMAXqH3kCQADb4xW8HNDYDXUCtw380NwMlsiEA2y79RrRNjsx6jZQqrk9DsigAAAABJRU5ErkJggg==',
+    DOOR: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAsElEQVR42qWTwQoCMQxE8zOCoOwiguDBBe9L7979/19QEpgyiWm3i4ehS9p5m6SplNf7Ay3PUtfjYXbSGITzGpcIuEwP27ifbk4a0z0AcE7YjD9HM0NwrgI4tWher2dTBukCYGIA1r8AKi4jBYzIAdDZ2IPetwPw9fRKyDJQ3zCgdZUCKg/QVhN5dn4y2NNEl8HeJqrZAPHxjJSActUrcbZb7yB7VNYDpAIAD1ZL3PgvSOWlLqNTlrcAAAAASUVORK5CYII=',
+    EXIT: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAdUlEQVR42mPwi0z5D8OGerb/7Rz9cGKYfExZBRwzIEuSgmH6GGACGqr6YIxPE0weWR3YBcR6AYZh6sEuQA4DXH7GphmGqRsGxGpGCQNSohGnF3CFAa4woV0YUJwOiEkDGF7AF4iE0gHYCzRNB7jCBGc6ICcMAJhHv1ktHwAxAAAAAElFTkSuQmCC',
+    FLOOR:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAGUlEQVR42mOwc/T7TwlmGDVg1IBRA4aLAQByu8wQ0c0dsgAAAABJRU5ErkJggg==',
+    GRAVEL:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAXklEQVR42mOwc/T7TwlmGJwG+EWmgDEyG8bHawCyYmwGYDMIpwExZRVgMRANwiQZANNkqGcLZyMbQpIByJioMEC2kWwXwAxCNoDkQARhmAFkxQJZ0UhxQho8eYEUDACVVeIaeO8J3AAAAABJRU5ErkJggg==',
+    KEY: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAABAklEQVR42qVSMRKCQAzkJ4IFgrXO6A+k9wFgI3yFCl+BtvoLG+EF8AQ7Dpt4GzwGhBHUIkPI7G42yWlEpCGO3oxUPhRNbF3wN9ZogcCxKHYrEc2XPyKZdMgQPElhFne64iLRaS8xrCbKB71bFIlBhRAcyFVHFaiDy52KQlAWVQB8QUDdXoVkr0PO0TF/YfKDRbUACrFrMqlJ3l7vDNLkmiDETl+YMjVILbJlWwkhn8vOICOWwZlrinj0zPYV+ubHdxFcJPnC8xc3nU677ql7zwRgFlVuynTKs8NdH3bwwQw9sI8CcNBne7RAc9vqWl8JYHEIOME7+GEE/b8R0P2vJY6JJ7J6yp8JP5MtAAAAAElFTkSuQmCC',
+    WALL: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAA40lEQVR4AZSRPQrCQBCFl+0VRREbawtB8ABewV6w9AziRS2s04goih4g5lt4YZgsMRG/zN+byWw27vbHEg6ncymIYbPeNmpoqIkY3O9TPFwmBJuzPsJ6AAUgmYMa2NpwMQ31AFuQP5iM5TYszSSzA963ewAEWEHsicXlGkAirBcptjUdJy5WywCj+SyAxF0sQ7JHaGu2W6CL+hgE0LYFNUAnem+gRtnIORT8s6xv4eN3vgVWt3yfr/S+dAR7CxKlavXwcZVKf3pw0gAcD40+l4vrAdyGkFBrEquGJRZpgE/2iX8AAAD//zROnKkAAAAGSURBVAMAnjCH6vuLHYMAAAAASUVORK5CYII=',
+    WALL_E:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAzUlEQVR4AaSRMQoCQQxFw/SKoojN1haC4AG8gr1g6RnEi1pYbyOiKHqAlTeQYTYGnGUHHpnk/4QZEra7QwP746lRyGG92vxoeNAAPYg57/puKiJ5Lb9jTAMQgKIHGlgtDbAC+WAyJrjU54uguwNe15sAnUQPmtEDkyA3IZQSquVCYDSfCZQ2qs/9goolMQyracvX9RX9X+DttvWkP0nxFvhajs6NX8i3oCY12Dyvc48DuFhotDWbfx5PSQPYhqJGDHpXjag1Yhxgi13yLwAAAP//61WHFwAAAAZJREFUAwBDNXjqulpDXgAAAABJRU5ErkJggg==',
+    WALL_ES:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAvUlEQVR4AaSSMQrCQBBFh+kVRRGb1BaC4AG8gr1g6RnEi1pYpxGxEC8QeQMblt2JjBh42ez8Pz+7MLo/nDo4ni9dgj1sN7tKw4MG6CrF826fRUUkr+XfGPsABKDogQal1geUAvvRbMri0l5vgu4GvO4PATpZPWhGV5IgNyFE0Wa9EpgsFwLRxuRzr5DEyFoF/HoKHTfzyI8GPXaCf0IsYDA+IFiAN2GBXrNo2cw8mBJ82QmCXtdWTaLr+lL8AAAA//8Onm4WAAAABklEQVQDAIrWcH9SB2HoAAAAAElFTkSuQmCC',
+    WALL_N:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAgUlEQVR42mPwi0z5j4ztHP2IwoZ6tmDMQKoB6OoZYsoqSLIdWTNIL9gAmCGkGADTh2IAKV5AMYDcMAAbQHEgwqKD2OhDNwTDC/hcga6OOgZgEyQlNRIdBuiWwJMyiMDnCmxyyIbgNABmCNEGwFIWcqAiG45LHmwAsiSyImyGo8sDANOe8AVv7IbwAAAAAElFTkSuQmCC',
+    WALL_NE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAaklEQVR42mPwi0z5j4ztHP1IwgwxZRWUG4BsCMUGkGoIA3oYkGyAoZ7tfxAm1em2Dr5gzED1WCDZCwNvAN1iAZclYAPwuQKbHLIanAbAFOAzAKQXbgAsSSMHKrLhuOTBBiBLIivCZji6PAAVv+frnnYDjwAAAABJRU5ErkJggg==',
+    WALL_NES:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAT0lEQVR42mPwi0z5j4ztHP1IwgwUGxBTVkG2ZrgBMEMoNoBYQ2wdfMEYwwsDE4iGerb/QZgc/2N1AamuoNwA9EAkNSYwopEsF1BswNBOBwBsTdx+hpNDZwAAAABJRU5ErkJggg==',
+    WALL_NS:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAc0lEQVR42mPwi0z5j4ztHP2IwoZ6tmDMQKoB6OoZYsoqSLIdWTNIL9gAmCGkGADTh2IAKV5AMYDcMAAbQHEgwqKD2OhDNwTDBcQGJs50QMgAvOmAVAOwRiOxBuBMB/gMQLed5HSA7lWS0wG2ACc5HaAbAACJ8+zG1bcPDgAAAABJRU5ErkJggg==',
+    WALL_NW:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAa0lEQVR42mOwc/T7Tw421LMFYwZyDYBhkgzwi0zBwEQbgE0zxQbElFUgDLB18AVjYg0AaUYxgFQXUGwAhhdoHgtUMQBbaiQ7DOBJGVcCIZSAYIYw4FNAkgGweAVhZAWE5BnQJZEVwQzAJw8AL7LoicfBKHEAAAAASUVORK5CYII=',
+    WALL_NWE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAU0lEQVR42mOwc/T7TwlmGDUAYYCtgy8YE9KArm4QeWEEGOAXmYKC4QagS6ArwCUPU8NASAE+eUM9W4QBMWUVcIysgJA8A7oksiKYAbjkNVT1/wMA0sHdKdFj324AAAAASUVORK5CYII=',
+    WALL_NWES:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAGUlEQVR42mOwc/T7TwlmGDVg1IBRA4aLAQByu8wQ0c0dsgAAAABJRU5ErkJggg==',
+    WALL_NWS:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAQ0lEQVR42mOwc/T7Tw421LMFYwZSNfpFpqBgigyIKasg3wCQ5oE1gGIvkB2I6IaQZcBITgfotlNkAFleQDeA4kAEYQB3rdxMTI1QcQAAAABJRU5ErkJggg==',
+    WALL_S:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAA2UlEQVR4AYySMQrCQBBFh+0VRRGb1BaC4AG8gr1g6RnEi1pYpxGxEC+Q8AI/LLs7SwKfmZ3/52cmm3C+3DpwvT86gTM4Hk4ZhwZOCJY8//abVMziWpwjHA0gAMUS4EDMzZu1jQYxoXy2WirNIs0Uiwa/98cAAqLAOUVony8DEhFTkc4xp3VCs98ZWGw3BiSeEjEprlBrjqdAlxlMmQIT1gaZAa418ALA2iDoOmpNHkfvMAGJJ/Lq6hkMPFFaZ/S0NhhwHSL4QMprUT1BSU3scfRmf6Inpl6argcAAP//2tqz/gAAAAZJREFUAwCIzYN32TffvgAAAABJRU5ErkJggg==',
+    WALL_W:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAA2UlEQVR4AZSSMQoCMRBFQ3pFUcTG2kIQPIBXsBcsPYN4UQvrbUQURQ+w5mX5YXbdVbLsz8z8n/mZQPxmuy93h2MNcGC1XJfELh3Nu/C9iltYq9/mFeOc5WyOHg1IEAB5G9CA1fqzsUsGVlDeGw2VfkWaIf3zcnWAog1oQpueJtAmG5sNaOJ0nWQgISdikm1gp+CwLIPBdOIAjUKWgZpszDJgfIvidP79DuxJjG7xvj+i7C1p86iGRVxIa/9sMY915xVojDv+LMmApymoR2NSSyNSC9GgSebUHwAAAP//o6SqkQAAAAZJREFUAwAfA3lZUBS5EQAAAABJRU5ErkJggg==',
+    WALL_WE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAaElEQVR42mPwi0z5H1NWgYJBYiBsqGf7n5A8A4yDLolsAD55BmQBdIxsAC55vAbYOfrh1QySZwARuBTC5PBhBmIUjRowWAzAFcUM+BIRvoQEU0N2SsSZmbDlRnzyDNiyK0wRruyMLA8A0+ftemBk6KYAAAAASUVORK5CYII=',
+    WALL_WES:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAVklEQVR42mPwi0z5H1NWgYJBYiBsqGf7n5A8A4yDLolsAD55BmQBdIxsAC55sg0Aydk5+v1nABEgjE8RPsxASAHMMIoNwOUaBlyaiHE+US4YNWBEGAAAQz3cpzgF/2MAAAAASUVORK5CYII=',
+    WALL_WS:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAx0lEQVR4AZyRMQrCQBBFh+0VRRGb1BaC4AG8gr1g6RnEi1pYpxGxEC+w5hlmmQ0byCTkZyfz979M2HA8XeL5estED+13h8ja5+MFaa5v/W6e7W3rtiNie7bG/wMoMBB1SXjIetNqKQlgjSE1YfaFz/MliJeS8FQlP02gm+w6WcyzDJ429HcSQA3PCsQNsFPwMTeAEJD6/hDkBszWK0HVdiPIDWACFUc5GkAYkAvA6ISsXAAb5Ah5Hw0gDCQDxBgFYZbE8XX7PwAAAP//dfEz+QAAAAZJREFUAwDUn3fTlr/WMgAAAABJRU5ErkJggg==',
+    WATER:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAAAGUlEQVR42mOwdVrznxLMMGrAqAGjBgwXAwA97CofGMn0LwAAAABJRU5ErkJggg==',
+    WATER_E:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAHklEQVR4nGOwdVrzn1xsZjX7P8OoAaMGjBowXAwAAGlQKB8m9dxfAAAAAElFTkSuQmCC',
+    WATER_ES:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAJklEQVR4nGOwdVrzn1xsZjX7P8OoAaMGjBowWAwIiDrwn1wMMgAA6nQr0ND/05gAAAAASUVORK5CYII=',
+    WATER_ES_cNW:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAKUlEQVR4nGMws5r939ZpDVkYpJeBXM2jBowaMGoAtQ0IiDrwn1wMMgAAaL4rsLzpC8oAAAAASUVORK5CYII=',
+    WATER_E_cNW:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAIUlEQVR4nGMws5r939ZpDVkYpJeBXM2jBowaMGrAYDMAAOeLJ/+OWZ+uAAAAAElFTkSuQmCC',
+    WATER_N:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAALElEQVR4nGPQUNX/Twlm0Dfu+k8JZjCzmv2fEsxg67TmPyV41IBRA0YNgGAA1G0ZP9hwM0oAAAAASUVORK5CYII=',
+    WATER_NE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAALUlEQVR4nGPQUNX/Twlm0Dfu+k8JZjCzmv2fEsxg67TmP7l41IBRA0YNQBgAAFYxF5+s5n/3AAAAAElFTkSuQmCC',
+    WATER_NES:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAANElEQVR4nGPQUNX/Twlm0Dfu+k8JZjCzmv2fEsxg67TmP7l41IBRA4aTAQFRB/6Ti0EGAADXVRtQqUaJKgAAAABJRU5ErkJggg==',
+    WATER_NS:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAMUlEQVR4nGPQUNX/Twlm0Dfu+k8JZjCzmv2fEsxg67TmPyV41IBRA4aLAQFRB/5TggFWXB0v/fO5CAAAAABJRU5ErkJggg==',
+    WATER_NW:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAALElEQVR4nGPQUNX/Twlm0Dfu+k8JZjCzmv2fEgw2wNZpDdl41IBRA0YNgGAA9KIXn1Rf0H4AAAAASUVORK5CYII=',
+    WATER_NWE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAALUlEQVR4nGPQUNX/Twlm0Dfu+k8JZjCzmv2fEgw2wNZpDVl41IBRA0YNQBgAAHZmFf8x6J2RAAAAAElFTkSuQmCC',
+    WATER_NWES:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAMklEQVR4nGPQUNX/Twlm0Dfu+k8JZjCzmv2fEgw2wNZpDVl41IBRA4abAQFRB8jCIL0A6AoZcYPPBBYAAAAASUVORK5CYII=',
+    WATER_NWS:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAMElEQVR4nGPQUNX/Twlm0Dfu+k8JZjCzmv2fEgw2wNZpDdl41IBRA4aTAQFRB8jGAGcRG1CuPD+1AAAAAElFTkSuQmCC',
+    WATER_S:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAIElEQVR4nGOwdVrznxLMMGrAqAGjBgwWAwKiDvynBAMAv8wuDyx/U4QAAAAASUVORK5CYII=',
+    WATER_S_cNE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAKElEQVR4nGOwdVrzn1xsZjX7PwMlBoDwqAGjBowaQC0DAqIO/KcEAwBFli3vcn3fEAAAAABJRU5ErkJggg==',
+    WATER_S_cNW:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAJUlEQVR4nGMws5r939ZpDdmYgRLNowaMGjBqADUNCIg68J8SDAA+Fi3vD5A+qQAAAABJRU5ErkJggg==',
+    WATER_S_cNW_cNE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAKElEQVR4nGMws5r939ZpDVkYpJeBXM0wPGrAqAGjBlDLgICoA/8pwQDD0S3P7wjsKgAAAABJRU5ErkJggg==',
+    WATER_W:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAHUlEQVR4nGMws5r939ZpDdmYYdSAUQNGDRguBgAA8UEoH6uc8usAAAAASUVORK5CYII=',
+    WATER_WE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAH0lEQVR4nGMws5r939ZpDVkYpJdh1IBRA0YNGC4GAAActCYf8yAtpgAAAABJRU5ErkJggg==',
+    WATER_WES:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAJklEQVR4nGMws5r939ZpDVkYpJdh1IBRA0YNGEwGBEQdIAuD9AIAjlgpkT2SpQUAAAAASUVORK5CYII=',
+    WATER_WS:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAIklEQVR4nGMws5r939ZpDdmYYdSAUQNGDRhMBgREHSAbAwBjsCvQdCZmsQAAAABJRU5ErkJggg==',
+    WATER_WS_cNE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAJ0lEQVR4nGMws5r939ZpDVkYpJeBEgNAeNSAUQNGDaCmAQFRB8jGAOlrK7ABb8ANAAAAAElFTkSuQmCC',
+    WATER_W_cNE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAI0lEQVR4nGMws5r939ZpDVkYpJeBEgNAeNSAUQNGDRgsBgAAdwsn/4WsBk4AAAAASUVORK5CYII=',
+    WATER_cNE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAIklEQVR4nGOwdVrzn1xsZjX7PwMlBoDwqAGjBowaMFgMAADDpyn/egOowgAAAABJRU5ErkJggg==',
+    WATER_cNW:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAH0lEQVR4nGMws5r939ZpDdmYgRLNowaMGjBqwGAyAAC8Jyn//8sOogAAAABJRU5ErkJggg==',
+    WATER_cNW_cNE:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAIklEQVR4nGMws5r939ZpDVkYpJeBXM0wPGrAqAGjBgwWAwBB8Snfpn0VJAAAAABJRU5ErkJggg==',
+    player:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAASCAYAAABSO15qAAAACXBIWXMAAAsSAAALEgHS3X78AAAA+ElEQVR42p1SwQkCQQzcckSPAxUEka1AGxDBl/i1A23BEvwIluJPrCgy0VlyMbeIj8E1yUwmuaT9dpMCyOmwk9v1osAbMV8nIqlKfj7uij6RXoHjYiLn5aw4wBsx5EAKBdABQOE6t7KaNsIY3oghx1joAJ0AdAKB9vFGzOTjEWgdHWg7ilUFSHiPkhU2VhWYj767ejeoCQUwK5blRTyZy+0IgIwlIelFPNl+nSLAIyGZvxY2x2NTgWY4KDeAz0VYAu+A8Y6APV8QIgEr/FliuUoVGLdZAGvXO7BjsV4F+MfbtIV+FwBzKSrynWq5IvAPML4eA/Er0XJeQTsNl4PX0J8AAAAASUVORK5CYII=',
+  };
+  const T = 16;
+  const LEVEL = [
+    '#############',
+    '#:...#####..#',
+    '#....::::...#',
+    '#.B..#####.~#',
+    '#.........:~#',
+    '#....:::...~#',
+    '#....:::B.P.#',
+    '#....:::....#',
+    '#############',
+  ];
+  const LW = LEVEL[0].length,
+    LH = LEVEL.length;
+  const TINTS = { easy: '#4f9a5a', medium: '#4a6fa5', hard: '#c8643c', expert: '#8a6ee0' };
+  const PAL = {
+    d: '#312e3d',
+    a: '#3e414e',
+    b: '#4e5964',
+    c: '#5c7678',
+    e: '#4b4038',
+    f: '#433a39',
+  };
+
+  // --- sprites (palette letters, '.' = transparent); light from top-left, shadow bottom-right
+  const SPR = {
+    STUB: ['.cb.', 'cbbd', 'bbbd', '.dd.'],
+    STUBs: ['cb', 'bd'],
+    PEBt: ['b', 'd'],
+    PEBs: ['cb', 'dd'],
+    PEBm: ['.cb.', 'cbbb', '.ddd'],
+    PEBl: ['.ccb.', 'cbbbb', 'bbbbd', '.dddd'],
+  };
+  // Fable's two hand-drawn tiles, kept as drawn
+  const FULL = {
+    A: [
+      'aaaaaaaaaaaaaaaa',
+      'aaaaaaaaaaaaaaaa',
+      'aaacbaaaaaacbaaa',
+      'aacbbdaaaacbbdaa',
+      'aabbbdaaaabbbdaa',
+      'aaaddaaaaaaddaaa',
+      'aaaaaaaaaaaaaaaa',
+      'aaaaaaabdaaaaaaa',
+      'aaaaaaaaaaaaaaaa',
+      'aaaaaaaaaaaaaaaa',
+      'aaacbaaaaaacbaaa',
+      'aacbbdaaaacbbdaa',
+      'aabbbdaaaabbbdaa',
+      'aaaddaaaaaaddaaa',
+      'aaaaaaaaaaaaaaaa',
+      'aaaaaaaaaaaaaaaa',
+    ],
+    B: [
+      'aaaacbaaaaaaaaaa',
+      'aaacbbbaaaacbaaa',
+      'aaaadddaaaaadaaa',
+      'aaaaaaaaaaaaaaba',
+      'aaaabaaaaccbaada',
+      'aaaadaaacbbbbaaa',
+      'acbaaaaabbbbdaaa',
+      'abbdaaaaaddddaaa',
+      'aaddaaaaaaaaaaaa',
+      'aaaaaaaaaaaaaaba',
+      'aaaaacbaaaaaaada',
+      'aaaacbbbaaaacbaa',
+      'aaaabbbdaaaabbda',
+      'aaaaadddaaaaadda',
+      'abdaaaaaaaaaaaaa',
+      'aaaaaaaaaaaaaaaa',
+    ],
+  };
+  // A+B layouts: [sprite, x, y]; silt patches: [cx, cy, rx, ry]
+  const LAYOUTS = [
+    {
+      s: [
+        ['STUB', 2, 2],
+        ['STUB', 9, 9],
+        ['PEBm', 9, 3],
+        ['PEBs', 3, 11],
+        ['PEBt', 7, 7],
+        ['PEBt', 13, 13],
+      ],
+      silt: [
+        [5, 10, 4, 3],
+        [12, 5, 2, 2],
+      ],
+    },
+    {
+      s: [
+        ['STUB', 9, 2],
+        ['STUB', 3, 9],
+        ['PEBl', 1, 3],
+        ['PEBs', 11, 11],
+        ['PEBt', 7, 7],
+        ['PEBt', 6, 13],
+      ],
+      silt: [
+        [10, 10, 4, 3],
+        [3, 4, 3, 2],
+      ],
+    },
+    {
+      s: [
+        ['STUB', 2, 8],
+        ['STUB', 10, 4],
+        ['PEBm', 4, 2],
+        ['PEBm', 9, 11],
+        ['PEBt', 13, 10],
+        ['PEBt', 6, 13],
+      ],
+      silt: [
+        [5, 4, 3, 2],
+        [11, 12, 3, 2],
+      ],
+    },
+    {
+      s: [
+        ['STUB', 6, 2],
+        ['STUB', 11, 10],
+        ['PEBm', 1, 6],
+        ['PEBs', 11, 4],
+        ['PEBt', 7, 10],
+        ['PEBs', 3, 12],
+      ],
+      silt: [
+        [3, 8, 3, 3],
+        [10, 6, 3, 2],
+      ],
+    },
+  ];
+
+  const VARIANTS = [
+    {
+      id: 'now',
+      letter: '0',
+      name: "Aujourd'hui",
+      text: 'Une dalle claire au centre de la case, fendue en croix. Se lit comme un objet posé ou un dallage.',
+    },
+    {
+      id: 'A',
+      letter: 'A',
+      name: 'Souches',
+      text: 'Quatre petites stalagmites rondes et basses (croquis de Fable). Le héros passe entre, un tonneau non.',
+    },
+    {
+      id: 'B',
+      letter: 'B',
+      name: 'Éboulis',
+      text: 'Cailloux épars sur toute la case, chacun avec son ombre (croquis de Fable).',
+    },
+    {
+      id: 'AB',
+      letter: 'A+B',
+      name: 'Souches et cailloux',
+      text: 'Deux souches et quelques cailloux, le même dessin sur chaque case.',
+    },
+    {
+      id: 'ABC',
+      letter: 'A+B+C',
+      name: 'Avec terre meuble',
+      text: 'Le même dessin posé sur des plaques de terre plus chaude (une couleur en plus, #4b4038).',
+    },
+    {
+      id: 'ABv',
+      letter: 'A+B ~',
+      name: 'Souches et cailloux variés',
+      text: '4 dessins, parfois en miroir, choisis selon la position de la case. Une case donnée garde toujours le même.',
+    },
+    {
+      id: 'ABCv',
+      letter: 'A+B+C ~',
+      name: 'Variés avec terre meuble',
+      text: 'Comme la précédente, avec les plaques de terre.',
+    },
+  ];
+
+  const st = {
+    tint: 'none',
+    gray: false,
+    xbr: false,
+    amp: 1,
+    dust: 'pebbles',
+    hard: 'impact',
+    slow: false,
+    zoom: 3,
+    play: 'B',
+  };
+
+  function hash(x, y) {
+    let h = (x * 374761393 + y * 668265263) ^ 0x5bd1e995;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return (h ^ (h >>> 16)) >>> 0;
+  }
+
+  const IMG = {};
+  function loadAll() {
+    return Promise.all(
+      Object.entries(TEX).map(
+        ([k, src]) =>
+          new Promise((res) => {
+            const i = new Image();
+            i.onload = () => {
+              IMG[k] = i;
+              res();
+            };
+            i.onerror = () => res();
+            i.src = src;
+          }),
+      ),
+    );
+  }
+
+  // --- drawing the gravel overlay of one cell (ox, oy: top-left in canvas px; cx, cy: board cell)
+  function px(g, x, y, ch) {
+    if (ch === '.') return;
+    g.fillStyle = PAL[ch];
+    g.fillRect(x, y, 1, 1);
+  }
+  function sprite(g, ox, oy, name, x, y) {
+    const s = SPR[name];
+    for (let r = 0; r < s.length; r++)
+      for (let c = 0; c < s[r].length; c++) px(g, ox + x + c, oy + y + r, s[r][c]);
+  }
+  function silt(g, ox, oy, cx, cy, rx, ry, seed) {
+    for (let y = cy - ry - 1; y <= cy + ry + 1; y++)
+      for (let x = cx - rx - 1; x <= cx + rx + 1; x++) {
+        if (x < 1 || y < 1 || x > 14 || y > 14) continue;
+        const jag = ((hash(x + seed, y * 7 + seed) % 100) / 100) * 0.45;
+        const v = ((x - cx) / (rx + 0.5)) ** 2 + ((y - cy) / (ry + 0.5)) ** 2;
+        if (v < 1 - jag) px(g, ox + x, oy + y, v > 0.62 - jag ? 'f' : 'e');
+      }
+  }
+  function layoutDraw(g, ox, oy, L, mirror, withSilt, seed) {
+    const mx = (x, w) => (mirror ? 16 - x - w : x);
+    if (withSilt)
+      for (const [cx, cy, rx, ry] of L.silt)
+        silt(g, ox, oy, mirror ? 15 - cx : cx, cy, rx, ry, seed);
+    for (const [n, x, y] of L.s) sprite(g, ox, oy, n, mx(x, SPR[n][0].length), y);
+  }
+  function gravelCell(g, v, ox, oy, cx, cy) {
+    if (v === 'now') {
+      g.drawImage(IMG.GRAVEL, ox, oy);
+      return;
+    }
+    g.drawImage(IMG.FLOOR, ox, oy);
+    if (v === 'A' || v === 'B') {
+      const rows = FULL[v];
+      for (let r = 0; r < 16; r++)
+        for (let c = 0; c < 16; c++) if (rows[r][c] !== 'a') px(g, ox + c, oy + r, rows[r][c]);
+      return;
+    }
+    const varied = v.endsWith('v'),
+      withSilt = v.startsWith('ABC');
+    const h = hash(cx, cy);
+    const L = varied ? LAYOUTS[h % 4] : LAYOUTS[0];
+    layoutDraw(g, ox, oy, L, varied && ((h >>> 5) & 1) === 1, withSilt, varied ? h % 97 : 0);
+  }
+
+  // --- terrain
+  function isWall(rows, x, y) {
+    return y >= 0 && x >= 0 && y < rows.length && x < rows[0].length && rows[y][x] === '#';
+  }
+  function wallTex(rows, x, y) {
+    const w = (a, b) => isWall(rows, a, b);
+    const m =
+      (w(x, y - 1) ? 1 : 0) | (w(x - 1, y) ? 2 : 0) | (w(x + 1, y) ? 4 : 0) | (w(x, y + 1) ? 8 : 0);
+    return m === 0
+      ? 'WALL'
+      : 'WALL_' + (m & 1 ? 'N' : '') + (m & 2 ? 'W' : '') + (m & 4 ? 'E' : '') + (m & 8 ? 'S' : '');
+  }
+  function shoreKey(isW, x, y) {
+    const n = !isW(x, y - 1),
+      w = !isW(x - 1, y),
+      e = !isW(x + 1, y),
+      s = !isW(x, y + 1);
+    const nw = !n && !w && !isW(x - 1, y - 1),
+      ne = !n && !e && !isW(x + 1, y - 1);
+    const sides = (n ? 'N' : '') + (w ? 'W' : '') + (e ? 'E' : '') + (s ? 'S' : '');
+    return ['WATER', sides, nw ? 'cNW' : '', ne ? 'cNE' : ''].filter(Boolean).join('_');
+  }
+  function drawTerrain(g, rows, v, x0 = 0, y0 = 0, w = rows[0].length, h = rows.length) {
+    const isW = (x, y) =>
+      y >= 0 && x >= 0 && y < rows.length && x < rows[0].length && rows[y][x] === '~';
+    for (let y = y0; y < y0 + h; y++)
+      for (let x = x0; x < x0 + w; x++) {
+        const ch = rows[y][x],
+          ox = (x - x0) * T,
+          oy = (y - y0) * T;
+        if (ch === '#') g.drawImage(IMG[wallTex(rows, x, y)] || IMG.WALL, ox, oy);
+        else if (ch === '~') g.drawImage(IMG[shoreKey(isW, x, y)] || IMG.WATER, ox, oy);
+        else if (ch === ':') gravelCell(g, v, ox, oy, x, y);
+        else g.drawImage(IMG.FLOOR, ox, oy);
+      }
+    if (st.tint !== 'none') {
+      g.save();
+      g.globalCompositeOperation = 'color';
+      g.globalAlpha = 0.12;
+      g.fillStyle = TINTS[st.tint];
+      g.fillRect(0, 0, w * T, h * T);
+      g.restore();
+    }
+  }
+
+  // --- the level state
+  function parse() {
+    const terr = [],
+      barrels = [];
+    let hero = null;
+    LEVEL.forEach((row, y) => {
+      terr.push(
+        [...row]
+          .map((ch, x) => {
+            if (ch === 'B') {
+              barrels.push({ x, y });
+              return '.';
+            }
+            if (ch === 'P') {
+              hero = { x, y };
+              return '.';
+            }
+            return ch;
+          })
+          .join(''),
+      );
+    });
+    return { terr, barrels, hero };
+  }
+
+  // --- static panels
+  // --- xBR as the game does it (render/xbr.ts): terrain 4× whole and opaque; sprites 4× one by one,
+  // inside a 2 px transparent border with their colour bled under it; drawn back at 1/4, smoothed
+  const PADS = 2;
+  const F = () => (st.xbr ? 4 : 1);
+  function xbrCanvas(src, alpha) {
+    const w = src.width,
+      h = src.height;
+    const d = src.getContext('2d').getImageData(0, 0, w, h);
+    const out = xbr4x(new Uint32Array(d.data.buffer), w, h, { scaleAlpha: alpha });
+    const c = document.createElement('canvas');
+    c.width = w * 4;
+    c.height = h * 4;
+    c.getContext('2d').putImageData(
+      new ImageData(new Uint8ClampedArray(out.buffer), w * 4, h * 4),
+      0,
+      0,
+    );
+    return c;
+  }
+  function bleedCanvas(c) {
+    const g = c.getContext('2d'),
+      w = c.width,
+      h = c.height,
+      im = g.getImageData(0, 0, w, h),
+      data = im.data;
+    const known = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) known[i] = data[i * 4 + 3] > 0 ? 1 : 0;
+    for (;;) {
+      const next = [];
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          if (known[y * w + x]) continue;
+          let r = 0,
+            gg = 0,
+            b = 0,
+            n = 0;
+          for (let dy = -1; dy <= 1; dy++)
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = x + dx,
+                ny = y + dy;
+              if (nx < 0 || ny < 0 || nx >= w || ny >= h || !known[ny * w + nx]) continue;
+              const j = (ny * w + nx) * 4;
+              r += data[j];
+              gg += data[j + 1];
+              b += data[j + 2];
+              n++;
+            }
+          if (n) next.push([y * w + x, r / n, gg / n, b / n]);
+        }
+      if (!next.length) break;
+      for (const [i, r, gg, b] of next) {
+        data[i * 4] = Math.round(r);
+        data[i * 4 + 1] = Math.round(gg);
+        data[i * 4 + 2] = Math.round(b);
+        known[i] = 1;
+      }
+    }
+    g.putImageData(im, 0, 0);
+    return c;
+  }
+  const SM = {};
+  function buildSmoothSprites() {
+    for (const k of ['BLOCK', 'player']) {
+      const i = IMG[k],
+        c = document.createElement('canvas');
+      c.width = i.width + 2 * PADS;
+      c.height = i.height + 2 * PADS;
+      c.getContext('2d').drawImage(i, PADS, PADS);
+      SM[k] = xbrCanvas(bleedCanvas(c), true);
+    }
+  }
+  function drawSprite(g, key, x, y) {
+    if (!st.xbr) {
+      g.drawImage(IMG[key], x, y);
+      return;
+    }
+    const s = SM[key];
+    g.drawImage(s, x - PADS, y - PADS, s.width / 4, s.height / 4);
+  }
+  function prepCanvas(c, w, h) {
+    const f = F();
+    c.width = w * f;
+    c.height = h * f;
+    const g = c.getContext('2d');
+    g.setTransform(f, 0, 0, f, 0, 0);
+    g.imageSmoothingEnabled = false;
+    return g;
+  }
+  function smallTerrain(rows, v) {
+    const c = document.createElement('canvas');
+    c.width = rows[0].length * T;
+    c.height = rows.length * T;
+    drawTerrain(c.getContext('2d', { willReadFrequently: true }), rows, v);
+    return c;
+  }
+  const terrainLayer = (small) => (st.xbr ? xbrCanvas(small, false) : small);
+
+  function drawPieces(g, s, bump) {
+    for (const b of s.barrels) {
+      let dx = 0,
+        dy = 0;
+      if (bump && bump.b === b) {
+        dx = bump.dx * bump.off;
+        dy = bump.dy * bump.off;
+      }
+      drawSprite(g, 'BLOCK', Math.round(b.x * T + dx), Math.round(b.y * T + dy));
+    }
+    let hx = 0,
+      hy = 0;
+    if (bump) {
+      hx = bump.dx * bump.off;
+      hy = bump.dy * bump.off;
+    }
+    drawSprite(
+      g,
+      'player',
+      Math.round(s.hero.x * T + hx),
+      Math.round(s.hero.y * T + hy) - (IMG.player.height - T),
+    );
+  }
+
+  const panels = [];
+  function buildGrid() {
+    const grid = document.getElementById('grid'),
+      zoom = document.getElementById('zoom');
+    for (const v of VARIANTS) {
+      const f = document.createElement('figure');
+      const c = document.createElement('canvas');
+      c.width = LW * T;
+      c.height = LH * T;
+      c.tabIndex = 0;
+      c.setAttribute(
+        'aria-label',
+        'Variante ' + v.letter + ' : ' + v.name + ". Cliquer pour la charger dans l'essai jouable.",
+      );
+      const cap = document.createElement('figcaption');
+      cap.innerHTML = `<div class="name"><b>${v.letter}</b>${v.name}</div><p>${v.text}</p>`;
+      f.append(c, cap);
+      grid.append(f);
+      const pick = () => {
+        st.play = v.id;
+        redrawAll();
+        document.getElementById('play').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      };
+      c.onclick = pick;
+      c.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          pick();
+        }
+      };
+      panels.push({ v, f, c });
+
+      const zf = document.createElement('figure');
+      const zc = document.createElement('canvas');
+      zc.width = 5 * T;
+      zc.height = 5 * T;
+      zc.setAttribute('aria-label', 'Zone 3×3 de près, variante ' + v.letter);
+      const zcap = document.createElement('figcaption');
+      zcap.textContent = v.letter + ' · ' + v.name;
+      zf.append(zc, zcap);
+      zoom.append(zf);
+      panels.push({ v, zoom: zc });
+    }
+  }
+  const ZONE = ['#####', '#...#', '#...#', '#...#', '#####'].map((r, y) =>
+    [...r].map((ch, x) => (x >= 1 && x <= 3 && y >= 1 && y <= 3 ? ':' : '.')).join(''),
+  );
+  function redrawPanels() {
+    const s0 = parse();
+    for (const p of panels) {
+      if (p.zoom) {
+        const g = prepCanvas(p.zoom, 5 * T, 5 * T);
+        g.drawImage(terrainLayer(smallTerrain(ZONE, p.v.id)), 0, 0, 5 * T, 5 * T);
+        continue;
+      }
+      const g = prepCanvas(p.c, LW * T, LH * T);
+      g.drawImage(terrainLayer(smallTerrain(s0.terr, p.v.id)), 0, 0, LW * T, LH * T);
+      drawPieces(g, s0, null);
+      p.f.classList.toggle('on', p.v.id === st.play);
+    }
+  }
+
+  // --- playable board
+  let S = parse(),
+    bump = null,
+    dust = [];
+  const playC = document.getElementById('play');
+  let terrLayer = null;
+  function rebuildTerrain() {
+    terrLayer = terrainLayer(smallTerrain(S.terr, st.play));
+  }
+  function setStatus(t) {
+    document.getElementById('status').textContent = t;
+  }
+  const at = (x, y) => S.terr[y][x];
+  const barrelAt = (x, y) => S.barrels.find((b) => b.x === x && b.y === y);
+  function move(dx, dy) {
+    if (bump) return;
+    const tx = S.hero.x + dx,
+      ty = S.hero.y + dy,
+      t = at(tx, ty);
+    if (t === '#' || t === '~') {
+      setStatus(t === '#' ? 'Mur : le héros ne bouge pas.' : 'Eau : le héros ne bouge pas.');
+      return;
+    }
+    const b = barrelAt(tx, ty);
+    if (b) {
+      const bx = tx + dx,
+        by = ty + dy,
+        u = at(bx, by);
+      if (u === '#' || u === ':' || barrelAt(bx, by)) {
+        startBump(b, dx, dy, u === ':');
+        setStatus(
+          u === ':'
+            ? 'Refusé : le tonneau ne va pas sur le gravier.'
+            : u === '#'
+              ? 'Refusé : un mur derrière le tonneau.'
+              : 'Refusé : un autre tonneau derrière.',
+        );
+        return;
+      }
+      if (u === '~') {
+        S.barrels = S.barrels.filter((o) => o !== b);
+        const r = [...S.terr[by]];
+        r[bx] = '.';
+        S.terr[by] = r.join('');
+        rebuildTerrain();
+        setStatus("Le tonneau coule et comble l'eau.");
+      } else {
+        b.x = bx;
+        b.y = by;
+        setStatus('');
+      }
+    } else setStatus(t === ':' ? 'Le héros marche sur le gravier.' : '');
+    S.hero.x = tx;
+    S.hero.y = ty;
+  }
+  const OUT = 70,
+    BACK = 130;
+  function startBump(b, dx, dy, gravel) {
+    bump = { b, dx, dy, t0: performance.now(), off: 0, gravel, dusted: false };
+  }
+  function spawnDust(b, dx, dy) {
+    // at the barrel's leading edge, on the gravel side
+    const cx = b.x * T + 8 + dx * 8 + dx * st.amp,
+      cy = b.y * T + 8 + dy * 8 + dy * st.amp;
+    const cols = [PAL.c, PAL.b, '#8a90a0', PAL.c, PAL.b, '#8a90a0'];
+    for (let i = 0; i < 6; i++) {
+      const side = (i - 2.5) / 2.5; // spread along the edge
+      const px0 = cx + (dy !== 0 ? side * 6 : 0),
+        py0 = cy + (dx !== 0 ? side * 6 : 0);
+      dust.push({
+        x: px0,
+        y: py0 + (dx !== 0 ? 4 : 0),
+        vx: -dx * 0.012 + (dy !== 0 ? side * 0.02 : 0) + (dx !== 0 ? 0 : 0),
+        vy: -dy * 0.012 + (dx !== 0 ? side * 0.02 : 0) - 0.018,
+        life: 380 + (i % 3) * 60,
+        age: 0,
+        col: cols[i],
+      });
+    }
+  }
+  function spawnFx(kind, b, dx, dy) {
+    if (kind === 'none') return;
+    if (kind === 'grains') {
+      spawnDust(b, dx, dy);
+      return;
+    }
+    const cx = b.x * T + 8 + dx * 8,
+      cy = b.y * T + 8 + dy * 8 + (dx !== 0 ? 4 : 0);
+    const qx = -dy,
+      qy = dx; // perpendicular to the push
+    if (kind === 'puff')
+      for (const s of [-1, 1])
+        dust.push({
+          type: 'puff',
+          x: cx + qx * s * 3,
+          y: cy + qy * s * 3,
+          vx: qx * s * 0.012 - dx * 0.004,
+          vy: qy * s * 0.012 - dy * 0.004 - 0.006,
+          age: 0,
+          life: 340,
+        });
+    if (kind === 'pebbles')
+      [
+        [-1, 0.022, 3],
+        [1, 0.016, 2],
+        [0.2, 0.03, 4],
+      ].forEach(([s, sp, h], i) =>
+        dust.push({
+          type: 'peb',
+          x: cx + qx * s * 4 + dx * 2,
+          y: cy + qy * s * 4 + dy * 2,
+          vx: dx * sp + qx * s * 0.01,
+          vy: dy * sp + qy * s * 0.01,
+          h,
+          age: 0,
+          life: 600,
+          fly: 200 + i * 30,
+        }),
+      );
+    if (kind === 'shake')
+      dust.push({ type: 'shake', cx: b.x + dx, cy: b.y + dy, dx, dy, age: 0, life: 200 });
+    if (kind === 'impact') dust.push({ type: 'impact', x: cx, y: cy, dx, dy, age: 0, life: 150 });
+  }
+  function drawShake(g, d) {
+    const seq = [1, -1, 1, -1, 0],
+      o = seq[Math.min(seq.length - 1, Math.floor(d.age / 40))];
+    const X = d.cx * T,
+      Y = d.cy * T;
+    g.drawImage(IMG.FLOOR, X, Y);
+    g.save();
+    g.beginPath();
+    g.rect(X, Y, T, T);
+    g.clip();
+    const f = F();
+    g.drawImage(terrLayer, X * f, Y * f, T * f, T * f, X + d.dx * o, Y + d.dy * o, T, T);
+    g.restore();
+  }
+  function drawFx(g, d) {
+    const p = d.age / d.life;
+    if (d.type === 'shake') return;
+    if (d.type === 'puff') {
+      const r = 1 + 2.2 * Math.sqrt(p),
+        a = 0.75 * (1 - p);
+      for (let y = -3; y <= 3; y++)
+        for (let x = -3; x <= 3; x++) {
+          const q = Math.hypot(x, y);
+          if (q > r) continue;
+          const rim = q > r - 1;
+          g.globalAlpha = a * (rim ? 0.55 : 1);
+          g.fillStyle = rim ? PAL.c : '#7d8494';
+          g.fillRect(Math.round(d.x) + x, Math.round(d.y) + y, 1, 1);
+        }
+    } else if (d.type === 'peb') {
+      const t = Math.min(1, d.age / d.fly),
+        z = Math.round(d.h * 4 * t * (1 - t));
+      g.globalAlpha = d.age < d.fly ? 1 : Math.max(0, 1 - (d.age - d.fly) / (d.life - d.fly));
+      const X = Math.round(d.x),
+        Y = Math.round(d.y);
+      if (z > 0) {
+        g.fillStyle = PAL.d;
+        g.fillRect(X, Y + 1, 2, 1);
+      }
+      g.fillStyle = PAL.c;
+      g.fillRect(X, Y - z - 1, 1, 1);
+      g.fillStyle = PAL.b;
+      g.fillRect(X + 1, Y - z - 1, 1, 1);
+      g.fillRect(X, Y - z, 1, 1);
+      g.fillStyle = PAL.d;
+      g.fillRect(X + 1, Y - z, 1, 1);
+    } else if (d.type === 'impact') {
+      const fx = d.dx,
+        fy = d.dy,
+        qx = -d.dy,
+        qy = d.dx,
+        k = p < 0.5 ? 2 : 3;
+      g.globalAlpha = p < 0.5 ? 1 : 0.6;
+      g.fillStyle = '#c9ccd6';
+      for (const [ax, ay] of [
+        [qx, qy],
+        [-qx, -qy],
+        [qx - fx, qy - fy],
+        [-qx - fx, -qy - fy],
+      ])
+        for (let i = 0; i < 2; i++)
+          g.fillRect(Math.round(d.x + ax * (k + i)), Math.round(d.y + ay * (k + i)), 1, 1);
+    } else {
+      g.globalAlpha = Math.max(0, 1 - p) * 0.9;
+      g.fillStyle = d.col;
+      g.fillRect(Math.round(d.x), Math.round(d.y), 1, 1);
+    }
+  }
+  let last = performance.now();
+  function frame(now) {
+    const k = st.slow ? 3 : 1,
+      dt = (now - last) / k;
+    last = now;
+    if (bump) {
+      const e = (now - bump.t0) / k;
+      if (e < OUT) bump.off = st.amp * (1 - (1 - e / OUT) ** 2);
+      else if (e < OUT + BACK) {
+        if (!bump.dusted) {
+          bump.dusted = true;
+          spawnFx(bump.gravel ? st.dust : st.hard, bump.b, bump.dx, bump.dy);
+        }
+        const p = (e - OUT) / BACK;
+        bump.off = st.amp * (1 - (p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2));
+      } else bump = null;
+    }
+    for (const d of dust) {
+      d.age += dt;
+      if (d.type === 'peb') {
+        if (d.age < d.fly) {
+          d.x += d.vx * dt;
+          d.y += d.vy * dt;
+        }
+      } else if (d.vx !== undefined) {
+        d.x += d.vx * dt;
+        d.y += d.vy * dt;
+      }
+    }
+    dust = dust.filter((d) => d.age < d.life);
+    const g = playC.getContext('2d'),
+      f = F();
+    g.setTransform(f, 0, 0, f, 0, 0);
+    g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, LW * T, LH * T);
+    g.drawImage(terrLayer, 0, 0, LW * T, LH * T);
+    for (const d of dust) if (d.type === 'shake') drawShake(g, d);
+    drawPieces(g, S, bump);
+    for (const d of dust) drawFx(g, d);
+    g.globalAlpha = 1;
+    requestAnimationFrame(frame);
+  }
+
+  function redrawAll() {
+    playC.width = LW * T * F();
+    playC.height = LH * T * F();
+    document.getElementById('root').classList.toggle('xbr', !!st.xbr);
+    rebuildTerrain();
+    redrawPanels();
+    const v = VARIANTS.find((x) => x.id === st.play);
+    document.getElementById('playname').textContent = 'Variante ' + v.letter + ' · ' + v.name;
+    playC.style.width = LW * T * st.zoom + 'px';
+    document.getElementById('root').classList.toggle('gray', st.gray);
+    for (const [id, key] of [
+      ['tint', 'tint'],
+      ['amp', 'amp'],
+      ['zoomsel', 'zoom'],
+      ['dustsel', 'dust'],
+      ['hardsel', 'hard'],
+    ])
+      for (const b of document.querySelectorAll('#' + id + ' button'))
+        b.setAttribute('aria-pressed', String(b.dataset.v === String(st[key])));
+  }
+
+  function wire() {
+    const seg = (id, key, num) =>
+      (document.getElementById(id).onclick = (e) => {
+        const v = e.target.dataset?.v;
+        if (v) {
+          st[key] = num ? +v : v;
+          redrawAll();
+        }
+      });
+    seg('tint', 'tint');
+    seg('amp', 'amp', true);
+    seg('zoomsel', 'zoom', true);
+    document.getElementById('gray').onchange = (e) => {
+      st.gray = e.target.checked;
+      redrawAll();
+    };
+    document.getElementById('xbr').onchange = (e) => {
+      st.xbr = e.target.checked;
+      redrawAll();
+    };
+    seg('dustsel', 'dust');
+    seg('hardsel', 'hard');
+    document.getElementById('slow').onchange = (e) => {
+      st.slow = e.target.checked;
+    };
+    for (const b of document.querySelectorAll('.pad button'))
+      b.onclick = () => {
+        const [dx, dy] = b.dataset.d.split(',').map(Number);
+        move(dx, dy);
+      };
+    document.getElementById('reset').onclick = () => {
+      S = parse();
+      bump = null;
+      dust = [];
+      rebuildTerrain();
+      setStatus('');
+    };
+    document.getElementById('demo').onclick = () => {
+      S = parse();
+      bump = null;
+      dust = [];
+      rebuildTerrain();
+      S.hero = { x: 9, y: 6 };
+      setTimeout(() => move(-1, 0), 250);
+    };
+    const KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    window.addEventListener('keydown', (e) => {
+      const d = KEYS[e.key];
+      if (!d) return;
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input') return;
+      e.preventDefault();
+      move(d[0], d[1]);
+    });
+  }
+
+  loadAll().then(() => {
+    buildSmoothSprites();
+    buildGrid();
+    wire();
+    redrawAll();
+    requestAnimationFrame(frame);
+  });
+</script>
