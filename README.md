@@ -27,7 +27,7 @@ running out (except in master mode, below) — take your time, every move counts
 <table>
   <tr>
     <td><img src="docs/screenshots/castaway-start.png" alt="Castaway at the start: the hero and three barrels on an island ringed by water"></td>
-    <td><img src="docs/screenshots/castaway-bridges.png" alt="Castaway after 26 moves: the barrels have sunk into the water and become bridges"></td>
+    <td><img src="docs/screenshots/castaway-bridges.png" alt="Castaway after 26 moves: two barrels pushed into the water float there, level with the surface, as bridges"></td>
   </tr>
   <tr>
     <td align="center"><b>Castaway</b> — stranded on an island with three barrels…</td>
