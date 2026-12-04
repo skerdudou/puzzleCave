@@ -48,6 +48,10 @@
     "name": { "en": "Hard", "fr": "Difficile", "de": "Schwer", "es": "Difícil", "it": "Difficile" },
     "unlockAfter": 4,
     "levels": [
+      "pc-56",
+      "pc-57",
+      "pc-58",
+      "pc-59",
       "pc-04",
       "pc-43",
       "pc-48",
