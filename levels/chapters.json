@@ -15,6 +15,9 @@
       "pc-21",
       "pc-23",
       "pc-26",
+      "pc-35",
+      "pc-19",
+      "pc-51",
       "pc-29"
     ]
   },
@@ -23,9 +26,6 @@
     "name": { "en": "Medium", "fr": "Moyen", "de": "Mittel", "es": "Medio", "it": "Medio" },
     "unlockAfter": 4,
     "levels": [
-      "pc-35",
-      "pc-19",
-      "pc-51",
       "pc-34",
       "pc-39",
       "pc-33",
@@ -60,9 +60,8 @@
       "pc-49",
       "pc-06",
       "pc-47",
-      "pc-44",
       "pc-16",
-      "pc-03",
+      "pc-44",
       "pc-17"
     ]
   },
@@ -70,6 +69,17 @@
     "id": "expert",
     "name": { "en": "Expert", "fr": "Expert", "de": "Experte", "es": "Experto", "it": "Esperto" },
     "unlockAfter": 4,
-    "levels": ["pc-08", "pc-12", "pc-11", "pc-13", "pc-14", "pc-50", "pc-07", "pc-09", "pc-18"]
+    "levels": [
+      "pc-03",
+      "pc-08",
+      "pc-12",
+      "pc-11",
+      "pc-13",
+      "pc-14",
+      "pc-50",
+      "pc-07",
+      "pc-09",
+      "pc-18"
+    ]
   }
 ]
