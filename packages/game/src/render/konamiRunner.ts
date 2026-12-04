@@ -14,7 +14,7 @@ export function runAcross(scene: Phaser.Scene): void {
   const size = px(56);
   const ground = scene.scale.height - px(70);
   const hero = scene.add
-    .image(-size, ground, 'player')
+    .image(-size, ground, 'player_side')
     .setDisplaySize(size, size)
     .setOrigin(0.5, 1)
     .setDepth(20)

@@ -12,23 +12,17 @@ import {
   pebbles,
   recoil,
 } from './bumpFx';
-import { shoreAt, shoreTexture } from './shore';
 import { SUNK_STEPS, WATERLINE, shownTerrain, sunkCells, sunkKey } from './sunk';
 import { SMOOTH_FACTOR, SPRITE_PAD, addPixels, smoothKey, texturePixels } from './smoothing';
 import { cropClamped, type Rgba } from './upscale';
 import { xbr, xbrPatch } from './xbr';
 import { mixTowards } from './ambience';
-import { wallMask, wallTexture } from './autotile';
+import { playerArt } from './playerArt';
+import { terrainTexture } from './terrainArt';
 import type { BoardLayout } from './layout';
 import { setDebug } from '../debug';
 
 const TILE = 16;
-const TERRAIN_TEX: Record<Exclude<Terrain, 'wall'>, string> = {
-  floor: 'FLOOR',
-  gravel: 'GRAVEL',
-  water: 'WATER',
-  exit: 'EXIT',
-};
 const OBJ_TEX: Record<ObjKind, string> = { key: 'KEY', door: 'DOOR', block: 'BLOCK' };
 
 /**
@@ -254,9 +248,9 @@ export class BoardView {
       items.add(img);
       return img;
     });
-    // player.png is 16×18: it sticks out 2 px upward
+    // the player's art is 16×18: it sticks out 2 px upward
     this.player = this.image(state.player.x * TILE, state.player.y * TILE, 'player', 2);
-    this.player.setFlipX(state.facing === 'left');
+    this.face(state.facing);
     if (state.status === 'drowned') this.player.setAlpha(0.4);
     items.add(this.player);
     this.topFxLayer = this.scene.add.container(0, 0);
@@ -307,8 +301,7 @@ export class BoardView {
     for (const e of events) {
       switch (e.type) {
         case 'turned':
-          if (e.facing === 'left' || e.facing === 'right')
-            this.player.setFlipX(e.facing === 'left');
+          this.face(e.facing);
           break;
         case 'moved':
           this.slide(this.player, e.to, durationMs);
@@ -385,17 +378,15 @@ export class BoardView {
     this.smooth = null;
   }
 
-  /** The art of the terrain at cell `i` (a wall's after its neighbours). */
+  /** The player turned to `dir`: seen from the front, the back or in profile. */
+  private face(dir: Dir): void {
+    const { key, flip } = playerArt(dir);
+    this.player.setTexture(this.tex(key)[0]).setFlipX(flip);
+  }
+
+  /** The art of the terrain at cell `i` (after its neighbours: walls' joins, banks, shadows). */
   private terrainKey(i: number): string {
-    const w = this.width;
-    const t = this.terrainNow[i]!;
-    const is = (kind: Terrain) => (x: number, y: number) =>
-      x >= 0 && y >= 0 && x < w && y < this.height && this.terrainNow[y * w + x] === kind;
-    const [x, y] = [i % w, Math.floor(i / w)];
-    // walls and water after their neighbours: the walls' joins, the water's banks
-    if (t === 'wall') return wallTexture(wallMask(is('wall'), x, y));
-    if (t === 'water') return shoreTexture(shoreAt(is('water'), x, y));
-    return TERRAIN_TEX[t];
+    return terrainTexture(this.terrainNow, this.width, i);
   }
 
   /**

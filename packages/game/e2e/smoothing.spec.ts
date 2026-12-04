@@ -3,9 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { initialState, step, type Dir, type GameState, parseSolution } from '@puzzlecave/core';
 import { loadPack } from '@puzzlecave/tiled';
-import { wallMask, wallTexture } from '../src/render/autotile';
-import { shoreAt, shoreTexture } from '../src/render/shore';
 import { shownTerrain, sunkCells } from '../src/render/sunk';
+import { terrainTexture } from '../src/render/terrainArt';
 import { SAVE_KEY } from '../src/save';
 import { encodedSave } from './storedSave';
 import { goToLevel } from './select';
@@ -46,16 +45,9 @@ const sinking = (() => {
   return best;
 })();
 
-/** Each cell's texture for a state, as the board draws it unsmoothed (walls' joins, water's banks). */
+/** Each cell's texture for a state, as the board draws it unsmoothed (joins, banks, shadows). */
 function tilesOf(s: GameState): string[] {
-  const is = (kind: string) => (x: number, y: number) =>
-    x >= 0 && y >= 0 && x < s.width && y < s.height && s.terrain[y * s.width + x] === kind;
-  return s.terrain.map((t, i) => {
-    const [x, y] = [i % s.width, Math.floor(i / s.width)];
-    if (t === 'wall') return wallTexture(wallMask(is('wall'), x, y));
-    if (t === 'water') return shoreTexture(shoreAt(is('water'), x, y));
-    return t.toUpperCase();
-  });
+  return s.terrain.map((_, i) => terrainTexture(s.terrain, s.width, i));
 }
 
 async function open(

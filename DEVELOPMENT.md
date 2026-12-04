@@ -608,6 +608,14 @@ chosen by their neighbours (`src/render/autotile.ts`, `src/render/shore.ts`):
   along a bank to the south, a 1 px light lip. The 25 files were drawn once from `WATER.png` by
   those rules; like the walls, they are edited as images (a change to `WATER.png` means
   redrawing them).
+- The walls stand above the floor: each casts a shadow (its cell shifted 3 px down, widened 1 px
+  on each side) onto the floor, the gravel and the exit, never onto the water (shaded by its own
+  banks) nor onto walls: 3 rows under a wall to the north, 1 column beside one to the west or
+  east. Those textures (`FLOOR~N_cNE`…) are not files: they are made at start from the plain ones
+  (`src/render/wallShadow.ts`). Shaded as the water's banks: the rows from the wall's foot keep 76, 85
+  then 93 % of their light, the column beside 89 % (`ROW_LIGHT`, `SIDE_LIGHT`).
+- The player faces the way they last went: `player.png` from the front, `player_up.png` from the
+  back, `player_side.png` facing right (flipped facing left).
 
 **Smoothing** (Options › Graphics, on by default): the art is drawn 4× larger through xBR
 (`xbr-js`, `src/render/smoothing.ts`). The terrain is assembled whole and smoothed when a level

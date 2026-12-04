@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { levels } from '../levels';
 import { afterStartCheck, hideUpdatingAfter, startScreen } from '../pwa';
 import { SHORE_TEXTURES } from '../render/shore';
+import { SHADED_TEXTURES, shade } from '../render/wallShadow';
 import { SUNK_STEPS, SUNK_TEXTURES, sunkBlock, sunkKey } from '../render/sunk';
 import {
   SMOOTH_SPRITES,
@@ -22,6 +23,8 @@ export const TEXTURES = [
   'DOOR',
   'BLOCK',
   'player',
+  'player_up',
+  'player_side',
   'WALL',
   'WALL_N',
   'WALL_W',
@@ -60,6 +63,16 @@ export class BootScene extends Phaser.Scene {
       for (const by of SUNK_STEPS)
         addPixels(this.textures, sunkKey(by), sunkBlock(block, by), false, false);
     }
+    // the floor, the gravel and the exit in the walls' shadow, made from their art
+    for (const { key, base, shadow } of SHADED_TEXTURES)
+      if (this.textures.exists(base))
+        addPixels(
+          this.textures,
+          key,
+          shade(texturePixels(this.textures, base), shadow),
+          false,
+          false,
+        );
     // the sprites that move, smoothed once (the board smooths its terrain itself)
     for (const key of [...SMOOTH_SPRITES, ...SUNK_TEXTURES])
       if (this.textures.exists(key))

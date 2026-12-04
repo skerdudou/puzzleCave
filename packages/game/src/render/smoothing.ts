@@ -2,11 +2,12 @@
 // 4× larger through xBR — the terrain whole when a level is drawn (BoardView), the sprites that
 // move once at start (BootScene); off, the art as it is.
 import Phaser from 'phaser';
+import { PLAYER_TEXTURES } from './playerArt';
 import type { Rgba } from './upscale';
 export { SMOOTH_FACTOR, SPRITE_PAD, smoothSprite, xbr, xbrPatch } from './xbr';
 
 /** The textures that move on the board: smoothed one by one at start. */
-export const SMOOTH_SPRITES = ['KEY', 'DOOR', 'BLOCK', 'player'] as const;
+export const SMOOTH_SPRITES = ['KEY', 'DOOR', 'BLOCK', ...PLAYER_TEXTURES] as const;
 /** The texture of `key` drawn smoothed or not (the art itself). */
 export const smoothKey = (key: string, on: boolean): string => (on ? `smooth/${key}` : key);
 
