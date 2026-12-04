@@ -19,11 +19,30 @@ import { xbr, xbrPatch } from './xbr';
 import { mixTowards } from './ambience';
 import { playerArt } from './playerArt';
 import { terrainTexture } from './terrainArt';
+import {
+  FOOT_TEXTURE,
+  PEBBLE_DARK,
+  PEBBLE_LIGHT,
+  PEBBLE_MID,
+  PEBBLE_PIXELS,
+  cellPebbles,
+  floorPebbles,
+  type Pebble,
+} from './decor';
 import type { BoardLayout } from './layout';
 import { setDebug } from '../debug';
 
 const TILE = 16;
 const OBJ_TEX: Record<ObjKind, string> = { key: 'KEY', door: 'DOOR', block: 'BLOCK' };
+/**
+ * A barrel standing on gravel is drawn tilted by this much (degrees), around its centre, one way
+ * or the other by the parity of its cell: it reads as resting on loose pebbles, not on the floor,
+ * so the player sees that it can leave the gravel but never come back. Pushed off, it straightens
+ * up during the slide.
+ */
+const GRAVEL_TILT_DEG = 10;
+/** data key of a sprite drawn around its centre: its offset from the cell's corner (px) */
+const CENTRED = 'centred';
 
 /**
  * The terrain smoothed whole: the terrain it shows, its art assembled (`small`) and through xBR
@@ -61,11 +80,34 @@ const SPLASH_MS = 480;
 const RIPPLE_MS = 750;
 const DROP_COLOR = 0xb4b9ff;
 const RING_COLOR = 0x6c72d6;
-/** A bump's pebbles (the gravel's own greys) and choc. */
-const PEBBLE_LIGHT = 0x5c7678;
-const PEBBLE_MID = 0x4e5964;
-const PEBBLE_DARK = 0x312e3d;
+/** A bump's choc (its pebbles are the gravel's greys, PEBBLE_*). */
 const CHOC_COLOR = 0xc9ccd6;
+/** How strongly the pebbles scattered on the floor show (they only dress it up). */
+const FLOOR_PEBBLE_ALPHA = 0.5;
+
+/** A still pebble, 2×2 art px with its top-left at (x, y). */
+function drawPebble(g: Phaser.GameObjects.Graphics, x: number, y: number, alpha = 1): void {
+  for (const [dx, dy, rgb] of PEBBLE_PIXELS) g.fillStyle(rgb, alpha).fillRect(x + dx, y + dy, 1, 1);
+}
+
+/**
+ * A cell's art (TILE × TILE) with `pebbles` blended in at FLOOR_PEBBLE_ALPHA, the same pebble as
+ * drawPebble: painted into the terrain before xBR, they are smoothed with the floor.
+ */
+function withPebbles(art: Rgba, pebbles: readonly Pebble[]): Rgba {
+  if (!pebbles.length) return art;
+  const data = art.data.slice();
+  for (const p of pebbles)
+    for (const [dx, dy, rgb] of PEBBLE_PIXELS) {
+      const [x, y] = [p.x + dx, p.y + dy];
+      if (x < 0 || y < 0 || x >= TILE || y >= TILE) continue;
+      const k = (y * TILE + x) * 4;
+      [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff].forEach((c, n) => {
+        data[k + n] = Math.round(data[k + n]! + (c - data[k + n]!) * FLOOR_PEBBLE_ALPHA);
+      });
+    }
+  return { w: art.w, h: art.h, data };
+}
 /** A splash's drops (the same each time): where they start, how they fly (art px per ms). */
 const DROPS = Array.from({ length: 7 }, (_, n) => {
   const a = Math.sin((n + 1) * 12.9898) * 43758.5453;
@@ -116,6 +158,8 @@ export class BoardView {
   /** the barrels sunk, by cell (over the water, under the other things) */
   private sunk: (Phaser.GameObjects.Image | null)[] = [];
   private sunkLayer: Phaser.GameObjects.Container | null = null;
+  /** the pebbles at the foot of each barrel resting on gravel, by cell */
+  private feet: (Phaser.GameObjects.Image | null)[] = [];
   /** the splashes and ripples, over the sunk barrels */
   private fxLayer: Phaser.GameObjects.Container | null = null;
   /** the effects drawn over the things (a bump's choc) */
@@ -223,6 +267,14 @@ export class BoardView {
         return img;
       });
     this.applyTerrainTint();
+    // a few pebbles on the floor, under everything else (the floor never turns into anything);
+    // the smoothed terrain has them painted in already (paintCell)
+    if (!this.smoothing) {
+      const decor = this.scene.add.graphics();
+      for (const p of floorPebbles(state.terrain, state.width, TILE))
+        drawPebble(decor, p.x, p.y, FLOOR_PEBBLE_ALPHA);
+      root.add(decor);
+    }
     this.drawItems(state);
   }
 
@@ -238,14 +290,25 @@ export class BoardView {
     this.sunk = state.terrain.map(() => null);
     if (this.start)
       for (const i of sunkCells(this.start, state.terrain)) this.addSunk(i, SUNK_REST);
+    this.feet = state.objects.map(() => null);
     this.objects = state.objects.map((o, i) => {
       if (!o) return null;
-      const img = this.image(
-        (i % state.width) * TILE,
-        Math.floor(i / state.width) * TILE,
-        OBJ_TEX[o],
-      );
+      const x = i % state.width;
+      const y = Math.floor(i / state.width);
+      const img = this.image(x * TILE, y * TILE, OBJ_TEX[o]);
+      if (o === 'block' && state.terrain[i] === 'gravel')
+        img
+          .setOrigin(0.5, 0.5)
+          .setData(CENTRED, TILE / 2)
+          .setPosition(x * TILE + TILE / 2, y * TILE + TILE / 2)
+          .setAngle(((x + y) % 2 ? 1 : -1) * GRAVEL_TILT_DEG);
       items.add(img);
+      if (o === 'block' && state.terrain[i] === 'gravel') {
+        // a little of the gravel shows at its foot, over the barrel
+        const foot = this.image(x * TILE, y * TILE, FOOT_TEXTURE);
+        items.add(foot);
+        this.feet[i] = foot;
+      }
       return img;
     });
     // the player's art is 16×18: it sticks out 2 px upward
@@ -311,6 +374,19 @@ export class BoardView {
           const from = this.at(e.from);
           const img = this.objects[from] ?? null;
           this.objects[from] = null;
+          const foot = this.feet[from];
+          if (foot) {
+            // the barrel leaves the gravel: the pebbles at its foot fade away as it slides
+            this.feet[from] = null;
+            if (durationMs <= 0) foot.destroy();
+            else
+              this.scene.tweens.add({
+                targets: foot,
+                alpha: 0,
+                duration: durationMs,
+                onComplete: () => foot.destroy(),
+              });
+          }
           if (img) {
             this.objects[this.at(e.to)] = img;
             this.slide(img, e.to, durationMs);
@@ -444,8 +520,13 @@ export class BoardView {
     if (barrel) moving.push([barrel, dest]);
     const place = (r: number) => {
       for (const [img, cell] of moving)
-        if (img.active)
-          img.setPosition(cell.x * TILE + d.x * BUMP_PX * r, cell.y * TILE + d.y * BUMP_PX * r);
+        if (img.active) {
+          const c = (img.getData(CENTRED) as number | undefined) ?? 0;
+          img.setPosition(
+            cell.x * TILE + c + d.x * BUMP_PX * r,
+            cell.y * TILE + c + d.y * BUMP_PX * r,
+          );
+        }
     };
     const entry: Pending = { stop: () => {}, finish: () => place(0), done: false };
     const total = BUMP_OUT_MS + BUMP_BACK_MS;
@@ -743,6 +824,8 @@ export class BoardView {
     const key = this.terrainKey(i);
     let art = tilePixels.get(key);
     if (!art) tilePixels.set(key, (art = texturePixels(this.scene.textures, key)));
+    if (this.terrainNow[i] === 'floor')
+      art = withPebbles(art, cellPebbles(i % this.width, Math.floor(i / this.width), TILE));
     const [ox, oy] = [(i % this.width) * TILE, Math.floor(i / this.width) * TILE];
     let box: { x0: number; y0: number; x1: number; y1: number } | null = null;
     for (let y = 0; y < TILE; y++)
@@ -782,9 +865,12 @@ export class BoardView {
   }
 
   private slide(img: Phaser.GameObjects.Image, to: Pos, durationMs: number): void {
-    const x = to.x * TILE;
-    const y = to.y * TILE;
-    const finish = () => img.setPosition(x, y);
+    // a sprite drawn around its centre (a barrel tilted on gravel) keeps that offset; a barrel
+    // always leaves gravel for floor or water, so it straightens up on the way
+    const c = (img.getData(CENTRED) as number | undefined) ?? 0;
+    const x = to.x * TILE + c;
+    const y = to.y * TILE + c;
+    const finish = () => img.setPosition(x, y).setAngle(0);
     if (durationMs <= 0) {
       finish();
       return;
@@ -794,6 +880,7 @@ export class BoardView {
       targets: img,
       x,
       y,
+      angle: 0,
       duration: durationMs,
       ease: 'Linear',
       onComplete: () => {

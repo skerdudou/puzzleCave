@@ -7,7 +7,7 @@ import type { Rgba } from './upscale';
 export { SMOOTH_FACTOR, SPRITE_PAD, smoothSprite, xbr, xbrPatch } from './xbr';
 
 /** The textures that move on the board: smoothed one by one at start. */
-export const SMOOTH_SPRITES = ['KEY', 'DOOR', 'BLOCK', ...PLAYER_TEXTURES] as const;
+export const SMOOTH_SPRITES = ['KEY', 'DOOR', 'BLOCK', ...PLAYER_TEXTURES, 'BARREL_FOOT'] as const;
 /** The texture of `key` drawn smoothed or not (the art itself). */
 export const smoothKey = (key: string, on: boolean): string => (on ? `smooth/${key}` : key);
 

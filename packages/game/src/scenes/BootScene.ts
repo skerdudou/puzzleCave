@@ -3,6 +3,7 @@ import { levels } from '../levels';
 import { afterStartCheck, hideUpdatingAfter, startScreen } from '../pwa';
 import { SHORE_TEXTURES } from '../render/shore';
 import { SHADED_TEXTURES, shade } from '../render/wallShadow';
+import { FOOT_TEXTURE, footArt } from '../render/decor';
 import { SUNK_STEPS, SUNK_TEXTURES, sunkBlock, sunkKey } from '../render/sunk';
 import {
   SMOOTH_SPRITES,
@@ -73,6 +74,8 @@ export class BootScene extends Phaser.Scene {
           false,
           false,
         );
+    // the pebbles at the foot of a barrel on gravel, made from their pixels
+    addPixels(this.textures, FOOT_TEXTURE, footArt(16), false, false);
     // the sprites that move, smoothed once (the board smooths its terrain itself)
     for (const key of [...SMOOTH_SPRITES, ...SUNK_TEXTURES])
       if (this.textures.exists(key))
