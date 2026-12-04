@@ -11,8 +11,8 @@ import type { GameEvent } from '@puzzlecave/core';
 export const SOUNDS = {
   step: [0.15, 0.1, 260, 0, 0, 0.03, 1],
   bump: [0.4, 0.05, 90, 0, 0, 0.06, 2, 1, -5],
-  // a muffled scrape: low noise, soft attack, drawn out, low-passed at 700 Hz (negative filter)
-  push: [0.8, 0.1, 60, 0.03, 0.08, 0.1, 4, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0.8, 0, 0, -700],
+  // a muffled grainy scrape: low noise, soft attack, a light tremolo, low-passed at 500 Hz (negative filter)
+  push: [1, 0.1, 90, 0.04, 0.12, 0.12, 4, 1, -0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0.7, 0, 0.3, -500],
   sink: [0.6, 0.3, 400, 0.01, 0.1, 0.3, 4, 1, -8, 0, 0, 0, 0, 0.5],
   key: [0.5, 0, 880, 0.01, 0.05, 0.2, 0, 1, 0, 0, 440, 0.06],
   door: [0.5, 0.05, 200, 0.01, 0.04, 0.15, 2, 1, 0, 0, -80, 0.05],
