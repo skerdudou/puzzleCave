@@ -7,11 +7,13 @@ import {
   SaveStore,
   defaultSave,
   encodeSave,
+  exportCloud,
   exportSave,
   importSave,
   migrate,
   parseSave,
   PREVIEW_KEYS,
+  RELEASE_KEYS,
   type KV,
   type SaveContext,
   type SaveData,
@@ -415,7 +417,7 @@ test('a plain JSON save is refused: only an exported file imports', () => {
   expect(() => importSave(JSON.stringify(exported(), null, 2))).toThrow();
 });
 
-test.each(['', 'null', '[]', '{"version":1}', '{"version":3,"levels":{}}'])(
+test.each(['', 'null', '[]', '{"version":1}', '{"version":4,"levels":{}}'])(
   'an unusable file is refused: %s',
   (raw) => {
     expect(() => parseSave(raw)).toThrow();
@@ -490,7 +492,7 @@ test('version 1: nothing derived for a level without master mode, unknown, or wi
   expect(d.levels['pc-14']!.medals).toEqual({ moves: 'gold' });
 });
 
-test('version 1 through the store: migrated on load, written back as version 2', () => {
+test('version 1 through the store: migrated on load, written back as the current version', () => {
   const kv = mem({
     [SAVE_KEY]: encodeSave(v1({ 'pc-14': { completed: true, masterBestMoves: 600, medals: {} } })),
   });
@@ -499,7 +501,7 @@ test('version 1 through the store: migrated on load, written back as version 2',
   expect(d.levels['pc-14']!.medals).toEqual({ master: 'master' });
   store.save(d);
   expect(importSave(kv.data[SAVE_KEY]!)).toMatchObject({
-    version: 2,
+    version: SAVE_VERSION,
     levels: { 'pc-14': { medals: { master: 'master' } } },
   });
 });
@@ -637,10 +639,66 @@ test('malformed replays are dropped, readable ones kept', () => {
       d: 5,
     },
   };
-  expect(parseSave(JSON.stringify(raw)).replays).toEqual({ a: { mode: 'master', moves: 'UD' } });
+  expect(parseSave(JSON.stringify(raw)).replays).toEqual({
+    a: { mode: 'master', moves: 'UD', savedAt: 0 },
+  });
 });
 test('export then import keeps the replays', () => {
   const d = defaultSave();
-  d.replays = { a: { mode: 'normal', moves: 'URDL' } };
+  d.replays = { a: { mode: 'normal', moves: 'URDL', savedAt: 12 } };
   expect(importSave(exportSave(d)).replays).toEqual(d.replays);
+});
+
+test('migrates a version 2 save: replays dated, no deletions, resetAt 0', () => {
+  const start = Date.now();
+  const d = parseSave(
+    JSON.stringify({
+      version: 2,
+      settings: {},
+      levels: {},
+      replays: { x: { mode: 'normal', moves: 'UD' } },
+    }),
+  );
+  expect(d.version).toBe(3);
+  expect(d.replays.x!.savedAt).toBeGreaterThanOrEqual(start);
+  expect(d.replayDeletions).toEqual({});
+  expect(d.resetAt).toBe(0);
+});
+test('sanitises replayDeletions and resetAt', () => {
+  const raw = {
+    version: 3,
+    settings: {},
+    levels: {},
+    replays: { a: { mode: 'normal', moves: 'U' } },
+    replayDeletions: { b: 12, c: 'x', d: null },
+    resetAt: 'soon',
+  };
+  const d = parseSave(JSON.stringify(raw));
+  expect(d.replayDeletions).toEqual({ b: 12 });
+  expect(d.resetAt).toBe(0);
+  expect(d.replays.a!.savedAt).toBe(0);
+  const bare = parseSave(JSON.stringify({ version: 3, settings: {}, levels: {} }));
+  expect(bare.replayDeletions).toEqual({});
+  expect(bare.resetAt).toBe(0);
+});
+test('exportCloud leaves the settings out', () => {
+  const d = defaultSave();
+  d.settings.sound = false;
+  d.replays = { a: { mode: 'normal', moves: 'UD', savedAt: 5 } };
+  d.resetAt = 7;
+  const text = exportCloud(d);
+  // read back through importSave: the settings come back as the defaults
+  expect(importSave(text)).toEqual({ ...d, settings: defaultSave().settings });
+  // the settings change nothing in the text
+  expect(exportCloud({ ...d, settings: { ...d.settings, sound: true } })).toBe(text);
+});
+test("preview keys are apart from the release's", () => {
+  for (const k of ['save', 'corrupt', 'cloud', 'driveFile'] as const) {
+    expect(PREVIEW_KEYS[k]).toBeTruthy();
+    expect(PREVIEW_KEYS[k]).not.toBe(RELEASE_KEYS[k]);
+  }
+  expect(RELEASE_KEYS.driveFile).toBe('puzzlecave.save.json');
+  expect(PREVIEW_KEYS.driveFile).toBe('puzzlecave.preview.save.json');
+  expect(RELEASE_KEYS.cloud).toBe('puzzlecave.cloud.v1');
+  expect(PREVIEW_KEYS.cloud).toBe('puzzlecave.preview.cloud.v1');
 });

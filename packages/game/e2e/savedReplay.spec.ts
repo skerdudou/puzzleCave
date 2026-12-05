@@ -66,9 +66,10 @@ test('finish a level, watch the run, save it: the save keeps the moves', async (
   // the same buttons, Save shown done ("Saved", greyed): no Import or Delete appearing
   await expect.poll(() => field(page, 'replaySaveDone')).toBe(true);
   expect(await playerActions(page)).toEqual(['save', 'export']);
-  expect((await storedSave(page))?.replays['pc-01']).toEqual({
+  expect((await storedSave(page))?.replays['pc-01']).toMatchObject({
     mode: 'normal',
     moves: solutionLetters,
+    savedAt: expect.any(Number),
   });
   // pressed again: nothing (it does not ask to replace the replay just saved)
   await click(page, await actionButton(page, 'save'));
@@ -89,7 +90,7 @@ test('import a replay for a level without one, then the camera shows it', async 
   await page.locator('#import-replay-text').fill(solutionLetters);
   await page.getByRole('button', { name: 'Import' }).click();
   await waitScene(page, 'Replay');
-  expect((await storedSave(page))?.replays['pc-01']).toEqual({
+  expect((await storedSave(page))?.replays['pc-01']).toMatchObject({
     mode: 'normal',
     moves: solutionLetters,
   });

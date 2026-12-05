@@ -23,8 +23,9 @@ export function parseReplayText(text: string): SavedReplay {
   return toSaved(dirs, master ? 'master' : 'normal');
 }
 
+/** A replay to keep, dated now (setReplay dates it again when it is saved). */
 export function toSaved(moves: readonly Dir[], mode: Mode): SavedReplay {
-  return { mode, moves: moves.map((d) => LETTER[d]).join('') };
+  return { mode, moves: moves.map((d) => LETTER[d]).join(''), savedAt: Date.now() };
 }
 
 export function movesOf(r: SavedReplay): Dir[] {

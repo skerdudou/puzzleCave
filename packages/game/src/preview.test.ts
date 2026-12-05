@@ -13,7 +13,12 @@ test('the release build: the release save keys, no commit', async () => {
   const p = await load();
   expect(p.PREVIEW).toBe(false);
   expect(p.PREVIEW_SHA).toBe('');
-  expect(p.SAVE_KEYS).toEqual({ save: 'puzzlecave.save.v1', corrupt: 'puzzlecave.save.corrupt' });
+  expect(p.SAVE_KEYS).toEqual({
+    save: 'puzzlecave.save.v1',
+    corrupt: 'puzzlecave.save.corrupt',
+    cloud: 'puzzlecave.cloud.v1',
+    driveFile: 'puzzlecave.save.json',
+  });
 });
 
 test('the preview build (VITE_PREVIEW=1): save keys of its own, its commit', async () => {
@@ -25,6 +30,8 @@ test('the preview build (VITE_PREVIEW=1): save keys of its own, its commit', asy
   expect(p.SAVE_KEYS).toEqual({
     save: 'puzzlecave.preview.save.v1',
     corrupt: 'puzzlecave.preview.save.corrupt',
+    cloud: 'puzzlecave.preview.cloud.v1',
+    driveFile: 'puzzlecave.preview.save.json',
   });
 });
 
