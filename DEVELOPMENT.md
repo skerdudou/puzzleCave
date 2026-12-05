@@ -66,6 +66,11 @@ tag at the root.
     git commit -am "Version 1.0.0" && git push origin main
     git tag -a v1.0.0 -m v1.0.0 && git push origin v1.0.0
     git commit --allow-empty -m "Publish v1.0.0" && git push origin main
+    npm run deploy -w @puzzlecave/records   # the records Worker, below
+
+Deploy the records Worker with each release (it is not part of the Pages workflow): the levels it
+bundles must match the published game, or a record is checked against other rules. A submission
+made in the gap stays pending on the player's side and goes through once both agree.
 
 A manual run deploys the commit `main` is at again: it only changes the site if that commit's
 deployment failed. The `github-pages` environment only accepts `main` and `v*` tags, so a manual
@@ -162,6 +167,43 @@ In practice, a player who opens the game after a deploy starts on the new versio
 before the menu shows, if the check answers within 2.5 s), and a game left open switches the next
 time it goes to the background or to another menu screen. On the dev server the service worker is disabled
 (`registerSW` does nothing).
+
+## Live records (Cloudflare Worker)
+
+`packages/records` is a Cloudflare Worker (free plan) that keeps the best known solution of each
+level in a D1 database and receives solutions from players. It replays a submitted solution
+against the level; when it beats the record it stores it and opens a GitHub issue (label
+`record`, plus `check-solver` when the solution is shorter than the proven lower bound) for the
+designer to bring it into the repository. The game reads the records at launch from
+`VITE_RECORDS_URL` (`packages/game/.env.development`: `http://localhost:8787`; release default
+`https://puzzlecave-records.cf-mail-test.workers.dev`; the e2e tests mock `http://records.test`).
+Design: `docs/superpowers/specs/2026-12-05-live-records-design.md`.
+
+One-time setup, from `packages/records`:
+
+1. `npx wrangler d1 create puzzlecave-records`, then put the `database_id` it prints in
+   `wrangler.toml` (it holds `REPLACE_ME`; binding `DB`).
+2. `npx wrangler d1 migrations apply puzzlecave-records --remote` (`migrations/`).
+3. A fine-grained GitHub token limited to the repository, permission Issues: write, with an
+   expiry (note the date: after it, issues can no longer be opened), then
+   `npx wrangler secret put GITHUB_TOKEN`.
+4. The labels `record` and `check-solver` in the repository (Issues › Labels).
+
+`wrangler.toml` holds the other settings: `ALLOWED_ORIGINS` (comma-separated CORS origins, the
+site's) and `REPO` (`owner/name`, where issues are opened).
+
+Local development: `npx wrangler d1 migrations apply puzzlecave-records --local`, then
+`npm run dev -w @puzzlecave/records` (Worker on http://localhost:8787, local D1 in `.wrangler/`)
+beside `npm run dev` for the game, which reads `.env.development`. `npm run dev` and
+`npm run deploy` first run `build:levels` (`scripts/buildLevels.ts`), which writes the git-ignored
+`src/levels.gen.json`: each level, its fingerprint and its baseline record, from `levels/` and
+the saved solutions.
+
+Release: `npm run deploy -w @puzzlecave/records` with each release (see "Publishing").
+
+Bringing a record in: write the solution into `levels/solutions/<id>.sol` with a `# by ABC` line
+(the author's three arcade initials) right after the first header line, then `npm run validate`.
+A built-in solution without that line is signed PFO.
 
 ## Creating levels with Tiled
 
