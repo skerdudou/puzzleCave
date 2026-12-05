@@ -5,7 +5,18 @@ import type { LevelEntry } from './levels';
 import type { StoredRecord } from './store';
 
 export type Reason =
-  'bad-request' | 'unknown-level' | 'version' | 'proven' | 'bad-trigram' | 'not-better' | 'not-won';
+  | 'bad-request'
+  | 'unknown-level'
+  | 'version'
+  | 'proven'
+  | 'bad-trigram'
+  | 'not-better'
+  | 'not-won'
+  // an unexpected error in the Worker (the router's answer, never checkSubmission's)
+  | 'server';
+
+/** The most letters a submission may hold (far above any record), so the replay stays bounded. */
+export const MAX_MOVES = 10_000;
 
 /** The body of POST /submit. */
 export interface Submission {
@@ -32,6 +43,7 @@ export function isSubmission(input: unknown): input is Submission {
     typeof o.level === 'string' &&
     (o.mode === 'normal' || o.mode === 'master') &&
     typeof o.moves === 'string' &&
+    o.moves.length <= MAX_MOVES &&
     MOVES_RE.test(o.moves) &&
     typeof o.by === 'string' &&
     typeof o.fp === 'string'

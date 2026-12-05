@@ -4,7 +4,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 import { issueFor } from './issue';
 import { levels } from './levelsData';
 import { D1Store, type RecordStore, type StoredRecord } from './store';
-import { checkSubmission, isSubmission, type Previous } from './submit';
+import { checkSubmission, isSubmission, type Previous, type Reason } from './submit';
 
 export interface Env {
   DB: D1Database;
@@ -72,13 +72,26 @@ async function openIssue(
   }
 }
 
-async function submit(request: Request, env: Env, store: RecordStore, fetchImpl: typeof fetch) {
-  let input: unknown;
+/** The largest body POST /submit reads (a real one, at most MAX_MOVES letters, is far below). */
+export const MAX_BODY = 16 * 1024;
+
+/** The body's JSON, or undefined when it is too large or not JSON. */
+async function readBody(request: Request): Promise<{ input: unknown } | undefined> {
+  const length = request.headers.get('content-length');
+  if (length !== null && !(Number(length) <= MAX_BODY)) return undefined;
+  const text = await request.text();
+  if (new TextEncoder().encode(text).length > MAX_BODY) return undefined;
   try {
-    input = await request.json();
+    return { input: JSON.parse(text) };
   } catch {
-    return { ok: false, reason: 'bad-request' } as const;
+    return undefined;
   }
+}
+
+async function submit(request: Request, env: Env, store: RecordStore, fetchImpl: typeof fetch) {
+  const body = await readBody(request);
+  if (!body) return { ok: false, reason: 'bad-request' } as const;
+  const { input } = body;
   const s = isSubmission(input) ? input : undefined;
   // own keys only: "constructor" or "__proto__" is no level
   const entry = s && Object.hasOwn(levels, s.level) ? levels[s.level] : undefined;
@@ -94,7 +107,15 @@ async function submit(request: Request, env: Env, store: RecordStore, fetchImpl:
     solution: s.moves,
     fp: entry!.fp,
   };
-  await store.put(record);
+  if (!(await store.put(record))) {
+    // a better record was stored since it was read: no issue
+    const stored = await store.get(s.level);
+    return {
+      ok: false,
+      reason: 'not-better',
+      ...(stored !== undefined ? { record: stored.moves } : {}),
+    } as const;
+  }
   await openIssue(record, result.previous, env, fetchImpl);
   return { ok: true, moves: result.moves } as const;
 }
@@ -111,14 +132,23 @@ export async function handle(request: Request, env: Env, deps: Deps = {}): Promi
         'Access-Control-Allow-Headers': 'content-type',
       },
     });
-  const store = deps.store ?? new D1Store(env.DB);
-  const fetchImpl = deps.fetchImpl ?? ((input, init) => fetch(input, init));
-  const { pathname } = new URL(request.url);
-  if (pathname === '/best' && request.method === 'GET')
-    return json(await best(store), cors, { 'Cache-Control': 'public, max-age=300' });
-  if (pathname === '/submit' && request.method === 'POST')
-    return json(await submit(request, env, store, fetchImpl), cors);
-  return new Response('Not found', { status: 404, headers: cors });
+  try {
+    const store = deps.store ?? new D1Store(env.DB);
+    const fetchImpl = deps.fetchImpl ?? ((input, init) => fetch(input, init));
+    const { pathname } = new URL(request.url);
+    if (pathname === '/best' && request.method === 'GET')
+      return json(await best(store), cors, { 'Cache-Control': 'public, max-age=300' });
+    if (pathname === '/submit' && request.method === 'POST')
+      return json(await submit(request, env, store, fetchImpl), cors);
+    return new Response('Not found', { status: 404, headers: cors });
+  } catch (err) {
+    // the error only: never the request's headers or the token
+    console.error(`${request.method} ${new URL(request.url).pathname} failed:`, err);
+    return new Response(JSON.stringify({ ok: false, reason: 'server' satisfies Reason }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json', ...cors },
+    });
+  }
 }
 
 export default {

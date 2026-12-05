@@ -9,7 +9,7 @@ import {
 } from '@puzzlecave/core';
 import type { LevelEntry } from './levels';
 import type { StoredRecord } from './store';
-import { checkSubmission } from './submit';
+import { checkSubmission, MAX_MOVES } from './submit';
 import { packEntries } from './testing';
 
 // replay, wrapped so a test can see whether it ran (and fake its result once)
@@ -74,6 +74,7 @@ describe('checkSubmission', () => {
       input({ moves: '' }),
       input({ moves: 'UDX' }),
       input({ moves: 'udlr' }),
+      input({ moves: 'U'.repeat(MAX_MOVES + 1) }),
       input({ by: undefined }),
       input({ fp: 7 }),
     ])
@@ -81,6 +82,14 @@ describe('checkSubmission', () => {
         ok: false,
         reason: 'bad-request',
       });
+  });
+
+  it('1. MAX_MOVES letters are still a well-formed request', () => {
+    expect(checkSubmission(input({ moves: 'U'.repeat(MAX_MOVES) }), entry, undefined)).toEqual({
+      ok: false,
+      reason: 'not-better',
+      record: best,
+    });
   });
 
   it('2. unknown-level: no entry', () => {

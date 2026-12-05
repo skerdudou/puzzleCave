@@ -18,8 +18,11 @@ export interface StoredRecord {
 
 export interface RecordStore {
   get(level: string): Promise<StoredRecord | undefined>;
-  /** Inserts the level's record, or replaces it. */
-  put(r: StoredRecord): Promise<void>;
+  /**
+   * Inserts the level's record, or replaces it when `r` is better or the stored one belongs to
+   * another layout (fingerprint). False when nothing was written: a better record is stored.
+   */
+  put(r: StoredRecord): Promise<boolean>;
   all(): Promise<StoredRecord[]>;
 }
 
@@ -37,15 +40,17 @@ export class D1Store implements RecordStore {
     return row ?? undefined;
   }
 
-  async put(r: StoredRecord): Promise<void> {
-    await this.db
+  async put(r: StoredRecord): Promise<boolean> {
+    const { meta } = await this.db
       .prepare(
         `INSERT INTO records (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(level) DO UPDATE SET moves = excluded.moves, mode = excluded.mode,
-           by = excluded.by, at = excluded.at, solution = excluded.solution, fp = excluded.fp`,
+           by = excluded.by, at = excluded.at, solution = excluded.solution, fp = excluded.fp
+         WHERE excluded.moves < records.moves OR records.fp <> excluded.fp`,
       )
       .bind(r.level, r.moves, r.mode, r.by, r.at, r.solution, r.fp)
       .run();
+    return meta.changes > 0;
   }
 
   async all(): Promise<StoredRecord[]> {
@@ -63,8 +68,11 @@ export class MemoryStore implements RecordStore {
     return r && { ...r };
   }
 
-  async put(r: StoredRecord): Promise<void> {
+  async put(r: StoredRecord): Promise<boolean> {
+    const old = this.rows.get(r.level);
+    if (old && old.fp === r.fp && r.moves >= old.moves) return false;
     this.rows.set(r.level, { ...r });
+    return true;
   }
 
   async all(): Promise<StoredRecord[]> {

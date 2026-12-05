@@ -20,7 +20,13 @@ export function issueFor(
 ): Issue {
   const was = previous ? `record was ${previous.moves}` : 'first record';
   const dirs = parseMoves(r.solution);
-  const sol = formatSolution(dirs, `# best known — submitted by ${r.by}\n# by ${r.by}`);
+  // the header of packages/tools' solutionHeader (not imported: the Worker bundles core only), so
+  // the committed file keeps the level's proven lower bound; `# by` comes right after it
+  const header =
+    lowerBound !== undefined
+      ? `# best known — not proven optimal (proven lower bound ≥ ${lowerBound})`
+      : '# best known — not proven optimal';
+  const sol = formatSolution(dirs, `${header}\n# by ${r.by}`);
   const body = [
     `Level: ${r.level} (${levelName})`,
     `Mode: ${r.mode}`,

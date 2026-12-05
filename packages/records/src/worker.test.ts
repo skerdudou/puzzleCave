@@ -144,6 +144,103 @@ describe('POST /submit', () => {
   });
 });
 
+describe('size caps', () => {
+  // a valid run padded past 16 KB: only the size makes it a bad request
+  const padded = { ...run, pad: 'x'.repeat(17 * 1024) };
+
+  it('refuses a body over 16 KB, read without a content-length header', async () => {
+    const req = submit(padded);
+    expect(req.headers.get('content-length')).toBeNull();
+    const fetchImpl = github();
+    const store = new MemoryStore();
+    const res = await handle(req, env, { store, fetchImpl });
+    expect(await res.json()).toEqual({ ok: false, reason: 'bad-request' });
+    expect(await store.get('pc-04')).toBeUndefined();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('refuses a content-length over 16 KB without reading the body', async () => {
+    const req = new Request('https://records.example/submit', {
+      method: 'POST',
+      headers: { origin: ORIGIN, 'content-length': String(16 * 1024 + 1) },
+      body: JSON.stringify(run),
+    });
+    const text = vi.spyOn(req, 'text');
+    const json = vi.spyOn(req, 'json');
+    const res = await handle(req, env, { store: new MemoryStore(), fetchImpl: github() });
+    expect(await res.json()).toEqual({ ok: false, reason: 'bad-request' });
+    expect(text).not.toHaveBeenCalled();
+    expect(json).not.toHaveBeenCalled();
+  });
+
+  it('accepts a body just under the cap', async () => {
+    const res = await handle(submit({ ...run, pad: 'x'.repeat(15 * 1024) }), env, {
+      store: new MemoryStore(),
+      fetchImpl: github(),
+    });
+    expect(await res.json()).toEqual({ ok: true, moves: saved.length });
+  });
+});
+
+describe('a record written meanwhile', () => {
+  it('answers not-better with the stored record, and opens no issue, when the upsert is refused', async () => {
+    // another submission stored a better record between this one's read and its write
+    class Racing extends MemoryStore {
+      private first = true;
+      override async get(level: string) {
+        if (this.first) {
+          this.first = false;
+          return undefined;
+        }
+        return super.get(level);
+      }
+    }
+    const store = new Racing();
+    await store.put({
+      level: 'pc-04',
+      moves: 10,
+      mode: 'normal',
+      by: 'XYZ',
+      at: 1,
+      solution: 'U',
+      fp: pc04.fp,
+    });
+    const fetchImpl = github();
+    const res = await handle(submit(run), env, { store, fetchImpl });
+    expect(await res.json()).toEqual({ ok: false, reason: 'not-better', record: 10 });
+    expect((await store.get('pc-04'))?.by).toBe('XYZ');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe('an unexpected error', () => {
+  class Broken extends MemoryStore {
+    override async get(): Promise<undefined> {
+      throw new Error('D1 down');
+    }
+    override async all(): Promise<StoredRecord[]> {
+      throw new Error('D1 down');
+    }
+  }
+
+  it('answers 500 with CORS and reason server, logged without the token', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const req of [
+      submit(run),
+      new Request('https://records.example/best', { headers: { origin: ORIGIN } }),
+    ]) {
+      const res = await handle(req, env, { store: new Broken(), fetchImpl: github() });
+      expect(res.status).toBe(500);
+      expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+      expect(await res.json()).toEqual({ ok: false, reason: 'server' });
+    }
+    expect(error).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(error.mock.calls.map((c) => c.map(String)))).not.toContain(
+      'secret-token',
+    );
+  });
+});
+
 describe('CORS', () => {
   const best = (origin: string) =>
     handle(new Request('https://records.example/best', { headers: { origin } }), env, {

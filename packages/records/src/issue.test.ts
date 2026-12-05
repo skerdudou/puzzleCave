@@ -41,10 +41,17 @@ describe('issueFor', () => {
       '37',
       'PFO',
       '2026-12-05T10:30:00.000Z',
-      '# best known — submitted by ABC\n# by ABC\nv1:',
+      '```\n# best known — not proven optimal\n# by ABC\nv1:',
       'RRDDLU',
     ])
       expect(body).toContain(part);
     expect(body.match(/```/g)?.length).toBe(4);
+  });
+
+  it("writes the .sol header in the tools' format, keeping a known lower bound", () => {
+    const { body } = issueFor(record, undefined, 'The Cave', 5);
+    expect(body).toContain(
+      '```\n# best known — not proven optimal (proven lower bound ≥ 5)\n# by ABC\nv1:',
+    );
   });
 });
