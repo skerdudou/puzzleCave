@@ -63,7 +63,13 @@ export const app = {
       ctx: saveContext,
       confirmConflicts: confirmCloudConflicts,
     });
-    void cloud?.start();
+    if (cloud) {
+      const c = cloud;
+      const report = () => setDebug({ cloudStatus: c.status, cloudEmail: c.email });
+      c.onChange(report);
+      report();
+      void c.start();
+    }
   },
   /** a failed save has been shown to the player (once per session: it fails again each time) */
   saveFailShown: false,

@@ -1,5 +1,8 @@
 import Phaser from 'phaser';
 import { app } from '../app';
+import { cloud } from '../cloud';
+import type { CloudStatus } from '../cloud/cloudSync';
+import { confirmCloudOverwrite } from '../cloudPages';
 import { setDebug } from '../debug';
 import { LANGS, detectLang, getLang, messages, setLang, t, type Lang } from '../i18n';
 import { canVibrate, vibrate } from '../haptics';
@@ -215,6 +218,7 @@ export class OptionsScene extends Phaser.Scene {
         })
         .setOrigin(0.5, 0);
       y += l.height + labelGap;
+      return l;
     };
     const stepper = (id: string, value: string, onMinus: () => void, onPlus: () => void) => {
       button(`${id}-minus`, cx - px(80), y, '−', () => change(onMinus));
@@ -462,19 +466,74 @@ export class OptionsScene extends Phaser.Scene {
         [
           'import',
           t('importSave'),
-          () => this.confirmed('import', imp!, t('importSave')) && this.importProgress(),
+          () =>
+            this.confirmed('import', imp!, t('importSave')) &&
+            this.overCloud((reset) => this.importProgress(reset)),
         ],
         [
           'erase',
           t('resetProgress'),
-          () => this.confirmed('erase', erase!, t('resetProgress')) && this.eraseProgress(),
+          () =>
+            this.confirmed('erase', erase!, t('resetProgress')) &&
+            this.overCloud((reset) => {
+              this.eraseProgress();
+              if (reset) void cloud?.pushReset();
+            }),
         ],
       ],
       [14, 13, 12],
     );
-
     const [, imp, erase] = progressRow;
-    this.contentH = Math.max(...progressRow.map((b) => b.getBounds().bottom)) + px(24);
+    let lastRow = progressRow;
+
+    // the cloud save (src/cloud), when the build and this device allow it: its status, the
+    // account, and connect / disconnect / delete the Drive's copy
+    const c = cloud;
+    if (c) {
+      const shape = () => (c.status === 'off' ? 'off' : c.status === 'needsClick' ? 'click' : 'on');
+      const shown = shape();
+      const connected = shown !== 'off';
+      const status = label(this.cloudStatusText(c.status, c.lastSyncAt));
+      if (connected && c.email) label(c.email);
+      const connect = () =>
+        void c
+          .connect()
+          .catch(() => showNotice(t('cloudConnectFailed'), '#ff8080'))
+          .finally(() => this.rebuild());
+      const items: [id: string, label: string, fn: () => void][] = [];
+      if (!connected) items.push(['cloudConnect', t('cloudConnect'), connect]);
+      else {
+        // the access could not be renewed silently: this button reconnects (Google's popup)
+        if (shown === 'click')
+          items.push(['cloudConnect', t('cloudConnect'), () => void c.reconnect()]);
+        items.push(
+          [
+            'cloudDisconnect',
+            t('cloudDisconnect'),
+            () => void c.disconnect().then(() => this.rebuild()),
+          ],
+          [
+            'cloudDelete',
+            t('cloudDelete'),
+            () => {
+              if (this.confirmed('cloudDelete', del!, t('cloudDelete')))
+                void c.deleteRemote().then(() => this.rebuild());
+            },
+          ],
+        );
+      }
+      lastRow = row(items, [14, 13, 12]);
+      const del = connected ? lastRow.at(-1) : undefined;
+      // the status in place as it changes; the buttons drawn again when they change
+      this.events.once(
+        'shutdown',
+        c.onChange(() => {
+          if (shape() !== shown) return this.rebuild();
+          status.setText(this.cloudStatusText(c.status, c.lastSyncAt));
+        }),
+      );
+    }
+    this.contentH = Math.max(...lastRow.map((b) => b.getBounds().bottom)) + px(24);
 
     // the band at the top, fixed: back to the menu (last in the keyboard's order), its left side
     // lined up with the content's column, and the screen's name
@@ -663,8 +722,43 @@ export class OptionsScene extends Phaser.Scene {
     return this.confirm.arm(id, button, label);
   }
 
-  /** Options › Import: a file from Export replaces the progress and the settings. */
-  private importProgress(): void {
+  /**
+   * Import or Erase: when connected to the cloud, the player first chooses to overwrite the online
+   * save too (`act(true)`: the result then replaces it, on every device), to disconnect first
+   * (`act(false)`, this device only) or to cancel. Not connected: `act(false)` at once.
+   */
+  private overCloud(act: (reset: boolean) => void): void {
+    const c = cloud;
+    if (!c || c.status === 'off') return act(false);
+    void confirmCloudOverwrite().then(async (choice) => {
+      if (choice === 'cancel') return;
+      if (choice === 'disconnect') await c.disconnect();
+      act(choice === 'continue');
+      this.rebuild();
+    });
+  }
+
+  /** The cloud save's status line: "Google Drive: synced ✓ (14:32)". */
+  private cloudStatusText(status: CloudStatus, lastSyncAt: number | null): string {
+    const time = lastSyncAt
+      ? new Date(lastSyncAt).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' })
+      : '';
+    const text: Record<CloudStatus, string> = {
+      off: t('cloudNotConnected'),
+      syncing: t('cloudSyncing'),
+      synced: t('cloudSynced', { time }),
+      offline: t('cloudOffline'),
+      needsClick: t('cloudNeedsClick'),
+      updateNeeded: t('cloudUpdate'),
+    };
+    return `${t('cloudTitle')}${getLang() === 'fr' ? ' : ' : ': '}${text[status]}`;
+  }
+
+  /**
+   * Options › Import: a file from Export replaces the progress and the settings; `reset`: it also
+   * replaces the online save (overCloud).
+   */
+  private importProgress(reset = false): void {
     // in the page (hidden) while the file dialog is open: a detached input can be collected
     // before the browser hands it the file, and then nothing happens
     document.getElementById('import-save')?.remove();
@@ -677,7 +771,7 @@ export class OptionsScene extends Phaser.Scene {
     input.addEventListener('change', () => {
       input.remove();
       const file = input.files?.[0];
-      if (file) void file.text().then((text) => this.applyImport(text));
+      if (file) void file.text().then((text) => this.applyImport(text, reset));
     });
     document.body.append(input);
     input.click();
@@ -686,8 +780,8 @@ export class OptionsScene extends Phaser.Scene {
   }
   private imports = 0;
 
-  /** Imports a save from its text. */
-  private applyImport(text: string): void {
+  /** Imports a save from its text; `reset`: it replaces the online save too. */
+  private applyImport(text: string, reset = false): void {
     let data;
     try {
       data = importSave(text, saveContext);
@@ -698,6 +792,7 @@ export class OptionsScene extends Phaser.Scene {
     app.data = data;
     setLang(data.settings.lang ?? detectLang(navigator.languages ?? []));
     app.persist();
+    if (reset) void cloud?.pushReset();
     // a file from before the achievements: what its records earn
     app.checkRecords(true);
     syncMusic(this, data.settings.sound, 'music-menu');
@@ -710,6 +805,7 @@ export class OptionsScene extends Phaser.Scene {
     app.data.levels = {};
     app.data.achievements = {};
     app.data.replays = {};
+    app.data.replayDeletions = {};
     app.persist();
     showNotice(t('progressReset'));
     this.rebuild();
