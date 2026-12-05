@@ -1,0 +1,9 @@
+{
+  "name": "@puzzlecave/token-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "npx wrangler deploy"
+  }
+}

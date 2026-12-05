@@ -163,6 +163,28 @@ before the menu shows, if the check answers within 2.5 s), and a game left open 
 time it goes to the background or to another menu screen. On the dev server the service worker is disabled
 (`registerSW` does nothing).
 
+### Cloud save on Google Drive
+
+The player's save can follow them on their Google Drive, in its hidden `appDataFolder`
+(docs/superpowers/specs/2026-12-05-drive-cloud-save-design.md). Two pieces outside the game:
+
+- **The Google OAuth client** (Google Cloud project `puzzleCave` › Google Auth Platform): a "Web
+  application" client whose authorised JavaScript origins are `https://skerdudou.github.io` and
+  `http://localhost:5199`; scopes `openid email …/auth/drive.appdata`.
+- **The token Worker** (`packages/token-worker`), on Cloudflare's free plan: it adds the client
+  secret to Google's token calls, so the page never holds it and the sync renews its access
+  without a popup. It stores nothing. To deploy it (wrangler logged in to the Cloudflare account):
+  1. set the client id in `packages/token-worker/wrangler.toml` (`GOOGLE_CLIENT_ID`);
+  2. in **your own terminal** (the secret must not land in a chat or a log), from
+     `packages/token-worker`: `npx wrangler secret put GOOGLE_CLIENT_SECRET`;
+  3. `npm run deploy -w @puzzlecave/token-worker`; it prints the Worker's URL.
+
+The game turns the cloud save on only when both `VITE_GOOGLE_CLIENT_ID` and
+`VITE_TOKEN_WORKER_URL` are set at build time. The Pages workflow reads them from the repository
+variables `GOOGLE_CLIENT_ID` and `TOKEN_WORKER_URL` (Settings › Secrets and variables › Actions ›
+Variables). The dev server and the e2e tests run without them (the e2e tests turn the cloud on
+with stand-ins, `e2e/cloud.spec.ts`).
+
 ## Creating levels with Tiled
 
 1. Create an orthogonal map, 16×16 tiles, tile layer data format **CSV**.
