@@ -71,3 +71,16 @@ test('set --force with a longer solution: a proven optimum header is not kept', 
   expect(solutionCommand(dir, ['set', 'a', given, '--force']).ok).toBe(true);
   expect(saved(dir).split('\n')[0]).toBe('# best known — not proven optimal');
 });
+
+test('set --force with the same moves keeps the # by line; other moves drop it', () => {
+  const dir = fixture();
+  const file = join(dir, 'solutions', 'a.sol');
+  writeFileSync(file, formatSolution(parseMoves('RRRR'), '# optimal (proven)\n# by ABC'));
+  const given = join(dir, 'given.txt');
+  writeFileSync(given, 'RRRR\n');
+  expect(solutionCommand(dir, ['set', 'a', given, '--force']).ok).toBe(true);
+  expect(saved(dir)).toBe(formatSolution(parseMoves('RRRR'), '# optimal (proven)\n# by ABC'));
+  writeFileSync(given, 'RLRRRR\n');
+  expect(solutionCommand(dir, ['set', 'a', given, '--force']).ok).toBe(true);
+  expect(saved(dir)).not.toContain('# by');
+});

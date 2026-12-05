@@ -6,7 +6,13 @@
 // kept (status, proven lower bound); the thresholds are not touched.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatSolution, parseSolution, replay, solutionToLetters } from '@puzzlecave/core';
+import {
+  carryAuthor,
+  formatSolution,
+  parseSolution,
+  replay,
+  solutionToLetters,
+} from '@puzzlecave/core';
 import { loadPack } from '@puzzlecave/tiled';
 import type { CommandResult } from './commands';
 
@@ -61,7 +67,7 @@ export function solutionCommand(dir: string, args: string[]): CommandResult {
       kept !== undefined && oldLength !== undefined && moves.length <= oldLength
         ? kept
         : DEFAULT_HEADER;
-    writeFileSync(target, formatSolution(moves, header));
+    writeFileSync(target, carryAuthor(old, formatSolution(moves, header)));
     return {
       ok: true,
       lines: [

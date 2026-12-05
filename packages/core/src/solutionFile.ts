@@ -91,7 +91,7 @@ export function formatSolution(moves: readonly Dir[], header?: string): string {
 }
 
 /** A `# by ABC` line: the trigram of the player who found the solution. */
-const AUTHOR_LINE = /^# by ([A-Z]{3})[ \t]*$/m;
+const AUTHOR_LINE = /^# by ([A-Z]{3})[ \t\r]*$/m;
 
 /** The trigram of a solution file's `# by ABC` line, or undefined when it has none. */
 export function solutionAuthor(text: string): string | undefined {

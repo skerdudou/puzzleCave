@@ -57,6 +57,7 @@ test('a damaged line is refused', () => {
 test('the author of a solution file: its "# by" line', () => {
   expect(solutionAuthor('# optimal (proven)\n# by ABC\nv1:AAAA\n')).toBe('ABC');
   expect(solutionAuthor('# optimal (proven)\nv1:AAAA\n')).toBeUndefined();
+  expect(solutionAuthor('# optimal (proven)\r\n# by ABC\r\nv1:AAAA\r\n')).toBe('ABC');
 });
 
 test('the author line follows the same moves into a new header, after its first line', () => {
