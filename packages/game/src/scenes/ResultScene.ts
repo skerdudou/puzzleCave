@@ -20,6 +20,7 @@ import {
   hasMaster,
   levelById,
   levelTitle,
+  isRanked,
   locate,
   masterState,
   provenOptimum,
@@ -34,7 +35,7 @@ import {
 import { planReveal, prefersReducedMotion, type RevealSlot } from '../medalReveal';
 import { recordOffer } from '../records/offer';
 import { MedalReveal, type MedalSpot } from '../render/MedalReveal';
-import { RecordOffer } from '../render/RecordOffer';
+import { ANONYMOUS, RecordOffer, sendOnce } from '../render/RecordOffer';
 import {
   COLORS,
   drawMedal,
@@ -62,8 +63,11 @@ export interface ResultSceneData {
   moveLog: Dir[];
   /** laid out again (a resize): the medals shown at once, not revealed a second time */
   instant?: boolean;
-  /** the offer to send a record was answered (sent or declined): not shown again */
-  offerAnswered?: boolean;
+  /**
+   * the run was sent to the ranking (signed, or anonymously as the screen was left): not offered
+   * again. One object for the run, kept by reference through the re-layouts and the replay player
+   */
+  offerState?: { sent: boolean };
 }
 
 export class ResultScene extends Phaser.Scene {
@@ -295,6 +299,17 @@ export class ResultScene extends Phaser.Scene {
     const second: Item[] = [{ id: 'menu', label: t('menu'), press: menu, key: 'resultKeyMenu' }];
     if (next) second.push({ id: 'next', label: t('next'), press: goNext, key: 'resultKeyNext' });
     first.push({ id: 'watch', label: t('watchReplay'), press: watch, key: 'resultKeyWatch' });
+    // the level's top 10 (a ranked level); Escape there comes back here
+    const ranked = isRanked(levelId);
+    const ranking = () =>
+      ranked &&
+      this.scene.start('Ranking', {
+        levelId,
+        back: 'Result',
+        backData: { ...this.info, instant: true },
+      });
+    if (ranked)
+      first.push({ id: 'ranking', label: t('ranking'), press: ranking, key: 'resultKeyRanking' });
     const items = [...first, ...second];
     const made = new Map<string, Phaser.GameObjects.Text>();
     // the bottom of the area the offer may cover: above the buttons (a low screen: they are on
@@ -352,9 +367,11 @@ export class ResultScene extends Phaser.Scene {
       resultReveal: plan.steps.map((s) => `${s.slot}:${s.medal}:${s.emphasis}`),
     });
     const animate = !prefersReducedMotion() && !this.info.instant;
-    // a run that beats the best known solution: the offer to send it, once the medals are shown,
-    // and once per result (a resize lays it out again until the player answers)
-    const offer = this.info.offerAnswered ? undefined : recordOffer(levelId, mode, moveLog, true);
+    // a run that enters the level's ranking: sent once, signed from the offer (shown once the
+    // medals are), or anonymously when the screen is left without an answer (a resize lays it
+    // out again, the offer still open)
+    const offerState = (this.info.offerState ??= { sent: false });
+    const offer = offerState.sent ? undefined : recordOffer(levelId, mode, moveLog, true);
     this.offer = undefined;
     setDebug({ recordOffer: null, trigramOpen: false });
     // under the buttons where the screen has room for the initials too (a phone in portrait),
@@ -368,7 +385,7 @@ export class ResultScene extends Phaser.Scene {
     this.reveal = new MedalReveal(this, plan, spots, animate, (r) => {
       setDebug({ resultAnimDone: true, resultMedalScales: r.scales() });
       if (offer)
-        this.offer = new RecordOffer(this, area, offer, () => (this.info.offerAnswered = true));
+        this.offer = new RecordOffer(this, area, offer, (by) => sendOnce(offerState, offer, by));
     });
     // any key or click shows the final state at once; buttons and keys still work right away
     this.input.on('pointerdown', () => this.reveal?.finish());
@@ -383,12 +400,23 @@ export class ResultScene extends Phaser.Scene {
       else if (e.key.toLowerCase() === 'r') this.scene.start('Game', { levelId, mode });
       else if (e.key.toLowerCase() === 'p' && masterBtn) playMaster();
       else if (e.key.toLowerCase() === 'v') watch();
+      else if (e.key.toLowerCase() === 'c') ranking();
       else if (e.key === 'Escape') this.scene.start('Select', { levelId });
     });
     // the layout (and the interface's size) follows the screen
     const onResize = () => this.scene.restart({ ...this.info, instant: true });
     this.scale.on('resize', onResize);
-    this.events.once('shutdown', () => this.scale.off('resize', onResize));
+    this.events.once('shutdown', () => {
+      this.scale.off('resize', onResize);
+      if (!offer) return;
+      // left any way (Next, Menu, Replay, Watch, Master, Ranking, Escape) without an answer:
+      // sent anonymously. A re-layout (a resize, maybe several queued) starts this screen again
+      // with the same run in the same step: once it has, nothing is sent
+      setTimeout(() => {
+        if (this.sys.isActive() && this.info.offerState === offerState) return;
+        sendOnce(offerState, offer, ANONYMOUS);
+      });
+    });
     setDebug({ scene: 'Result' });
   }
 

@@ -24,6 +24,7 @@ import {
   hasMaster,
   levelById,
   levelTitle,
+  isRanked,
   locate,
   masterState,
   provenOptimum,
@@ -507,19 +508,26 @@ export class SelectScene extends Phaser.Scene {
     // (an open chapter: its level shown is always open, see init and the arrows)
     let playButton: Phaser.GameObjects.Text;
     let camera: Phaser.GameObjects.Text;
+    // the level's top 10, on a ranked level
+    const ranked = isRanked(level.id);
+    const rankingButton = (by: number) =>
+      this.button(0, by, t('ranking'), () => this.openRanking(), 12).setName('ranking');
+    let ranking: Phaser.GameObjects.Text | undefined;
     if (side) {
-      // a low screen: in the band, from its right edge: Master, Play, the camera
+      // a low screen: in the band, from its right edge: Master, Play, the camera, Ranking
       if (master === 'open') inBand(this.button(0, 0, t('master'), () => this.play('master'), 14));
       playButton = inBand(this.button(0, 0, t('play'), () => this.play('normal'), 16));
       camera = inBand(this.cameraButton(0));
+      if (ranked) ranking = inBand(rankingButton(0));
     } else {
-      // Play · Master · camera on one row (no room for another line under the details): side
-      // by side, centred, as far apart as the column allows up to a point
+      // Play · Master · camera · Ranking on one row (no room for another line under the
+      // details): side by side, centred, as far apart as the column allows up to a point
       const row = [this.button(0, y, t('play'), () => this.play('normal'), 16)];
       if (master === 'open')
         row.push(this.button(0, y, t('master'), () => this.play('master'), 14));
       camera = this.cameraButton(y);
       row.push(camera);
+      if (ranked) row.push((ranking = rankingButton(y)));
       const widths = row.reduce((sum, b) => sum + b.width, 0);
       const gap = Math.min(px(32), Math.max(px(6), (infoW - px(16) - widths) / (row.length - 1)));
       let x = icx - (widths + gap * (row.length - 1)) / 2;
@@ -535,7 +543,7 @@ export class SelectScene extends Phaser.Scene {
       const r = b?.getBounds();
       return r && [r.centerX / dpr(), r.centerY / dpr()];
     };
-    setDebug({ playButton: centre(playButton) });
+    setDebug({ playButton: centre(playButton), rankingButton: centre(ranking) ?? null });
     setDebug({
       cameraButton: centre(camera) ?? null,
       cameraHasReplay: !!getReplay(level.id),
@@ -592,6 +600,14 @@ export class SelectScene extends Phaser.Scene {
     b.on('placed', () => paint(color));
     b.once(Phaser.GameObjects.Events.DESTROY, () => g.destroy());
     return b;
+  }
+
+  /** The level's ranking (a ranked level); Back there comes back to this level. */
+  private openRanking(): void {
+    if (!this.levelOpen(this.ci, this.li)) return;
+    const levelId = this.currentId();
+    if (!isRanked(levelId)) return;
+    this.scene.start('Ranking', { levelId, back: 'Select', backData: { levelId } });
   }
 
   /** The level's saved replay in the player, or, none saved, the screen to import one. */
@@ -932,6 +948,7 @@ export class SelectScene extends Phaser.Scene {
         if (e.key.toLowerCase() === 'p') this.play('master');
         else if (e.key.toLowerCase() === 'v') this.openSavedReplay();
         else if (e.key.toLowerCase() === 's') void this.replaySaved();
+        else if (e.key.toLowerCase() === 'c') this.openRanking();
     }
   }
 }

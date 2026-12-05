@@ -4,12 +4,15 @@ import { setDebug } from '../debug';
 import { t } from '../i18n';
 import { showToast } from '../notice';
 import { submitRecord, type Submission } from '../records/api';
-import type { RecordOfferInfo } from '../records/offer';
+import { offerMessage, type RecordOfferInfo } from '../records/offer';
 import { addPending } from '../records/pending';
 import { applyAccepted } from '../records/liveRecords';
 import { markSent } from '../records/sent';
 import { COLORS, KeyFocus, hex, makeButton, px, sameWidth, textStyle } from '../ui';
 import { TrigramEntry } from './TrigramEntry';
+
+/** The signature of an anonymous entry. */
+export const ANONYMOUS = '???';
 
 /**
  * Where the overlay goes: centred on `cx`, `width` wide, between `top` and `bottom` (centred
@@ -28,15 +31,16 @@ const DEPTH = 20;
 const PAD = 10;
 
 /**
- * Sends a record; the answer is a toast. Accepted: shown at once as the live record. No answer,
- * or one worth trying again later: kept to be sent at a later launch.
+ * Sends a run that enters the ranking; the answer is a toast. Accepted: shown at once as the live
+ * record (a new first place), and kept as the player's own entry. No answer, or one worth trying
+ * again later: kept, with its signature, to be sent at a later launch.
  */
 export async function sendRecord(s: Submission): Promise<void> {
   const answer = await submitRecord(s);
   if (answer !== 'network' && answer.ok) {
     applyAccepted(s.level, s.fp, s.by, answer.moves, answer.record);
     markSent(s.level, answer.at);
-    showToast(t('recordSent'));
+    showToast(answer.rank === 1 ? t('recordSent') : t('recordSentRank', { rank: answer.rank }));
   } else if (
     answer === 'network' ||
     answer.reason === 'version' ||
@@ -46,25 +50,39 @@ export async function sendRecord(s: Submission): Promise<void> {
     addPending(s);
     showToast(t('recordPending'));
   } else if (answer.reason === 'not-ranked') {
-    showToast(t('recordBeaten', { record: answer.cutoff ?? '?' }));
+    showToast(t('recordNotRanked'));
   } else showToast(t('recordRefused'));
 }
 
 /**
- * The offer to send a run that beats the best known solution, in a panel over the result's
- * texts: Send (the initials asked first when the save has none) or No thanks. It takes every key
- * while open; `onAnswered` is called once the player chose (sent, or no thanks), the panel gone.
+ * A run's submission, sent once whatever happens: signed from the offer, or anonymously when the
+ * result screen is left without an answer. `state` outlives the screen's re-layouts (a resize,
+ * the replay player and back): it says whether the run was sent already.
+ */
+export function sendOnce(state: { sent: boolean }, offer: RecordOfferInfo, by: string): void {
+  if (state.sent) return;
+  state.sent = true;
+  setDebug({ recordSentBy: by });
+  void sendRecord({ ...offer.submission, by });
+}
+
+/**
+ * The offer to sign a run that enters the level's ranking, in a panel over the result's texts:
+ * Sign (with the saved initials, changed in the prefilled entry) or Anonymous; the run is sent
+ * either way. Nothing is focused at first (Enter does not send by accident). It takes every key
+ * while open but Escape, which leaves the screen as elsewhere (sending anonymously). `onAnswered`
+ * is called once, with the signature chosen, the panel gone.
  */
 export class RecordOffer {
   private objects: Phaser.GameObjects.GameObject[] = [];
-  private keys: (e: KeyboardEvent) => void = () => {};
+  private keys: (e: KeyboardEvent) => boolean = () => true;
   private open = true;
 
   constructor(
     private readonly scene: Phaser.Scene,
     private readonly area: OfferArea,
     private readonly offer: RecordOfferInfo,
-    private readonly onAnswered: () => void,
+    private readonly onAnswered: (by: string) => void,
   ) {
     this.showOffer();
   }
@@ -73,11 +91,10 @@ export class RecordOffer {
     return this.open;
   }
 
-  /** True when the key was for the offer (always, while it is open). */
+  /** True when the key was for the offer (any key while it is open, but Escape on the panel). */
   key(e: KeyboardEvent): boolean {
     if (!this.open) return false;
-    this.keys(e);
-    return true;
+    return this.keys(e);
   }
 
   destroy(): void {
@@ -120,31 +137,48 @@ export class RecordOffer {
     this.clear();
     const s = this.scene;
     const inner = this.area.width - 2 * px(PAD);
+    const { key, vars } = offerMessage(this.offer);
     const text = s.add
-      .text(this.area.cx, 0, t('recordOffer', { from: this.offer.from, to: this.offer.to }), {
+      .text(this.area.cx, 0, t(key, vars), {
         ...textStyle(13, COLORS.accent),
         align: 'center',
         wordWrap: { width: inner },
       })
       .setOrigin(0.5, 0)
       .setDepth(DEPTH);
-    const send = makeButton(s, 0, 0, t('recordSend'), () => this.send(), 14).setDepth(DEPTH);
-    const no = makeButton(s, 0, 0, t('recordNoThanks'), () => this.noThanks(), 14).setDepth(DEPTH);
-    sameWidth([send, no]);
-    const by = text.height + px(12) + send.height / 2;
-    const gap = send.width / 2 + px(6);
-    send.setPosition(this.area.cx - gap, by);
-    no.setPosition(this.area.cx + gap, by);
-    this.panel([text, send, no], by + send.height / 2);
+    const saved = app.data.trigram;
+    const signLabel = saved ? t('recordSignAs', { by: saved }) : t('recordSign');
+    const sign = makeButton(s, 0, 0, signLabel, () => this.showTrigram(), 14).setDepth(DEPTH);
+    const anonymous = makeButton(s, 0, 0, t('recordAnonymous'), () => this.answer(ANONYMOUS), 14);
+    anonymous.setDepth(DEPTH);
+    sameWidth([sign, anonymous]);
+    let by = text.height + px(12) + sign.height / 2;
+    const gap = sign.width / 2 + px(6);
+    if (2 * sign.width + px(12) <= inner) {
+      sign.setPosition(this.area.cx - gap, by);
+      anonymous.setPosition(this.area.cx + gap, by);
+    } else {
+      // too wide side by side (a long word, a narrow phone): one under the other
+      sign.setPosition(this.area.cx, by);
+      by += sign.height + px(8);
+      anonymous.setPosition(this.area.cx, by);
+    }
+    this.panel([text, sign, anonymous], by + sign.height / 2);
     const focus = new KeyFocus([
-      { id: 'send', button: send, press: () => this.send() },
-      { id: 'no', button: no, press: () => this.noThanks() },
+      { id: 'sign', button: sign, press: () => this.showTrigram() },
+      { id: 'anonymous', button: anonymous, press: () => this.answer(ANONYMOUS) },
     ]);
+    // Escape leaves the screen (the screen's own key), the rest stays here
     this.keys = (e) => {
-      if (e.key === 'Escape') this.noThanks();
-      else focus.key(e);
+      if (e.key === 'Escape') return false;
+      focus.key(e);
+      return true;
     };
-    setDebug({ recordOffer: { from: this.offer.from, to: this.offer.to }, trigramOpen: false });
+    setDebug({
+      recordOffer: { kind: this.offer.kind, from: this.offer.from ?? null, to: this.offer.to },
+      recordOfferText: text.text,
+      trigramOpen: false,
+    });
   }
 
   private showTrigram(): void {
@@ -158,7 +192,7 @@ export class RecordOffer {
       (trigram) => {
         app.data.trigram = trigram;
         app.persist();
-        this.submit(trigram);
+        this.answer(trigram);
       },
       () => this.showOffer(),
     );
@@ -167,24 +201,9 @@ export class RecordOffer {
     setDebug({ trigramOpen: true });
   }
 
-  private send(): void {
-    const by = app.data.trigram;
-    if (by) this.submit(by);
-    else this.showTrigram();
-  }
-
-  private submit(by: string): void {
-    this.close();
-    void sendRecord({ ...this.offer.submission, by });
-  }
-
-  private noThanks(): void {
-    this.close();
-  }
-
-  private close(): void {
+  private answer(by: string): void {
     this.destroy();
     setDebug({ recordOffer: null, trigramOpen: false });
-    this.onAnswered();
+    this.onAnswered(by);
   }
 }
