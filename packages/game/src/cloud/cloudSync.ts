@@ -27,6 +27,8 @@ export interface CloudAuth {
   /** connected, the first sync not done yet (kept across reloads) */
   readonly firstSyncPending: boolean;
   markFirstSynced(): void;
+  /** not connected because Google refused the access (not by the player's choice) */
+  readonly accessLost: boolean;
 }
 
 export interface CloudSyncDeps {
@@ -72,11 +74,19 @@ export class CloudSync {
   private closing = false;
 
   constructor(private readonly deps: CloudSyncDeps) {
-    this.status = deps.auth.connected ? 'syncing' : 'off';
+    this.status = deps.auth.connected ? 'syncing' : this.offStatus();
   }
 
   get email(): string | null {
     return this.deps.auth.email;
+  }
+  get connected(): boolean {
+    return this.deps.auth.connected;
+  }
+
+  /** The status while not connected: reconnection needed when Google refused the access. */
+  private offStatus(): CloudStatus {
+    return this.deps.auth.accessLost ? 'needsClick' : 'off';
   }
 
   onChange(cb: () => void): () => void {
@@ -112,7 +122,7 @@ export class CloudSync {
     try {
       await this.deps.auth.connect();
     } catch (e) {
-      this.set(this.deps.auth.connected ? this.status : 'off');
+      this.set(this.deps.auth.connected ? this.status : this.offStatus());
       throw e;
     }
     await this.locked(() => this.once('first'));
@@ -135,7 +145,7 @@ export class CloudSync {
     clearTimeout(this.timer);
     if (this.closing) return Promise.resolve();
     if (!this.deps.auth.connected) {
-      this.set('off');
+      this.set(this.offStatus());
       return Promise.resolve();
     }
     return this.locked(() => this.once('sync'));
@@ -163,7 +173,7 @@ export class CloudSync {
   }
 
   private async once(asked: SyncMode): Promise<void> {
-    if (!this.deps.auth.connected) return this.set('off');
+    if (!this.deps.auth.connected) return this.set(this.offStatus());
     // a first connection's sync until one succeeds (an interrupted one is not a plain sync: the
     // Drive's reset would then replace this device's progress unmerged)
     const mode: SyncMode = this.deps.auth.firstSyncPending ? 'first' : asked;
@@ -214,12 +224,19 @@ export class CloudSync {
 
   private fail(e: unknown): void {
     if (e instanceof NeedsClick || (e instanceof RemoteError && e.kind === 'auth'))
-      this.set(this.deps.auth.connected ? 'needsClick' : 'off');
+      this.set(this.deps.auth.connected ? 'needsClick' : this.offStatus());
     else this.set('offline');
   }
 
-  /** From a tap: renews the access without the Worker (Google's popup), then syncs. */
+  /**
+   * From a tap: renews the access without the Worker (Google's popup), then syncs; when Google
+   * refused the access (no connection left), connects again from the start.
+   */
   async reconnect(): Promise<void> {
+    if (!this.deps.auth.connected) {
+      await this.connect().catch(() => this.set(this.offStatus()));
+      return;
+    }
     try {
       await this.deps.auth.renewOnTap();
     } catch (e) {

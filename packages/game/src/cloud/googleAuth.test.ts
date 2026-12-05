@@ -112,6 +112,27 @@ test('invalid_grant disconnects and throws NeedsClick', async () => {
   expect(auth.connected).toBe(false);
 });
 
+test('invalid_grant remembers the access was lost, until connected again or disconnected', async () => {
+  const revoked = () => fakeNet(() => Response.json({ error: 'invalid_grant' }, { status: 400 }));
+  const { auth, storage } = make(revoked());
+  expect(auth.accessLost).toBe(false);
+  await auth.connect();
+  await auth.token(true).catch(() => {});
+  expect(auth.accessLost).toBe(true);
+  expect(auth.email).toBe('me@example.com');
+  // no token kept, the mark survives a reload
+  expect(storage.data.cloud).not.toContain('rt');
+  const again = make(revoked(), storage).auth;
+  expect(again.connected).toBe(false);
+  expect(again.accessLost).toBe(true);
+  await again.connect();
+  expect(again.accessLost).toBe(false);
+  expect(again.connected).toBe(true);
+  await again.token(true).catch(() => {});
+  await again.disconnect();
+  expect(again.accessLost).toBe(false);
+});
+
 test('no network: RemoteError offline, the connection kept', async () => {
   const { auth } = make(
     fakeNet(() => {

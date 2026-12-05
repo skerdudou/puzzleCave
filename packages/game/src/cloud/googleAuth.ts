@@ -94,7 +94,12 @@ export interface GoogleAuthConfig {
  * falls back to GIS's token model on a tap when the Worker cannot.
  */
 export class GoogleAuth {
-  private stored: Stored | null;
+  private stored: Stored | null = null;
+  /**
+   * Google refused the renewal (access revoked or expired there): the device is disconnected, no
+   * token kept, but it remembers it, to say "reconnection needed" rather than "not connected"
+   */
+  private lost: { email: string | null } | null = null;
   private readonly loadGis: () => Promise<Gis>;
   private readonly fetchFn: typeof fetch;
   private readonly now: () => number;
@@ -103,14 +108,18 @@ export class GoogleAuth {
     this.loadGis = cfg.loadGis ?? loadGisScript;
     this.fetchFn = cfg.fetchFn ?? ((...a) => fetch(...a));
     this.now = cfg.now ?? Date.now;
-    this.stored = this.read();
+    this.read();
   }
 
   get connected(): boolean {
     return this.stored !== null;
   }
+  /** not connected because Google refused the access (not by the player's choice) */
+  get accessLost(): boolean {
+    return this.lost !== null;
+  }
   get email(): string | null {
-    return this.stored?.email ?? null;
+    return this.stored?.email ?? this.lost?.email ?? null;
   }
   /** connected, and the first sync with the Drive not done yet */
   get firstSyncPending(): boolean {
@@ -120,30 +129,40 @@ export class GoogleAuth {
     if (this.stored?.firstSync) this.write({ ...this.stored, firstSync: false });
   }
 
-  private read(): Stored | null {
+  /** The connection this device keeps (or the mark of an access lost), into stored / lost. */
+  private read(): void {
     try {
       const raw = this.cfg.storage?.getItem(this.cfg.key);
-      if (!raw) return null;
-      const s = JSON.parse(raw) as Partial<Stored>;
+      if (!raw) return;
+      const s = JSON.parse(raw) as Partial<Stored> & { lost?: unknown };
+      const email = typeof s.email === 'string' ? s.email : null;
+      if (s.lost === true) {
+        this.lost = { email };
+        return;
+      }
       const refreshToken = typeof s.refreshToken === 'string' ? s.refreshToken : null;
       const accessToken = typeof s.accessToken === 'string' ? s.accessToken : undefined;
-      if (refreshToken === null && accessToken === undefined) return null;
-      return {
+      if (refreshToken === null && accessToken === undefined) return;
+      this.stored = {
         refreshToken,
         accessToken,
         expiresAt: typeof s.expiresAt === 'number' ? s.expiresAt : undefined,
-        email: typeof s.email === 'string' ? s.email : null,
+        email,
         firstSync: s.firstSync === true,
       };
     } catch {
-      return null;
+      // unreadable: not connected
     }
   }
 
-  private write(s: Stored | null): void {
+  /** Keeps the connection (null: none); `lost`: none because Google refused the access. */
+  private write(s: Stored | null, lost = false): void {
+    const email = this.email;
     this.stored = s;
+    this.lost = !s && lost ? { email } : null;
+    const value = s ? JSON.stringify(s) : this.lost ? JSON.stringify({ lost: true, email }) : '';
     try {
-      this.cfg.storage?.setItem(this.cfg.key, s ? JSON.stringify(s) : '');
+      this.cfg.storage?.setItem(this.cfg.key, value);
     } catch {
       // storage refused: the connection lasts for this visit
     }
@@ -228,7 +247,7 @@ export class GoogleAuth {
       // no network: the sync waits for it (status offline), the connection stays
       if (e instanceof RemoteError) throw e;
       // revoked or expired at Google: this device is disconnected
-      if ((e as { code?: unknown }).code === 'invalid_grant') this.write(null);
+      if ((e as { code?: unknown }).code === 'invalid_grant') this.write(null, true);
       throw new NeedsClick(String((e as Error).message));
     }
     if (typeof t.access_token !== 'string') throw new NeedsClick('no token');

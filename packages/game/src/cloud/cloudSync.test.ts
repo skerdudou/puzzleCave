@@ -44,6 +44,7 @@ function fakeAuth(connected = true) {
     email: connected ? 'me@example.com' : null,
     connects: 0,
     firstSyncPending: false,
+    accessLost: false,
     async connect() {
       a.connects++;
       a.connected = true;
@@ -244,6 +245,34 @@ test('hidden with a pending change syncs at once', async () => {
   events.visibility(true);
   await vi.advanceTimersByTimeAsync(0);
   expect(remote.writes).toBe(before + 1);
+});
+
+test('access lost at Google: reconnection needed; reconnect connects again', async () => {
+  const auth = fakeAuth(false);
+  auth.accessLost = true;
+  const { sync, remote } = make({ auth, remote: fakeRemote(exportCloud(defaultSave())) });
+  expect(sync.status).toBe('needsClick');
+  expect(sync.connected).toBe(false);
+  await sync.syncNow();
+  expect(sync.status).toBe('needsClick');
+  await sync.reconnect();
+  expect(auth.connects).toBe(1);
+  expect(sync.status).toBe('synced');
+  expect(remote.reads).toBeGreaterThan(0);
+});
+
+test('access lost during a sync: reconnection needed, not "not connected"', async () => {
+  const { sync, remote, auth } = make({ remote: fakeRemote(exportCloud(defaultSave())) });
+  remote.fail = new NeedsClick();
+  // Google refused the renewal during the call: the auth is no longer connected afterwards
+  auth.accessLost = true;
+  const read = remote.read.bind(remote);
+  remote.read = async () => {
+    auth.connected = false;
+    return read();
+  };
+  await sync.syncNow();
+  expect(sync.status).toBe('needsClick');
 });
 
 test('disconnect and deleteRemote', async () => {

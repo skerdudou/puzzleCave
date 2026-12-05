@@ -490,11 +490,20 @@ export class OptionsScene extends Phaser.Scene {
     // account, and connect / disconnect / delete the Drive's copy
     const c = cloud;
     if (c) {
-      const shape = () => (c.status === 'off' ? 'off' : c.status === 'needsClick' ? 'click' : 'on');
+      // off: not connected; lost: Google refused the access (connect again, the account shown);
+      // click: connected, the access to renew on a tap; on: connected
+      const shape = () =>
+        !c.connected
+          ? c.status === 'needsClick'
+            ? 'lost'
+            : 'off'
+          : c.status === 'needsClick'
+            ? 'click'
+            : 'on';
       const shown = shape();
-      const connected = shown !== 'off';
+      const connected = c.connected;
       const status = label(this.cloudStatusText(c.status, c.lastSyncAt));
-      if (connected && c.email) label(c.email);
+      if (shown !== 'off' && c.email) label(c.email);
       const connect = () =>
         void c
           .connect()

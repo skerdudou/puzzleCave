@@ -238,3 +238,27 @@ test('Options shows the account email and Disconnect', async ({ page }) => {
   await expect.poll(async () => (await debug(page)).cloudStatus).toBe('off');
   await expect.poll(async () => (await debug(page)).buttons?.cloudConnect).toBeTruthy();
 });
+
+test('access revoked at Google: Reconnect on the title screen, only Connect in Options', async ({
+  page,
+}) => {
+  const drive: Drive = { text: null };
+  await standIns(page, drive);
+  // the mark GoogleAuth leaves when Google refused a renewal (invalid_grant)
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('e2e.lost')) {
+      localStorage.setItem('puzzlecave.cloud.v1', '{"lost":true,"email":"me@example.com"}');
+      sessionStorage.setItem('e2e.lost', '1');
+    }
+  });
+  await toMenu(page);
+  expect((await debug(page)).cloudStatus).toBe('needsClick');
+  expect((await debug(page)).cloudMenu).toBe('menuCloudReconnect');
+  await toOptions(page);
+  expect((await debug(page)).cloudEmail).toBe('me@example.com');
+  expect((await debug(page)).buttons?.cloudConnect).toBeTruthy();
+  expect((await debug(page)).buttons?.cloudDisconnect).toBeUndefined();
+  await clickScrolled(page, 'cloudConnect');
+  await expect.poll(async () => (await debug(page)).cloudStatus).toBe('synced');
+  expect(drive.text).not.toBeNull();
+});
