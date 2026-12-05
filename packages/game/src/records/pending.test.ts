@@ -80,3 +80,20 @@ test('storage persists across instances; null storage does not', () => {
   makePending(null, 'k', fpOf).add(sub('UU'));
   expect(makePending(null, 'k', fpOf).take()).toEqual([]);
 });
+
+test('an accepted entry is recorded as live at once, with its author and fp', async () => {
+  const onAccepted = vi.fn();
+  const p = makePending(memory(), 'k', fpOf, onAccepted);
+  p.add(sub('UU'));
+  await p.flush(async () => ({ ok: true, moves: 2 }));
+  expect(onAccepted).toHaveBeenCalledWith('a', {
+    moves: 2,
+    by: 'ABC',
+    at: expect.any(Number),
+    fp: 'fp-a',
+  });
+  onAccepted.mockClear();
+  p.add(sub('UU'));
+  await p.flush(async () => ({ ok: false, reason: 'not-better' }));
+  expect(onAccepted).not.toHaveBeenCalled();
+});

@@ -97,3 +97,23 @@ test('fetchBest swallows a rejecting fetch and a hang past the timeout', async (
   );
   expect(await fetchBest(20)).toBeNull();
 });
+
+test('malformed live entries are dropped: from a cached table and from fetchBest', async () => {
+  const bad = {
+    a: { moves: '5', by: 'ABC', at: 1, fp: 'fp-a' },
+    b: { moves: 0, by: 'ABC', at: 1, fp: 'fp-b' },
+    c: { moves: 5, by: 7, at: 1, fp: 'fp-c' },
+    d: { moves: 5, by: 'ABC', at: 1 },
+    e: null,
+    f: { moves: 5, by: 'ABC', at: 1, fp: 'fp-f' },
+  };
+  const st = memory();
+  st.setItem('k', JSON.stringify(bad));
+  const lr = makeLiveRecords(st, 'k');
+  expect(Object.keys(lr.table())).toEqual(['f']);
+  const eff = makeEffectiveRecord({ a: 20 }, {}, fpOf, lr.table);
+  expect(eff('a')).toEqual({ moves: 20, by: 'PFO' });
+  const { fetchBest } = await import('./api');
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => bad }));
+  expect(Object.keys((await fetchBest(50))!)).toEqual(['f']);
+});

@@ -37,6 +37,27 @@ export type SubmitAnswer =
   | { ok: true; moves: number }
   | { ok: false; reason: Reason; record?: { moves: number; by: string } };
 
+/** Only the well-formed entries of a parsed table; the others are dropped silently. */
+export function sanitiseTable(raw: unknown): LiveTable {
+  const out: LiveTable = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
+  for (const [id, e] of Object.entries(raw)) {
+    const v = e as Partial<LiveEntry> | null;
+    if (
+      typeof v === 'object' &&
+      v !== null &&
+      typeof v.moves === 'number' &&
+      Number.isFinite(v.moves) &&
+      v.moves > 0 &&
+      typeof v.by === 'string' &&
+      typeof v.fp === 'string' &&
+      typeof v.at === 'number'
+    )
+      out[id] = { moves: v.moves, by: v.by, at: v.at, fp: v.fp };
+  }
+  return out;
+}
+
 /** No fetch in the e2e tests unless they mock a records URL (the config sets VITE_RECORDS_URL). */
 const disabled = () =>
   import.meta.env.VITE_E2E === '1' && import.meta.env.VITE_RECORDS_URL === undefined;
@@ -60,7 +81,7 @@ export async function fetchBest(timeoutMs = 4000): Promise<LiveTable | null> {
     if (!res.ok) return null;
     const body: unknown = await res.json();
     if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
-    return body as LiveTable;
+    return sanitiseTable(body);
   } catch {
     return null;
   }

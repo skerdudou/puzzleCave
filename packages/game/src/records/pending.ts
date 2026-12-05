@@ -2,7 +2,8 @@ import { levelFingerprint } from '@puzzlecave/core';
 import { levelById } from '../levels';
 import { PREVIEW } from '../preview';
 import { browserStorage, type KV } from '../save';
-import { submitRecord, type Submission, type SubmitAnswer } from './api';
+import { submitRecord, type LiveEntry, type Submission, type SubmitAnswer } from './api';
+import { setLiveRecord } from './liveRecords';
 
 export const PENDING_KEY = PREVIEW
   ? 'puzzlecave.preview.records.pending'
@@ -31,6 +32,8 @@ export function makePending(
   storage: KV | null,
   key: string,
   fpOf: (id: string) => string | undefined,
+  /** called with each accepted submission, to show it as the live record at once */
+  onAccepted: (levelId: string, entry: LiveEntry) => void = () => {},
 ) {
   let list = load(storage, key);
   const save = () => {
@@ -61,6 +64,8 @@ export function makePending(
         try {
           const answer = await send(p);
           reason = answer === 'network' ? 'network' : answer.ok ? '' : answer.reason;
+          if (answer !== 'network' && answer.ok)
+            onAccepted(p.level, { moves: answer.moves, by: p.by, at: Date.now(), fp: p.fp });
         } catch {
           continue; // kept
         }
@@ -80,7 +85,7 @@ const fpOf = (id: string) => {
     return undefined;
   }
 };
-const pending = makePending(browserStorage(), PENDING_KEY, fpOf);
+const pending = makePending(browserStorage(), PENDING_KEY, fpOf, setLiveRecord);
 
 export const addPending = pending.add;
 export const takePending = pending.take;

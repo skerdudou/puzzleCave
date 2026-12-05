@@ -3,7 +3,7 @@ import { levelFingerprint } from '@puzzlecave/core';
 import { levelById } from '../levels';
 import { PREVIEW } from '../preview';
 import { browserStorage, type KV } from '../save';
-import { fetchBest, type LiveEntry, type LiveTable } from './api';
+import { fetchBest, sanitiseTable, type LiveEntry, type LiveTable } from './api';
 
 export const LIVE_KEY = PREVIEW ? 'puzzlecave.preview.records.live' : 'puzzlecave.records.live';
 
@@ -37,7 +37,7 @@ function load(storage: KV | null, key: string): LiveTable {
   try {
     const raw = storage?.getItem(key);
     const v: unknown = raw ? JSON.parse(raw) : {};
-    return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as LiveTable) : {};
+    return sanitiseTable(v);
   } catch {
     return {};
   }
