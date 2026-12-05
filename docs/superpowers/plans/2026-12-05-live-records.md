@@ -294,3 +294,174 @@ Behaviour:
   - bringing a record in: write the `.sol` with its `# by ABC` line, then `npm run validate`.
 - [ ] **Step 2:** Commit: `Docs: live records setup, local development and release step`.
 - [ ] **Step 3:** Run the full suites, only after the user's OK on the visuals: `npm test`, `npm run typecheck`, `npx playwright test` in `packages/game`. Expected: all pass.
+
+---
+
+# Part 2: spec revision 2 (always sent, top 10, optimized credit)
+
+Tasks 1–4 and 6 are done (commits up to 05d99d1). Task 5's first pass (c2cd79a: offer panel and
+arcade entry, without e2e) is reworked by Task 10. Spec: "Revision 2" section of the design.
+Added global constraints:
+
+- No author is ever hard-coded (PFO is a person; credit only through a `.sol` `# by` line).
+- Anonymous signature `???`; optimized credit shown `ABC+` (`# by ABC optimized` in a `.sol`).
+- Top 10 per level, order (moves, date), baseline first among ties; a tie with the 10th does not
+  enter; an issue only for a strictly better first place.
+
+### Task 7: Author lines with optimized credit; PFO credited in data, no default
+
+**Files:** `packages/core/src/solutionFile.ts` (+ test), `packages/tools/src/improve.ts`
+(+ test), `packages/game/src/server/solutions.ts` (`bestAuthors` returns labels),
+`packages/game/src/records/liveRecords.ts` (+ test), `packages/records/src/levels.ts`
+(+ tests that used PFO), `DEVELOPMENT.md`, and `levels/solutions/{pc-04,pc-13,pc-18,pc-44}.sol`.
+
+**Interfaces (produced):**
+- `solutionAuthor(text): { by: string; optimized: boolean } | undefined`: reads `# by ABC` and
+  `# by ABC optimized`.
+- `authorLabel(a: { by; optimized }): string`: returns `ABC` or `ABC+`.
+- `withOptimizedAuthor(previous: string | undefined, next: string): string`: used by `improve` when
+  it writes a **shorter** solution. If `previous` has an author line, it inserts
+  `# by <by> optimized` after `next`'s first line. Otherwise it returns `next`.
+- `carryAuthor` is unchanged: same moves, keep the line as it is.
+- `bestAuthors(dir)` returns labels (`'PFO'`, `'ABC+'`). The `virtual:levels` `bestBy` therefore
+  carries labels.
+- Game `effectiveRecord`: a built-in record without an author has `by: undefined`. The type becomes
+  `{ moves: number; by?: string }`. The `grandMasterBeaten` line without an author keeps today's
+  text: add the key `grandMasterBeatenAnon` with the old 5 strings.
+- Worker `levels.ts`: remove `DEFAULT_AUTHOR`; `by` is optional.
+
+Steps (TDD):
+1. Tests:
+   - parsing both forms;
+   - `authorLabel`;
+   - `withOptimizedAuthor`: from `# by ABC`, from `# by ABC optimized`, and with no line;
+   - improve writes a shorter solution from a credited file → `# by ABC optimized`;
+   - a built-in record without an author shows the anonymous text;
+   - no `'PFO'` literal is left in `packages/*/src` outside tests and data (`grep` check in the
+     report).
+2. Implement. Add `# by PFO` as the second line of the 4 `.sol` files.
+3. Targeted tests, then `npm run validate`, then typecheck. Commit:
+   `Optimized credit (ABC+), no default author; PFO credited in the four solutions`.
+
+### Task 8: Worker ranking (top 10), anonymous `???`, `/board`
+
+**Files:** `packages/records/migrations/0002_entries.sql` (drop `records`, create `entries` as in
+the spec), `src/store.ts`, `src/submit.ts`, `src/worker.ts`, `src/issue.ts`, `src/levels.ts`,
+and their tests.
+
+**Interfaces (produced, used by Task 9):**
+- `RankedEntry = { rank: number; moves: number; by: string | null; at: number | null; mode: Mode }`.
+  `by` null = unknown author (baseline without `# by`); `at` null = the baseline.
+- `rankingFor(entry: LevelEntry, stored: StoredEntry[]): RankedEntry[]` (pure). It drops stale
+  `fp`, inserts the baseline (dropped when a stored entry has the same author label and moves),
+  sorts by (moves, at with the baseline first), and keeps 10.
+- `GET /best` → `{ [level]: { top: { moves, by: string | null }, cutoff: number | null, count, fp } }`.
+- `GET /board?level=<id>` → `{ entries: RankedEntry[] }`; unknown level → 404 `{ ok:false, reason:'unknown-level' }`.
+- `POST /submit`:
+  - success: `{ ok: true, moves, rank, record: boolean }`;
+  - refusals: as before, with `not-better` renamed `not-ranked`;
+  - `by` may be `'???'`.
+- Store: `insert(e)`, `list(level)`, `prune(level, keepIds)`. The router prunes after an insert so
+  that at most 10 entries per level (current `fp`) remain, and deletes stale-`fp` rows of that
+  level.
+- Issue only when `record` is true (strictly below the previous first). The previous first is
+  passed to `issueFor`.
+- Check 6 (length before replay) compares with the **cutoff** when the ranking is full; otherwise
+  there is no length check beyond `MAX_MOVES`.
+
+Steps (TDD):
+1. Tests for `rankingFor`:
+   - ties keep the baseline first;
+   - a tie with the 10th does not enter;
+   - stale `fp` entries are dropped;
+   - a baseline already present as a player entry is not listed twice.
+2. Tests for submit:
+   - entering at rank 4 → no issue;
+   - a strict first → issue;
+   - `???` accepted, `A1C` refused;
+   - `not-ranked` when full and not below the cutoff.
+3. Tests for routes: `/best` shape, `/board` shape and 404, pruning keeps 10.
+4. Implement, then targeted tests, typecheck and dry-run. Commit:
+   `Records Worker: top 10 per level, anonymous entries, /board; an issue only for a new record`.
+
+### Task 9: Game client for the ranking
+
+**Files:** `packages/game/src/records/api.ts`, `liveRecords.ts`, `pending.ts`,
+`packages/game/src/save.ts` (`SaveData.sent?: { level: string; at: number }[]`, sanitised, at most
+200 kept), with their tests.
+
+**Interfaces (produced, used by Task 10):**
+- `fetchBoard(level, timeoutMs = 6000): Promise<RankedEntry[] | null>`.
+- `LiveTable` entries become `{ top: { moves; by: string | null }, cutoff, count, fp }`, validated
+  like before.
+- `effectiveRecord(id)`: the lower of the built-in record and the live `top`. On equal moves the
+  live one wins; `by` is optional.
+- `entersRanking(id, moves): { rank: number; record: boolean } | undefined`. It uses the live table
+  when present for the level, else the built-in record only (the ranking holds 1 entry). The rank
+  is an estimate: 1 + the number of ranked entries strictly below `moves`, unknown beyond `top`, so
+  for live data `rank = moves < top ? 1 : 2` when `cutoff` is null, else the number cannot be
+  known: return `rank: 0` and the panel uses the "you enter the top 10" text without a rank.
+- `submitRecord` answer type updated (`rank`, `record`, `not-ranked`).
+- `markSent(level, at)` and `sentByMe(level, at): boolean`, which use the save.
+
+Steps (TDD): tests for each, then implement. Targeted tests and typecheck. Commit:
+`Game: ranking data (top, cutoff), the board fetch, the player's own entries`.
+
+### Task 10: Result screen and the ranking screen
+
+**Files:** `packages/game/src/records/offer.ts` (+ test), `render/RecordOffer.ts`,
+`render/TrigramEntry.ts`, new `scenes/RankingScene.ts` (registered with the other scenes),
+`scenes/ResultScene.ts`, `scenes/SelectScene.ts` (a Ranking button on the level info),
+`i18n.ts` (5 languages), `e2e/records.spec.ts`.
+
+Behaviour, per the spec's Revision 2:
+- `recordOffer` returns an offer when the run enters (`entersRanking`), whatever the medal.
+- The panel shows `[Sign ABC]` / `[Anonymous]` (the first time: `[Sign]`). Sign opens the
+  prefilled entry, OK sends signed, Back returns to the panel.
+- Leaving the screen any way sends `???`. Sending happens once per run.
+- Answers:
+  - ok → `markSent`, `setLiveRecord` when `record`, toast `recordSentRank` (`Sent: {rank}th!`) or
+    `recordSent` for rank 1;
+  - pending cases as before;
+  - `not-ranked` → `recordNotRanked` (`The top 10 moved on meanwhile`);
+  - other refusals → `recordRefused`.
+- RankingScene: title (level name), up to 10 rows (rank, moves, label, short date), own entries
+  highlighted, the legend `+ : …` when an optimized label is shown, a loading state, and an offline
+  message. Back or Escape returns to the scene that opened it.
+- New i18n keys, in 5 languages:
+  - `recordOfferNew` = `New record ({from} → {to})! Sign it?`
+  - `recordOfferRank` = `You enter the top 10: {rank}th ({to} moves)! Sign it?`
+  - `recordOfferTop` = `You enter the top 10 ({to} moves)! Sign it?`
+  - `recordSign` = `Sign`, `recordSignAs` = `Sign {by}`, `recordAnonymous` = `Anonymous`
+  - `recordSentRank`, `recordNotRanked`
+  - `ranking` = `Ranking`, `rankingOffline` = `Ranking unavailable offline`, `rankingEmpty`,
+    `rankingLegendOptimized` = `+: optimized solution`
+  - Remove `recordNoThanks`, `recordBeaten`.
+- **Visual check:** screenshots in French, portrait and landscape:
+  - the panel, new record;
+  - the panel, rank 4;
+  - the entry;
+  - the ranking screen, with ???, —, ABC+ and an own entry.
+  The user's OK comes before the e2e.
+- E2E with the mocked Worker:
+  - a signed send;
+  - an anonymous send through "Next";
+  - a `not-ranked` answer;
+  - offline then the pending flush;
+  - the ranking screen from the select screen, with a mocked board;
+  - no offer when the run does not enter.
+
+Commits: `Result screen: always send a ranked run, signed or anonymous; ranking screen`, then
+`E2E: ranking and submissions`.
+
+### Task 11: Docs
+
+`DEVELOPMENT.md`:
+- the ranking;
+- `???` and `ABC+`;
+- `# by ABC optimized` and what `improve` does with it;
+- how to delete a ranking entry by hand:
+  `npx wrangler d1 execute puzzlecave-records --remote --command "DELETE FROM entries WHERE id = N"`;
+- migration `0002`.
+
+Then the full suites, after the user's OK on the visuals.
