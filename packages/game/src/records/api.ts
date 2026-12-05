@@ -26,7 +26,7 @@ export type Reason =
   | 'bad-request'
   | 'unknown-level'
   | 'version'
-  | 'proven'
+  | 'no-ranking'
   | 'bad-trigram'
   | 'not-better'
   | 'not-won'

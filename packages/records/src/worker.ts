@@ -69,6 +69,7 @@ async function best(store: RecordStore) {
   }
   const out: Record<string, Best> = {};
   for (const [id, entry] of Object.entries(levels)) {
+    if (!entry.ranked) continue;
     const ranking = rankingFor(entry, byLevel.get(id) ?? []);
     const top = ranking[0];
     if (top)
@@ -163,11 +164,15 @@ async function submit(request: Request, env: Env, store: RecordStore, fetchImpl:
   return { ok: true, moves: result.moves, rank, record } as const;
 }
 
-/** GET /board?level=<id>: the level's ranking, or undefined for an unknown level. */
+/**
+ * GET /board?level=<id>: the level's ranking, or the reason it has none (an unknown level, or a
+ * level of a chapter without ranking).
+ */
 async function board(url: URL, store: RecordStore) {
   const id = url.searchParams.get('level');
   const entry = levelOf(id);
-  if (!entry || id === null) return undefined;
+  if (!entry || id === null) return { reason: 'unknown-level' } as const;
+  if (!entry.ranked) return { reason: 'no-ranking' } as const;
   return { entries: rankingFor(entry, await store.list(id)) };
 }
 
@@ -192,8 +197,8 @@ export async function handle(request: Request, env: Env, deps: Deps = {}): Promi
       return json(await best(store), cors, { 'Cache-Control': 'public, max-age=300' });
     if (pathname === '/board' && request.method === 'GET') {
       const out = await board(url, store);
-      if (!out) return json({ ok: false, reason: 'unknown-level' satisfies Reason }, cors, {}, 404);
-      return json(out, cors, { 'Cache-Control': 'public, max-age=60' });
+      if ('entries' in out) return json(out, cors, { 'Cache-Control': 'public, max-age=60' });
+      return json({ ok: false, reason: out.reason satisfies Reason }, cors, {}, 404);
     }
     if (pathname === '/submit' && request.method === 'POST')
       return json(await submit(request, env, store, fetchImpl), cors);

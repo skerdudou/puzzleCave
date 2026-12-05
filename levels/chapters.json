@@ -47,6 +47,7 @@
     "id": "hard",
     "name": { "en": "Hard", "fr": "Difficile", "de": "Schwer", "es": "Difícil", "it": "Difficile" },
     "unlockAfter": 4,
+    "ranking": true,
     "levels": [
       "pc-56",
       "pc-57",
@@ -69,6 +70,7 @@
     "id": "expert",
     "name": { "en": "Expert", "fr": "Expert", "de": "Experte", "es": "Experto", "it": "Esperto" },
     "unlockAfter": 4,
+    "ranking": true,
     "levels": [
       "pc-03",
       "pc-08",

@@ -20,12 +20,16 @@ if (pack.errors.length) {
   process.exit(1);
 }
 const file: LevelsFile = {
-  levels: levelEntries(pack.levels, {
-    best: bestKnownMoves(dir),
-    authors: bestAuthors(dir),
-    proven: provenOptima(dir),
-    solutions: readSolutions(dir),
-  }),
+  levels: levelEntries(
+    pack.levels,
+    {
+      best: bestKnownMoves(dir),
+      authors: bestAuthors(dir),
+      proven: provenOptima(dir),
+      solutions: readSolutions(dir),
+    },
+    pack.chapters,
+  ),
 };
 writeFileSync(out, JSON.stringify(file));
 console.log(`${out}: ${pack.levels.length} levels`);

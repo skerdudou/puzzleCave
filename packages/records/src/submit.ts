@@ -10,7 +10,8 @@ export type Reason =
   | 'bad-request'
   | 'unknown-level'
   | 'version'
-  | 'proven'
+  // the level's chapter has no ranking
+  | 'no-ranking'
   | 'bad-trigram'
   // does not enter the level's top 10
   | 'not-ranked'
@@ -71,7 +72,7 @@ export function checkSubmission(
   if (!isSubmission(input)) return { ok: false, reason: 'bad-request' };
   if (!entry) return { ok: false, reason: 'unknown-level' };
   if (input.fp !== entry.fp) return { ok: false, reason: 'version' };
-  if (entry.proven) return { ok: false, reason: 'proven' };
+  if (!entry.ranked) return { ok: false, reason: 'no-ranking' };
   if (input.by !== ANONYMOUS && !isTrigramAllowed(input.by))
     return { ok: false, reason: 'bad-trigram' };
 

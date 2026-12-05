@@ -10,6 +10,7 @@ const entry: LevelEntry = {
   best: 50,
   by: 'PFO',
   proven: false,
+  ranked: true,
 };
 
 let nextId = 1;

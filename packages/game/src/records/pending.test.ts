@@ -36,7 +36,7 @@ test.each([
   ['unknown-level', 1],
   ['server', 1],
   ['not-better', 0],
-  ['proven', 0],
+  ['no-ranking', 0],
 ])('flush with %s keeps %i entries', async (answer, kept) => {
   const p = makePending(memory(), 'k', fpOf);
   p.add(sub('UU'));

@@ -15,6 +15,8 @@ export interface Chapter {
   levels: string[];
   /** false: no master mode (nor its medals) on this chapter's levels; true when absent */
   masterMode?: boolean;
+  /** true: the levels have a ranking (the records Worker's top 10); false when absent */
+  ranking?: boolean;
 }
 
 export function hasMasterMode(chapter: Chapter | undefined): boolean {
@@ -160,6 +162,8 @@ export function validateChapters(value: unknown, levelIds: ReadonlySet<string>):
     }
     if (c.masterMode !== undefined && typeof c.masterMode !== 'boolean')
       e.push(`${label}: masterMode must be true or false`);
+    if (c.ranking !== undefined && typeof c.ranking !== 'boolean')
+      e.push(`${label}: ranking must be true or false`);
   });
   for (const id of levelIds) if (!used.has(id)) e.push(`level "${id}" missing from the chapters`);
   return e;

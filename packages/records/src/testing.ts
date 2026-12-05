@@ -20,11 +20,15 @@ export function packEntries(): {
   const pack = loadPack(LEVELS_DIR);
   if (pack.errors.length) throw new Error(pack.errors.join('\n'));
   const solutions = readSolutions(LEVELS_DIR);
-  const entries = levelEntries(pack.levels, {
-    best: bestKnownMoves(LEVELS_DIR),
-    authors: bestAuthors(LEVELS_DIR),
-    proven: provenOptima(LEVELS_DIR),
-    solutions,
-  });
+  const entries = levelEntries(
+    pack.levels,
+    {
+      best: bestKnownMoves(LEVELS_DIR),
+      authors: bestAuthors(LEVELS_DIR),
+      proven: provenOptima(LEVELS_DIR),
+      solutions,
+    },
+    pack.chapters,
+  );
   return { entries, solutions };
 }

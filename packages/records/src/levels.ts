@@ -1,6 +1,6 @@
 // The levels the Worker knows, as scripts/buildLevels.ts writes them to levels.gen.json. Pure: the
 // build script (Node) and the tests share it, the Worker only reads its types.
-import { levelFingerprint, parseSolution, type LevelData } from '@puzzlecave/core';
+import { levelFingerprint, parseSolution, type Chapter, type LevelData } from '@puzzlecave/core';
 
 export interface LevelEntry {
   level: LevelData;
@@ -12,6 +12,8 @@ export interface LevelEntry {
   by?: string;
   /** the saved solution is proven optimal: nothing to beat */
   proven: boolean;
+  /** the level's chapter has a ranking: only these levels have a top 10 */
+  ranked: boolean;
   /** the proven lower bound of the saved solution's header: below it, the solver needs a look */
   lowerBound?: number;
 }
@@ -48,8 +50,10 @@ export function lowerBoundOf(text: string): number | undefined {
 export function levelEntries(
   levels: readonly LevelData[],
   facts: SolutionFacts,
+  chapters: readonly Chapter[],
 ): Record<string, LevelEntry> {
   const out: Record<string, LevelEntry> = {};
+  const ranked = new Set(chapters.filter((c) => c.ranking === true).flatMap((c) => c.levels));
   for (const level of levels) {
     const best = facts.best[level.id];
     const text = facts.solutions[level.id];
@@ -62,6 +66,7 @@ export function levelEntries(
       ...(best !== undefined ? { best } : {}),
       ...(by ? { by } : {}),
       proven: facts.proven[level.id] !== undefined,
+      ranked: ranked.has(level.id),
       ...(lowerBound !== undefined ? { lowerBound } : {}),
     };
   }

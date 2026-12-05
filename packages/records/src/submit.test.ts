@@ -107,12 +107,24 @@ describe('checkSubmission', () => {
     });
   });
 
-  it('4. proven: the level is proven optimal', () => {
-    const proven = entries['pc-01']!;
-    expect(proven.proven).toBe(true);
-    expect(checkSubmission(input({ level: 'pc-01', fp: proven.fp }), proven, [])).toEqual({
+  it('4. no-ranking: the level is in a chapter without ranking', () => {
+    const unranked = entries['pc-01']!;
+    expect(unranked.ranked).toBe(false);
+    expect(checkSubmission(input({ level: 'pc-01', fp: unranked.fp }), unranked, [])).toEqual({
       ok: false,
-      reason: 'proven',
+      reason: 'no-ranking',
+    });
+  });
+
+  it('4b. a proven ranked level takes a run equal to the optimum, no record', () => {
+    const [id, proven] = Object.entries(entries).find(([, e]) => e.proven && e.ranked)!;
+    const text = solutions[id]!;
+    const run = input({ level: id, moves: letters(parseSolution(text)), fp: proven.fp });
+    expect(checkSubmission(run, proven, [])).toEqual({
+      ok: true,
+      moves: proven.best,
+      record: false,
+      previous: { moves: proven.best, by: proven.by ?? null },
     });
   });
 
@@ -239,6 +251,7 @@ describe('checkSubmission', () => {
       best: 100,
       by: 'XYZ',
       proven: false,
+      ranked: true,
     };
     const run = { level: 'trap', moves: 'RDRRU', by: 'ABC', fp: trap.fp };
     expect(checkSubmission({ ...run, mode: 'normal' }, trap, [])).toEqual({

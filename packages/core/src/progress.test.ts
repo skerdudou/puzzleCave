@@ -134,6 +134,12 @@ test.each<[string, unknown, string[], RegExp]>([
     ['a', 'b', 'c', 'd', 'e'],
     /masterMode must be true or false/,
   ],
+  [
+    'ranking not a boolean',
+    [{ ...chapters[0]!, ranking: 1 }, chapters[1]],
+    ['a', 'b', 'c', 'd', 'e'],
+    /ranking must be true or false/,
+  ],
 ])('validateChapters : %s', (_n, value, ids, re) => {
   expect(validateChapters(value, new Set(ids))).toContainEqual(expect.stringMatching(re));
 });
@@ -144,6 +150,11 @@ test('masterMode: allowed as a boolean, on by default', () => {
   expect(hasMasterMode(easy)).toBe(false);
   expect(hasMasterMode(chapters[1])).toBe(true);
   expect(hasMasterMode({ ...chapters[1]!, masterMode: true })).toBe(true);
+});
+
+test('ranking: allowed as a boolean', () => {
+  const ranked = { ...chapters[1]!, ranking: true };
+  expect(validateChapters([chapters[0], ranked], new Set(['a', 'b', 'c', 'd', 'e']))).toEqual([]);
 });
 
 test('master mode opens with gold on the level (or a master medal earned without it)', () => {

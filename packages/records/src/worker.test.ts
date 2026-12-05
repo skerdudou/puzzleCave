@@ -87,6 +87,13 @@ describe('GET /best', () => {
     expect(body).not.toHaveProperty('pc-gone');
   });
 
+  it('leaves out the levels of a chapter without ranking', async () => {
+    expect(levels['pc-01']!.ranked).toBe(false);
+    const body = await (await handle(get('/best'), env, { store: new MemoryStore() })).json();
+    expect(body).not.toHaveProperty('pc-01');
+    expect(body).toHaveProperty('pc-04');
+  });
+
   it("gives the 10th's moves as the cutoff of a full ranking", async () => {
     const store = await storeWith(Array.from({ length: 12 }, (_, i) => row(40 + i)));
     const body = await (await handle(get('/best'), env, { store })).json();
@@ -120,6 +127,12 @@ describe('GET /board', () => {
       expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
       expect(await res.json()).toEqual({ ok: false, reason: 'unknown-level' });
     }
+  });
+
+  it('answers 404 no-ranking to a level of a chapter without ranking', async () => {
+    const res = await handle(get('/board?level=pc-01'), env, { store: new MemoryStore() });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ ok: false, reason: 'no-ranking' });
   });
 });
 
