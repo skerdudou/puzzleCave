@@ -67,6 +67,12 @@ export function masterState(
   return open || isMasterUnlocked(rec) ? 'open' : 'locked';
 }
 
+/** the level's chapter has a ranking (the records Worker's top 10) */
+export function isRanked(id: string): boolean {
+  const pos = locate(id);
+  return pos !== null && chapters[pos.chapterIndex]?.ranking === true;
+}
+
 export function locate(id: string): { chapterIndex: number; levelIndex: number } | null {
   for (let ci = 0; ci < chapters.length; ci++) {
     const li = chapters[ci]!.levels.indexOf(id);

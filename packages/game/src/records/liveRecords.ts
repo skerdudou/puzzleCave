@@ -1,6 +1,6 @@
 import { best, bestBy } from 'virtual:levels';
 import { levelFingerprint } from '@puzzlecave/core';
-import { levelById } from '../levels';
+import { isRanked, levelById } from '../levels';
 import { PREVIEW } from '../preview';
 import { browserStorage, type KV } from '../save';
 import { fetchBest, sanitiseTable, type LiveEntry, type LiveTable } from './api';
@@ -28,11 +28,39 @@ export function makeEffectiveRecord(
     const base: Effective | undefined =
       b === undefined ? undefined : { moves: b, by: builtInBy[id] };
     const l = live()[id];
-    if (l && l.fp === fpOf(id) && (base === undefined || l.moves <= base.moves))
-      return { moves: l.moves, by: l.by };
+    if (l && l.fp === fpOf(id) && (base === undefined || l.top.moves <= base.moves))
+      return { moves: l.top.moves, by: l.top.by ?? undefined };
     return base;
   };
 }
+
+/**
+ * Whether a won run of `moves` enters the level's ranking, built from injected tables; undefined
+ * when it does not (the level is not ranked, or the ranking is full and the run is not below its
+ * 10th). `record`: strictly below the first. Without live data for the level (none, or another
+ * layout), the ranking is the built-in record alone (one entry, never full): any run enters, and
+ * `record` compares with the built-in record. The rank is not estimated: the Worker answers it.
+ */
+export function makeEntersRanking(
+  builtIn: Record<string, number>,
+  fpOf: (id: string) => string | undefined,
+  live: () => LiveTable,
+  ranked: (id: string) => boolean,
+): (id: string, moves: number) => { record: boolean } | undefined {
+  return (id, moves) => {
+    if (!ranked(id)) return undefined;
+    const l = live()[id];
+    if (l && l.fp === fpOf(id)) {
+      if (l.cutoff !== null && moves >= l.cutoff) return undefined;
+      return { record: moves < l.top.moves };
+    }
+    const b = builtIn[id];
+    return { record: b !== undefined && moves < b };
+  };
+}
+
+/** A ranking holds at most this many entries. */
+export const RANKING_SIZE = 10;
 
 function load(storage: KV | null, key: string): LiveTable {
   try {
@@ -56,7 +84,19 @@ export function makeLiveRecords(storage: KV | null, key: string) {
   };
   return {
     table: (): LiveTable => cache,
-    setLiveRecord(levelId: string, entry: LiveEntry): void {
+    /**
+     * After an accepted submission: a new record (`record`) becomes the cached `top`, the count
+     * grows by one (capped at 10) and the cutoff stays as it was (a full ranking's new 10th is
+     * unknown until the next refresh). Another entry of the ranking changes nothing here. Without
+     * a cached entry for this layout, a one-entry ranking is made.
+     */
+    applyAccepted(levelId: string, fp: string, by: string, moves: number, record: boolean): void {
+      if (!record) return;
+      const old = cache[levelId];
+      const entry: LiveEntry =
+        old && old.fp === fp
+          ? { ...old, top: { moves, by }, count: Math.min(RANKING_SIZE, old.count + 1) }
+          : { top: { moves, by }, cutoff: null, count: 1, fp };
       cache = { ...cache, [levelId]: entry };
       persist();
     },
@@ -89,5 +129,17 @@ export const effectiveRecord = makeEffectiveRecord(
   },
   live.table,
 );
+export const entersRanking = makeEntersRanking(
+  best,
+  (id) => {
+    try {
+      return levelFingerprint(levelById(id));
+    } catch {
+      return undefined;
+    }
+  },
+  live.table,
+  isRanked,
+);
 export const refreshLiveRecords = (): Promise<void> => live.refresh();
-export const setLiveRecord = live.setLiveRecord;
+export const applyAccepted = live.applyAccepted;

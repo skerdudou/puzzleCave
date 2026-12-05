@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from 'vitest';
+﻿import { beforeEach, expect, test, vi } from 'vitest';
 import { fromAscii, levelFingerprint, type Dir } from '@puzzlecave/core';
 
 // a corridor: the exit 3 moves right of the start

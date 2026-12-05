@@ -6,7 +6,9 @@ import { showToast } from '../notice';
 import { submitRecord, type Submission } from '../records/api';
 import type { RecordOfferInfo } from '../records/offer';
 import { addPending } from '../records/pending';
-import { setLiveRecord } from '../records/liveRecords';
+import { applyAccepted } from '../records/liveRecords';
+import { markSent } from '../records/sent';
+
 import { COLORS, KeyFocus, hex, makeButton, px, sameWidth, textStyle } from '../ui';
 import { TrigramEntry } from './TrigramEntry';
 
@@ -33,7 +35,8 @@ const PAD = 10;
 export async function sendRecord(s: Submission): Promise<void> {
   const answer = await submitRecord(s);
   if (answer !== 'network' && answer.ok) {
-    setLiveRecord(s.level, { moves: answer.moves, by: s.by, at: Date.now(), fp: s.fp });
+    applyAccepted(s.level, s.fp, s.by, answer.moves, answer.record);
+    markSent(s.level, Date.now());
     showToast(t('recordSent'));
   } else if (
     answer === 'network' ||
@@ -43,8 +46,8 @@ export async function sendRecord(s: Submission): Promise<void> {
   ) {
     addPending(s);
     showToast(t('recordPending'));
-  } else if (answer.reason === 'not-better') {
-    showToast(t('recordBeaten', { record: answer.record ?? '?' }));
+  } else if (answer.reason === 'not-ranked') {
+    showToast(t('recordBeaten', { record: answer.cutoff ?? '?' }));
   } else showToast(t('recordRefused'));
 }
 

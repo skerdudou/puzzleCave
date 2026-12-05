@@ -5,13 +5,27 @@ export const RECORDS_URL: string =
   import.meta.env.VITE_RECORDS_URL ?? 'https://puzzlecave-records.cf-mail-test.workers.dev';
 
 export interface LiveEntry {
-  moves: number;
-  by: string;
-  at: number;
+  /** the first of the ranking */
+  top: { moves: number; by: string | null };
+  /** the 10th's moves when the ranking is full (a run enters below it), else null */
+  cutoff: number | null;
+  /** entries in the ranking (at most 10) */
+  count: number;
   fp: string;
 }
-/** level id → the live record */
+/** level id → the level's ranking summary (ranked levels only) */
 export type LiveTable = Record<string, LiveEntry>;
+
+/** A row of a level's ranking, as `GET /board` gives it. */
+export interface RankedEntry {
+  rank: number;
+  moves: number;
+  /** null: no known author; '???': anonymous */
+  by: string | null;
+  /** when it was sent (ms since 1970); null for the baseline */
+  at: number | null;
+  mode: Mode;
+}
 
 export interface Submission {
   level: string;
@@ -28,15 +42,19 @@ export type Reason =
   | 'version'
   | 'no-ranking'
   | 'bad-trigram'
-  | 'not-better'
+  | 'not-ranked'
   | 'not-won'
   | 'server';
 
 /** The Worker's answer to a submission (mirrors packages/records, which the game does not import). */
 export type SubmitAnswer =
-  | { ok: true; moves: number }
-  /** `record`: the stored record's moves (a refusal as not-better) */
-  | { ok: false; reason: Reason; record?: number };
+  /** `rank`: the place in the top 10; `record`: a new first place (strictly better) */
+  | { ok: true; moves: number; rank: number; record: boolean }
+  /** `cutoff`: the 10th's moves (a refusal as not-ranked) */
+  | { ok: false; reason: Reason; cutoff?: number };
+
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const isBy = (v: unknown): v is string | null => typeof v === 'string' || v === null;
 
 /** Only the well-formed entries of a parsed table; the others are dropped silently. */
 export function sanitiseTable(raw: unknown): LiveTable {
@@ -44,17 +62,26 @@ export function sanitiseTable(raw: unknown): LiveTable {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
   for (const [id, e] of Object.entries(raw)) {
     const v = e as Partial<LiveEntry> | null;
+    const top = v?.top as Partial<LiveEntry['top']> | null | undefined;
     if (
       typeof v === 'object' &&
       v !== null &&
-      typeof v.moves === 'number' &&
-      Number.isFinite(v.moves) &&
-      v.moves > 0 &&
-      typeof v.by === 'string' &&
-      typeof v.fp === 'string' &&
-      typeof v.at === 'number'
+      typeof top === 'object' &&
+      top !== null &&
+      isCount(top.moves) &&
+      isBy(top.by) &&
+      (v.cutoff === null || isCount(v.cutoff)) &&
+      typeof v.count === 'number' &&
+      Number.isInteger(v.count) &&
+      v.count >= 1 &&
+      typeof v.fp === 'string'
     )
-      out[id] = { moves: v.moves, by: v.by, at: v.at, fp: v.fp };
+      out[id] = {
+        top: { moves: top.moves, by: top.by },
+        cutoff: v.cutoff,
+        count: v.count,
+        fp: v.fp,
+      };
   }
   return out;
 }
@@ -83,6 +110,34 @@ export async function fetchBest(timeoutMs = 4000): Promise<LiveTable | null> {
     const body: unknown = await res.json();
     if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
     return sanitiseTable(body);
+  } catch {
+    return null;
+  }
+}
+
+/** A level's ranking (at most 10 rows), or null (offline, slow, refused, unreadable): never throws. */
+export async function fetchBoard(level: string, timeoutMs = 6000): Promise<RankedEntry[] | null> {
+  if (disabled()) return null;
+  try {
+    const res = await timed(`/board?level=${encodeURIComponent(level)}`, {}, timeoutMs);
+    if (!res.ok) return null;
+    const body = (await res.json()) as { entries?: unknown } | null;
+    if (!body || !Array.isArray(body.entries)) return null;
+    const out: RankedEntry[] = [];
+    for (const e of body.entries as (Partial<RankedEntry> | null)[]) {
+      if (
+        typeof e !== 'object' ||
+        e === null ||
+        !isCount(e.rank) ||
+        !isCount(e.moves) ||
+        !isBy(e.by) ||
+        !(e.at === null || (typeof e.at === 'number' && Number.isFinite(e.at))) ||
+        (e.mode !== 'normal' && e.mode !== 'master')
+      )
+        continue;
+      out.push({ rank: e.rank, moves: e.moves, by: e.by, at: e.at, mode: e.mode });
+    }
+    return out.slice(0, 10);
   } catch {
     return null;
   }

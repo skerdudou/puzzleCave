@@ -1,7 +1,7 @@
-import { expect, test, vi } from 'vitest';
+﻿import { expect, test, vi } from 'vitest';
 // the default instances read the Vite-only virtual:levels (no plugin in the root vitest config)
 vi.mock('virtual:levels', () => ({ best: {}, bestBy: {} }));
-vi.mock('../levels', () => ({ levelById: () => ({}) }));
+vi.mock('../levels', () => ({ levelById: () => ({}), isRanked: () => true }));
 
 import { makePending } from './pending';
 import type { Submission } from './api';
@@ -35,7 +35,7 @@ test.each([
   ['network', 1],
   ['unknown-level', 1],
   ['server', 1],
-  ['not-better', 0],
+  ['not-ranked', 0],
   ['no-ranking', 0],
 ])('flush with %s keeps %i entries', async (answer, kept) => {
   const p = makePending(memory(), 'k', fpOf);
@@ -51,7 +51,7 @@ test.each([
 test('flush with ok removes the entry', async () => {
   const p = makePending(memory(), 'k', fpOf);
   p.add(sub('UU'));
-  await p.flush(async () => ({ ok: true, moves: 2 }));
+  await p.flush(async () => ({ ok: true, moves: 2, rank: 1, record: true }));
   expect(p.take()).toEqual([]);
 });
 
@@ -81,19 +81,19 @@ test('storage persists across instances; null storage does not', () => {
   expect(makePending(null, 'k', fpOf).take()).toEqual([]);
 });
 
-test('an accepted entry is recorded as live at once, with its author and fp', async () => {
+test('an accepted entry is handed to onAccepted and marked as sent; a refusal is not', async () => {
   const onAccepted = vi.fn();
-  const p = makePending(memory(), 'k', fpOf, onAccepted);
+  const onSent = vi.fn();
+  const p = makePending(memory(), 'k', fpOf, onAccepted, onSent);
   p.add(sub('UU'));
-  await p.flush(async () => ({ ok: true, moves: 2 }));
-  expect(onAccepted).toHaveBeenCalledWith('a', {
-    moves: 2,
-    by: 'ABC',
-    at: expect.any(Number),
-    fp: 'fp-a',
-  });
+  const answer = { ok: true as const, moves: 2, rank: 3, record: false };
+  await p.flush(async () => answer);
+  expect(onAccepted).toHaveBeenCalledWith(sub('UU'), answer);
+  expect(onSent).toHaveBeenCalledWith('a', expect.any(Number));
   onAccepted.mockClear();
+  onSent.mockClear();
   p.add(sub('UU'));
-  await p.flush(async () => ({ ok: false, reason: 'not-better' }));
+  await p.flush(async () => ({ ok: false, reason: 'not-ranked' }));
   expect(onAccepted).not.toHaveBeenCalled();
+  expect(onSent).not.toHaveBeenCalled();
 });

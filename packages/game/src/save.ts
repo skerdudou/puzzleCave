@@ -70,7 +70,15 @@ export interface SaveData {
   replays: Record<string, SavedReplay>;
   /** the player's initials for the records they send (three letters, not a blocked trigram) */
   trigram?: string;
+  /** the player's accepted ranking entries (level, when sent), highlighted on the ranking screen; the newest SENT_MAX kept */
+  sent?: SentEntry[];
 }
+export interface SentEntry {
+  level: string;
+  at: number;
+}
+/** How many sent entries the save keeps (the newest). */
+export const SENT_MAX = 200;
 export interface KV {
   getItem(k: string): string | null;
   setItem(k: string, v: string): void;
@@ -208,7 +216,27 @@ export function parseSave(raw: string, ctx: SaveContext = NO_LEVELS): SaveData {
   };
   // not three capital letters, or a blocked trigram: dropped (asked again at the next record)
   if (typeof obj.trigram === 'string' && isTrigramAllowed(obj.trigram)) save.trigram = obj.trigram;
+  const sent = sanitiseSent(obj.sent);
+  if (sent.length > 0) save.sent = sent;
   return save;
+}
+
+/** The well-formed sent entries, the newest SENT_MAX of them (oldest first, as saved). */
+export function sanitiseSent(raw: unknown): SentEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const ok = raw.filter(
+    (e): e is SentEntry =>
+      isRecord(e) &&
+      typeof e.level === 'string' &&
+      typeof e.at === 'number' &&
+      Number.isFinite(e.at),
+  );
+  const keep = ok
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => b.e.at - a.e.at || b.i - a.i)
+    .slice(0, SENT_MAX)
+    .sort((a, b) => a.i - b.i);
+  return keep.map(({ e }) => ({ level: e.level, at: e.at }));
 }
 
 /** First line of an exported file; the encoded save follows on the next one. */

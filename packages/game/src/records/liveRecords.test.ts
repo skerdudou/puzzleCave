@@ -1,12 +1,23 @@
-import { afterEach, expect, test, vi } from 'vitest';
+﻿import { afterEach, expect, test, vi } from 'vitest';
 // the default instances read the Vite-only virtual:levels (no plugin in the root vitest config)
 vi.mock('virtual:levels', () => ({ best: {}, bestBy: {} }));
-vi.mock('../levels', () => ({ levelById: () => ({}) }));
+vi.mock('../levels', () => ({ levelById: () => ({}), isRanked: () => true }));
 
-import { makeLiveRecords, makeEffectiveRecord } from './liveRecords';
+import { makeLiveRecords, makeEffectiveRecord, makeEntersRanking } from './liveRecords';
 
 const fpOf = (id: string) => `fp-${id}`;
-const live = (moves: number, by: string, fp = 'fp-a') => ({ moves, by, at: 1, fp });
+const live = (
+  moves: number,
+  by: string | null,
+  fp = 'fp-a',
+  cutoff: number | null = null,
+  count = 3,
+) => ({
+  top: { moves, by },
+  cutoff,
+  count,
+  fp,
+});
 
 test('built-in record only: no author', () => {
   const eff = makeEffectiveRecord({ a: 20 }, {}, fpOf, () => ({}));
@@ -53,7 +64,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 test('refresh: fetch rejecting resolves and leaves the cache unchanged', async () => {
   const lr = makeLiveRecords(memory(), 'k');
-  lr.setLiveRecord('a', live(5, 'ABC'));
+  await lr.refresh(async () => ({ a: live(5, 'ABC') }));
   const fetchBest = vi.fn().mockRejectedValue(new Error('offline'));
   await expect(lr.refresh(fetchBest)).resolves.toBeUndefined();
   expect(lr.table()).toEqual({ a: live(5, 'ABC') });
@@ -61,7 +72,7 @@ test('refresh: fetch rejecting resolves and leaves the cache unchanged', async (
 
 test('refresh: a null answer (timeout) leaves the cache unchanged', async () => {
   const lr = makeLiveRecords(memory(), 'k');
-  lr.setLiveRecord('a', live(5, 'ABC'));
+  await lr.refresh(async () => ({ a: live(5, 'ABC') }));
   await lr.refresh(async () => null);
   expect(lr.table()).toEqual({ a: live(5, 'ABC') });
 });
@@ -69,15 +80,15 @@ test('refresh: a null answer (timeout) leaves the cache unchanged', async () => 
 test('refresh: success replaces the cache and persists it', async () => {
   const st = memory();
   const lr = makeLiveRecords(st, 'k');
-  lr.setLiveRecord('a', live(5, 'ABC'));
+  await lr.refresh(async () => ({ a: live(5, 'ABC') }));
   await lr.refresh(async () => ({ b: live(7, 'XYZ') }));
   expect(lr.table()).toEqual({ b: live(7, 'XYZ') });
   expect(makeLiveRecords(st, 'k').table()).toEqual({ b: live(7, 'XYZ') });
 });
 
-test('no storage: memory only, nothing shared across instances', () => {
+test('no storage: memory only, nothing shared across instances', async () => {
   const lr = makeLiveRecords(null, 'k');
-  lr.setLiveRecord('a', live(5, 'ABC'));
+  await lr.refresh(async () => ({ a: live(5, 'ABC') }));
   expect(lr.table()).toEqual({ a: live(5, 'ABC') });
   expect(makeLiveRecords(null, 'k').table()).toEqual({});
 });
@@ -100,12 +111,14 @@ test('fetchBest swallows a rejecting fetch and a hang past the timeout', async (
 
 test('malformed live entries are dropped: from a cached table and from fetchBest', async () => {
   const bad = {
-    a: { moves: '5', by: 'ABC', at: 1, fp: 'fp-a' },
-    b: { moves: 0, by: 'ABC', at: 1, fp: 'fp-b' },
-    c: { moves: 5, by: 7, at: 1, fp: 'fp-c' },
-    d: { moves: 5, by: 'ABC', at: 1 },
+    a: { top: { moves: '5', by: 'ABC' }, cutoff: null, count: 1, fp: 'fp-a' },
+    b: { top: { moves: 0, by: 'ABC' }, cutoff: null, count: 1, fp: 'fp-b' },
+    c: { top: { moves: 5, by: 7 }, cutoff: null, count: 1, fp: 'fp-c' },
+    d: { top: { moves: 5, by: 'ABC' }, cutoff: null, count: 1 },
     e: null,
-    f: { moves: 5, by: 'ABC', at: 1, fp: 'fp-f' },
+    g: { top: { moves: 5, by: 'ABC' }, cutoff: 'x', count: 1, fp: 'fp-g' },
+    h: { moves: 5, by: 'ABC', at: 1, fp: 'fp-h' },
+    f: { top: { moves: 5, by: null }, cutoff: 8, count: 10, fp: 'fp-f' },
   };
   const st = memory();
   st.setItem('k', JSON.stringify(bad));

@@ -7,6 +7,7 @@ import { achievements, saveContext } from './levels';
 import { PREVIEW, SAVE_KEYS, previewDevMode } from './preview';
 import { refreshLiveRecords } from './records/liveRecords';
 import { flushPending } from './records/pending';
+import { bindSent } from './records/sent';
 import { SaveStore, browserStorage, defaultSave, type SaveData } from './save';
 import { playSfx } from './sfx';
 
@@ -26,6 +27,10 @@ export const app = {
   lastLevelId: undefined as string | undefined,
   init(): void {
     this.data = this.store.load();
+    bindSent(
+      () => this.data,
+      () => void this.persist(),
+    );
     // the development server; the preview of main by ?dev (remembered, ?dev=0 to leave it); the
     // release never opens author mode (no switch, PREVIEW is the constant false there)
     this.author =

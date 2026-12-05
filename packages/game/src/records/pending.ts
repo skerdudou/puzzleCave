@@ -2,17 +2,20 @@ import { levelFingerprint } from '@puzzlecave/core';
 import { levelById } from '../levels';
 import { PREVIEW } from '../preview';
 import { browserStorage, type KV } from '../save';
-import { submitRecord, type LiveEntry, type Submission, type SubmitAnswer } from './api';
-import { setLiveRecord } from './liveRecords';
+import { submitRecord, type Submission, type SubmitAnswer } from './api';
+import { applyAccepted } from './liveRecords';
+import { markSent } from './sent';
 
 export const PENDING_KEY = PREVIEW
   ? 'puzzlecave.preview.records.pending'
   : 'puzzlecave.records.pending';
 
+type Accepted = Extract<SubmitAnswer, { ok: true }>;
 type Send = (s: Submission) => Promise<SubmitAnswer | 'network'>;
 
 /** Answers after which the submission is tried again at a later launch. */
 const RETRY = new Set(['network', 'version', 'unknown-level', 'server']);
+// (not-ranked, no-ranking, bad-request, bad-trigram, not-won: dropped without a message)
 
 function load(storage: KV | null, key: string): Submission[] {
   try {
@@ -33,7 +36,9 @@ export function makePending(
   key: string,
   fpOf: (id: string) => string | undefined,
   /** called with each accepted submission, to show it as the live record at once */
-  onAccepted: (levelId: string, entry: LiveEntry) => void = () => {},
+  onAccepted: (s: Submission, answer: Accepted) => void = () => {},
+  /** called with the level and the time of each accepted submission (the player's own entries) */
+  onSent: (levelId: string, at: number) => void = () => {},
 ) {
   let list = load(storage, key);
   const save = () => {
@@ -64,8 +69,10 @@ export function makePending(
         try {
           const answer = await send(p);
           reason = answer === 'network' ? 'network' : answer.ok ? '' : answer.reason;
-          if (answer !== 'network' && answer.ok)
-            onAccepted(p.level, { moves: answer.moves, by: p.by, at: Date.now(), fp: p.fp });
+          if (answer !== 'network' && answer.ok) {
+            onAccepted(p, answer);
+            onSent(p.level, Date.now());
+          }
         } catch {
           continue; // kept
         }
@@ -85,7 +92,13 @@ const fpOf = (id: string) => {
     return undefined;
   }
 };
-const pending = makePending(browserStorage(), PENDING_KEY, fpOf, setLiveRecord);
+const pending = makePending(
+  browserStorage(),
+  PENDING_KEY,
+  fpOf,
+  (s, a) => applyAccepted(s.level, s.fp, s.by, a.moves, a.record),
+  markSent,
+);
 
 export const addPending = pending.add;
 export const takePending = pending.take;
