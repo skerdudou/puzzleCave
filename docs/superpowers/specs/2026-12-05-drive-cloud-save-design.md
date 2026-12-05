@@ -1,6 +1,6 @@
 # Cloud save on Google Drive — design
 
-Date: 2026-12-05. Status: design, awaiting approval.
+Date: 2026-12-05. Status: approved by the user.
 
 ## Intent
 
@@ -47,9 +47,11 @@ must leave a seam for it.
 - Hosting: GitHub Pages, `https://skerdudou.github.io/puzzleCave/`; the preview of `main` is on
   the same origin under `preview-<secret>/` (src/preview.ts). OAuth's authorised JavaScript
   origin is `https://skerdudou.github.io` (an origin has no path), shared by both.
-- Scope `https://www.googleapis.com/auth/drive.appdata` only: the hidden `appDataFolder`, readable
-  by this app alone, invisible in the user's Drive; Google classes it non-sensitive (basic app
-  verification only). Until verified, the OAuth consent screen runs in testing mode with listed
+- Scopes `openid email https://www.googleapis.com/auth/drive.appdata`: the hidden
+  `appDataFolder`, readable by this app alone, invisible in the user's Drive; Google classes these
+  non-sensitive (basic app verification only). The email is the user's choice (everyone accepts
+  it): it is the `hint` that makes the fallback renewal close by itself, and Options shows the
+  connected account. It stays in the browser. Until verified, the OAuth consent screen runs in testing mode with listed
   test users.
 - Browser-only OAuth gives no refresh token: renewing the hour-long access token opens a popup,
   which browsers block unless it follows a tap (confirmed by the spike on a PC and on Android).
@@ -160,7 +162,9 @@ migration time.
 ### Erase and Import while connected
 
 Options › Erase and Options › Import, when the device is connected, first show a pop-in: this
-will overwrite the online save, and the progress of the other devices connected to it. Buttons:
+will overwrite the online save, and the progress of the other devices connected to it (confirmed
+with the user: an Erase while connected erases everywhere). Without `resetAt` the other devices
+would merge their records back ("best of both"), undoing it. Buttons:
 - Continue: the action applies, `resetAt` = now, then an immediate push.
 - Disconnect first: the device disconnects, then the action applies to this device only
   (`resetAt` untouched); a later reconnection is a first connection, merged as usual.
@@ -202,13 +206,14 @@ account):
   development); anything else is refused.
 
 The game:
-- First connection: GIS code model (`initCodeClient`, `ux_mode: 'popup'`, scope `drive.appdata`
-  only), the code goes to `/exchange`; the refresh token is kept in localStorage (per device, its
-  own key, preview apart), the access token and its expiry too.
+- First connection: GIS code model (`initCodeClient`, `ux_mode: 'popup'`, the scopes above), the
+  code goes to `/exchange`; the refresh token is kept in localStorage (per device, its own key,
+  preview apart), the access token and its expiry too; the account's email (userinfo, or the ID
+  token `/exchange` passes back) is kept beside them.
 - Before the access token expires, or on a 401: `/refresh`. If the Worker is unreachable or
-  refuses, fall back to the browser-only renewal on the player's next tap (popup with `hint`
-  needs the account: without the `email` scope there is none, so the fallback shows the account
-  chooser — acceptable for a fallback); if that fails too, status "reconnection needed".
+  refuses, fall back to the browser-only renewal on the player's next tap (token model,
+  `prompt: ''`, `hint` = the email: the popup closes by itself, as the spike showed); if that
+  fails too, status "reconnection needed".
 - Google answers `invalid_grant` (refresh token revoked or expired): the device is disconnected,
   status "reconnection needed".
 - Disconnect revokes the refresh token at Google (`oauth2.googleapis.com/revoke`) and forgets it.
@@ -242,6 +247,7 @@ Options, beside Export/Import:
 ┌─ SAVE ────────────────────────────────┐
 │  Export            Import             │
 │  Google Drive: synced ✓ (14:32)       │
+│  you@gmail.com                        │
 │  [ Disconnect ]                       │
 └───────────────────────────────────────┘
 ```
