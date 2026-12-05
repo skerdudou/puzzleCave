@@ -170,7 +170,12 @@ The player's save can follow them on their Google Drive, in its hidden `appDataF
 
 - **The Google OAuth client** (Google Cloud project `puzzleCave` › Google Auth Platform): a "Web
   application" client whose authorised JavaScript origins are `https://skerdudou.github.io` and
-  `http://localhost:5199`; scopes `openid email …/auth/drive.appdata`.
+  `http://localhost:5199`; scopes `openid email …/auth/drive.appdata` (Data access). Branding:
+  home page `https://skerdudou.github.io/puzzleCave/`, privacy policy
+  `https://skerdudou.github.io/puzzleCave/privacy.html` (`packages/game/public/privacy.html`), the
+  authorised domain `skerdudou.github.io` verified in Google Search Console. In testing mode
+  (Audience) only the listed test users can connect; publishing the app opens it to everyone
+  after Google's basic verification (the scopes are non-sensitive).
 - **The token Worker** (`packages/token-worker`), on Cloudflare's free plan: it adds the client
   secret to Google's token calls, so the page never holds it and the sync renews its access
   without a popup. It stores nothing. To deploy it (wrangler logged in to the Cloudflare account):
