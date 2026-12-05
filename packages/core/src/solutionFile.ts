@@ -90,9 +90,12 @@ export function formatSolution(moves: readonly Dir[], header?: string): string {
   return `${header ? `${header}\n` : ''}${encodeMoves(moves)}\n`;
 }
 
+/** A `# by ABC` line: the trigram of the player who found the solution. */
+const AUTHOR_LINE = /^# by ([A-Z]{3})[ \t]*$/m;
+
 /** The trigram of a solution file's `# by ABC` line, or undefined when it has none. */
 export function solutionAuthor(text: string): string | undefined {
-  return /^# by ([A-Z]{3})\s*$/m.exec(text)?.[1];
+  return AUTHOR_LINE.exec(text)?.[1];
 }
 
 /**
@@ -102,10 +105,16 @@ export function solutionAuthor(text: string): string | undefined {
  */
 export function carryAuthor(previous: string | undefined, next: string): string {
   if (previous === undefined) return next;
-  const line = /^# by [A-Z]{3}[ \t]*$/m.exec(previous)?.[0];
+  const line = AUTHOR_LINE.exec(previous)?.[0];
   if (line === undefined) return next;
-  const a = parseSolution(previous);
-  const b = parseSolution(next);
+  let a: Dir[];
+  let b: Dir[];
+  try {
+    a = parseSolution(previous);
+    b = parseSolution(next);
+  } catch {
+    return next; // a damaged file: a tool never fails on it
+  }
   if (a.length !== b.length || a.some((d, i) => d !== b[i])) return next;
   const lines = next.split(/\r?\n/);
   lines.splice(1, 0, line.trimEnd());

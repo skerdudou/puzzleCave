@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { bestKnownMoves, provenOptima, readSolutions } from './solutions';
+import { bestAuthors, bestKnownMoves, provenOptima, readSolutions } from './solutions';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -51,6 +51,23 @@ test('best known: the moves of every saved solution, proven optimal or not', () 
   writeFileSync(join(s, 'pc-02.sol'), '# best known — not proven optimal\nLLUU\nRR');
   writeFileSync(join(s, 'pc-03.prev.sol'), '# optimal (proven)\nLU');
   expect(bestKnownMoves(d)).toEqual({ 'pc-01': 4, 'pc-02': 6 });
+});
+
+test('best authors: the # by trigram of the saved solutions that have one', () => {
+  const d = levelsDir();
+  const s = join(d, 'solutions');
+  mkdirSync(s, { recursive: true });
+  writeFileSync(join(s, 'pc-x.sol'), '# best known — not proven optimal\n# by ABC\nv1:AAAA\n');
+  writeFileSync(join(s, 'pc-y.sol'), '# best known — not proven optimal\nv1:AAAA\n');
+  expect(bestAuthors(d)).toEqual({ 'pc-x': 'ABC' });
+});
+
+test('proven optima: a proven file with a # by line is still found', () => {
+  const d = levelsDir();
+  const s = join(d, 'solutions');
+  mkdirSync(s, { recursive: true });
+  writeFileSync(join(s, 'pc-x.sol'), '# optimal (proven)\n# by ABC\nRRDD\n');
+  expect(provenOptima(d)).toEqual({ 'pc-x': 4 });
 });
 
 test('the repository: every level with a saved solution is there', () => {

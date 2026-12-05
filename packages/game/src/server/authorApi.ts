@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import {
+  carryAuthor,
   formatMoves,
   formatSolution,
   parseSolution,
@@ -264,7 +265,10 @@ export function createAuthorApi(o: AuthorApiOptions) {
     }
     mkdirSync(join(o.levelsDir, 'solutions'), { recursive: true });
     if (saved) copyFileSync(solutionFile(id), prevSolutionFile(id));
-    writeFileSync(solutionFile(id), formatSolution(moves, DESIGNER_HEADER));
+    writeFileSync(
+      solutionFile(id),
+      carryAuthor(saved?.text, formatSolution(moves, DESIGNER_HEADER)),
+    );
     const job = startJob(id, savedProven ? saved.moves.length : undefined);
     return json(200, { saved: true, jobId: job.id, moves: moves.length });
   }

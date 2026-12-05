@@ -6,6 +6,8 @@ declare module 'virtual:levels' {
   export const optima: Record<string, number>;
   /** the moves of each level's saved solution (the best known), proven optimal or not */
   export const best: Record<string, number>;
+  /** the `# by` trigram of each saved solution that has one */
+  export const bestBy: Record<string, string>;
 }
 
 declare module 'virtual:solutions' {

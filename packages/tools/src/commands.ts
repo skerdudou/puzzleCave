@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { freemem, totalmem } from 'node:os';
 import { join } from 'node:path';
 import {
+  carryAuthor,
   formatSolution,
   normalizeMoves,
   parseSolution,
@@ -359,7 +360,13 @@ export function reportSolve(
       const better = previous === undefined || n < previous.length;
       if (o.force || better || !existsSync(solution)) {
         mkdirSync(join(dir, 'solutions'), { recursive: true });
-        writeFileSync(solution, formatSolution(r.moves, solutionHeader(true, n)));
+        writeFileSync(
+          solution,
+          carryAuthor(
+            existsSync(solution) ? readFileSync(solution, 'utf8') : undefined,
+            formatSolution(r.moves, solutionHeader(true, n)),
+          ),
+        );
       }
       lines.push(...applyThresholds(dir, level, r.moves, { force: o.force, previous }));
     } catch (err) {

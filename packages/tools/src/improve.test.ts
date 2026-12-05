@@ -83,6 +83,15 @@ test('improve --apply: solution with its comment, platinumMoves lowered, goldMov
   expect(validateCommand(dir).ok).toBe(true);
 });
 
+test('improve --apply: the # by line goes with a shorter solution, stays with the same moves', () => {
+  const longer = fixture([level('k', 10)], { k: `# 10 moves\n# by ABC\n${LONG}` });
+  improveCommand(longer, ['k'], { ...opts, apply: true });
+  expect(solution(longer)).toBe('# optimal (proven)\nRRRR\n');
+  const same = fixture([level('k', 10)], { k: '# 4 moves\n# by ABC\nRRRR\n' });
+  improveCommand(same, ['k'], { ...opts, apply: true });
+  expect(solution(same)).toBe('# optimal (proven)\n# by ABC\nRRRR\n');
+});
+
 test('improve --apply: a level without goldMoves gets goldMoves (no platinumMoves)', () => {
   const dir = fixture([level('k')], { k: LONG });
   expect(improveCommand(dir, ['k'], { ...opts, apply: true }).ok).toBe(true);

@@ -3,7 +3,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import { join } from 'node:path';
-import { formatSolution, parseSolution, replay, type Dir, type LevelData } from '@puzzlecave/core';
+import {
+  carryAuthor,
+  formatSolution,
+  parseSolution,
+  replay,
+  type Dir,
+  type LevelData,
+} from '@puzzlecave/core';
 import { loadPack } from '@puzzlecave/tiled';
 import { applyThresholds, solutionHeader, type CommandResult } from '../commands';
 import type { Dominance } from './expander';
@@ -115,6 +122,11 @@ function winning(file: string, level: LevelData): Dir[] | undefined {
   }
 }
 
+/** a solution file's new text, with the `# by` line of the file it replaces (same moves only) */
+function keepingAuthor(file: string, text: string): string {
+  return carryAuthor(existsSync(file) ? readFileSync(file, 'utf8') : undefined, text);
+}
+
 /** lower bound written in the header of the saved solution */
 function savedLowerBound(dir: string, id: string): number {
   const file = join(dir, 'solutions', `${id}.sol`);
@@ -201,7 +213,7 @@ function report(
       `${id}: optimal solution of ${n} moves (shorter than ${r.upperBound}) — saved in ${join(workDir, 'solution.sol')}`,
     );
     if (apply && (!saved || n < saved.length)) {
-      writeFileSync(solFile, text);
+      writeFileSync(solFile, keepingAuthor(solFile, text));
       lines.push(`${id}: written to solutions/${id}.sol (optimal, proven)`);
       lines.push(...applyThresholds(dir, level, r.moves, { previous: saved }));
     }
@@ -214,7 +226,10 @@ function report(
     );
     writeFileSync(join(workDir, 'proof.txt'), `no solution of fewer than ${r.upperBound} moves\n`);
     if (apply && proven) {
-      writeFileSync(solFile, formatSolution(saved, solutionHeader(true, r.upperBound)));
+      writeFileSync(
+        solFile,
+        keepingAuthor(solFile, formatSolution(saved, solutionHeader(true, r.upperBound))),
+      );
       lines.push(`${id}: solutions/${id}.sol marked "# optimal (proven)"`);
     }
     return { ok: true, lines };
@@ -223,7 +238,10 @@ function report(
     `${id}: stopped (${r.reason}) — proven lower bound ≥ ${r.lowerBound}; resume with --resume`,
   );
   if (apply && saved && r.lowerBound > savedLowerBound(dir, id)) {
-    writeFileSync(solFile, formatSolution(saved, solutionHeader(false, r.lowerBound)));
+    writeFileSync(
+      solFile,
+      keepingAuthor(solFile, formatSolution(saved, solutionHeader(false, r.lowerBound))),
+    );
     lines.push(`${id}: lower bound of solutions/${id}.sol raised to ${r.lowerBound}`);
   }
   return { ok: true, lines };

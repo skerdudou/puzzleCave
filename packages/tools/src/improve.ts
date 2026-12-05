@@ -3,6 +3,7 @@ import { freemem, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  carryAuthor,
   formatSolution,
   improveLevel,
   normalizeMoves,
@@ -154,7 +155,10 @@ export function reportImprove(
       const bound = keepSaved
         ? r.lowerBound
         : Math.max(r.lowerBound, savedLowerBound(solutionFile(dir, id)));
-      const text = formatSolution(r.moves, solutionHeader(r.proven, bound));
+      const text = carryAuthor(
+        existsSync(file) ? readFileSync(file, 'utf8') : undefined,
+        formatSolution(r.moves, solutionHeader(r.proven, bound)),
+      );
       const previous = keepSaved ? undefined : savedWinningMoves(dir, level);
       if (!existsSync(file) || readFileSync(file, 'utf8') !== text) {
         mkdirSync(join(dir, 'solutions'), { recursive: true });

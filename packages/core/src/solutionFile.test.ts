@@ -73,3 +73,8 @@ test('the author line stays behind when the moves differ or there is no previous
   expect(carryAuthor(undefined, next)).toBe(next);
   expect(carryAuthor(formatSolution(parseMoves('RDRD'), '# 4 moves'), next)).toBe(next);
 });
+
+test('a damaged previous file keeps nothing and does not throw', () => {
+  const next = formatSolution(parseMoves('RRDD'), '# 4 moves');
+  expect(carryAuthor('# 4 moves\n# by ABC\nv1:!!!!\n', next)).toBe(next);
+});
