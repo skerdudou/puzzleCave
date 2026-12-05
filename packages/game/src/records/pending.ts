@@ -71,7 +71,7 @@ export function makePending(
           reason = answer === 'network' ? 'network' : answer.ok ? '' : answer.reason;
           if (answer !== 'network' && answer.ok) {
             onAccepted(p, answer);
-            onSent(p.level, Date.now());
+            onSent(p.level, answer.at);
           }
         } catch {
           continue; // kept

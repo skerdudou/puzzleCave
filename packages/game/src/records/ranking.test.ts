@@ -1,4 +1,4 @@
-﻿import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 // the default instances read the Vite-only virtual:levels (no plugin in the root vitest config)
 vi.mock('virtual:levels', () => ({ best: {}, bestBy: {} }));
 vi.mock('../levels', () => ({ levelById: () => ({}), isRanked: () => true }));
@@ -108,6 +108,18 @@ test('fetchBoard: valid rows kept, bad ones dropped, failures give null', async 
   expect(await fetchBoard('pc-01', 50)).toBeNull();
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('x')));
   expect(await fetchBoard('pc-01', 50)).toBeNull();
+});
+
+test('submitRecord: an accepted answer without its date is unusable (network)', async () => {
+  const { submitRecord } = await import('./api');
+  const s = { level: 'a', mode: 'normal' as const, moves: 'U', by: 'ABC', fp: 'x' };
+  const reply = (body: unknown) =>
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ json: async () => body }));
+  reply({ ok: true, moves: 1, rank: 1, record: false });
+  expect(await submitRecord(s, 50)).toBe('network');
+  const good = { ok: true, moves: 1, rank: 1, record: false, at: 5 };
+  reply(good);
+  expect(await submitRecord(s, 50)).toEqual(good);
 });
 
 test('markSent / sentByMe use the save and persist through the callback', () => {

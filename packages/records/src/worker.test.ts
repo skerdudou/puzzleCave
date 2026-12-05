@@ -137,11 +137,26 @@ describe('GET /board', () => {
 });
 
 describe('POST /submit', () => {
+  it("answers the stored entry's at", async () => {
+    const store = new MemoryStore();
+    const res = await handle(submit(run), env, { store, fetchImpl: github() });
+    const body = (await res.json()) as { at: number };
+    const rows = await store.list('pc-04');
+    expect(rows).toHaveLength(1);
+    expect(body.at).toBe(rows[0]!.at);
+  });
+
   it('stores a new record and opens one issue', async () => {
     const store = new MemoryStore();
     const fetchImpl = github();
     const res = await handle(submit(run), env, { store, fetchImpl });
-    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 1, record: true });
+    expect(await res.json()).toEqual({
+      ok: true,
+      moves: N,
+      rank: 1,
+      record: true,
+      at: expect.any(Number),
+    });
 
     expect(await store.list('pc-04')).toEqual([
       expect.objectContaining({
@@ -175,7 +190,13 @@ describe('POST /submit', () => {
     const store = await storeWith([row(N - 3), row(N - 2), row(N - 1)]);
     const fetchImpl = github();
     const res = await handle(submit(run), env, { store, fetchImpl });
-    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 4, record: false });
+    expect(await res.json()).toEqual({
+      ok: true,
+      moves: N,
+      rank: 4,
+      record: false,
+      at: expect.any(Number),
+    });
     expect(await store.list('pc-04')).toHaveLength(4);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -183,7 +204,13 @@ describe('POST /submit', () => {
   it('accepts an anonymous run, signed ???', async () => {
     const store = new MemoryStore();
     const res = await handle(submit({ ...run, by: '???' }), env, { store, fetchImpl: github() });
-    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 1, record: true });
+    expect(await res.json()).toEqual({
+      ok: true,
+      moves: N,
+      rank: 1,
+      record: true,
+      at: expect.any(Number),
+    });
     expect((await store.list('pc-04'))[0]?.by).toBe('???');
   });
 
@@ -205,7 +232,13 @@ describe('POST /submit', () => {
     const store = await storeWith([row(N, { by: 'XYZ' })]);
     const fetchImpl = github();
     const res = await handle(submit(run), env, { store, fetchImpl });
-    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 2, record: false });
+    expect(await res.json()).toEqual({
+      ok: true,
+      moves: N,
+      rank: 2,
+      record: false,
+      at: expect.any(Number),
+    });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -218,7 +251,13 @@ describe('POST /submit', () => {
       row(1, { level: 'pc-07', fp: levels['pc-07']!.fp, by: 'KEP' }),
     ]);
     const res = await handle(submit(run), env, { store, fetchImpl: github() });
-    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 9, record: false });
+    expect(await res.json()).toEqual({
+      ok: true,
+      moves: N,
+      rank: 9,
+      record: false,
+      at: expect.any(Number),
+    });
     const left = await store.list('pc-04');
     expect(left).toHaveLength(10);
     expect(left.map((e) => e.by)).not.toContain('OUT');
@@ -236,7 +275,13 @@ describe('POST /submit', () => {
     ]) {
       const store = new MemoryStore();
       const res = await handle(submit(run), env, { store, fetchImpl });
-      expect(await res.json()).toEqual({ ok: true, moves: N, rank: 1, record: true });
+      expect(await res.json()).toEqual({
+        ok: true,
+        moves: N,
+        rank: 1,
+        record: true,
+        at: expect.any(Number),
+      });
       expect((await store.list('pc-04'))[0]?.moves).toBe(N);
       expect(fetchImpl).toHaveBeenCalledOnce();
     }
@@ -340,7 +385,13 @@ describe('entries written meanwhile', () => {
       new Interleaved(),
     );
     const res = await handle(submit(run), env, { store, fetchImpl: github() });
-    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 10, record: false });
+    expect(await res.json()).toEqual({
+      ok: true,
+      moves: N,
+      rank: 10,
+      record: false,
+      at: expect.any(Number),
+    });
     // the other submission prunes its own entry when it reads the ranking
     expect((await store.list('pc-04')).map((e) => e.by)).toContain('NEW');
   });
@@ -349,7 +400,13 @@ describe('entries written meanwhile', () => {
     const store = await storeWith([row(10)], new Racing());
     const fetchImpl = github();
     const res = await handle(submit(run), env, { store, fetchImpl });
-    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 2, record: false });
+    expect(await res.json()).toEqual({
+      ok: true,
+      moves: N,
+      rank: 2,
+      record: false,
+      at: expect.any(Number),
+    });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

@@ -8,7 +8,6 @@ import type { RecordOfferInfo } from '../records/offer';
 import { addPending } from '../records/pending';
 import { applyAccepted } from '../records/liveRecords';
 import { markSent } from '../records/sent';
-
 import { COLORS, KeyFocus, hex, makeButton, px, sameWidth, textStyle } from '../ui';
 import { TrigramEntry } from './TrigramEntry';
 
@@ -36,7 +35,7 @@ export async function sendRecord(s: Submission): Promise<void> {
   const answer = await submitRecord(s);
   if (answer !== 'network' && answer.ok) {
     applyAccepted(s.level, s.fp, s.by, answer.moves, answer.record);
-    markSent(s.level, Date.now());
+    markSent(s.level, answer.at);
     showToast(t('recordSent'));
   } else if (
     answer === 'network' ||

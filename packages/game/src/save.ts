@@ -70,7 +70,10 @@ export interface SaveData {
   replays: Record<string, SavedReplay>;
   /** the player's initials for the records they send (three letters, not a blocked trigram) */
   trigram?: string;
-  /** the player's accepted ranking entries (level, when sent), highlighted on the ranking screen; the newest SENT_MAX kept */
+  /**
+   * the player's accepted ranking entries (level, and the entry's date as the Worker stored it),
+   * highlighted on the ranking screen; the newest SENT_MAX are kept
+   */
   sent?: SentEntry[];
 }
 export interface SentEntry {

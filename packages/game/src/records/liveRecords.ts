@@ -3,7 +3,7 @@ import { levelFingerprint } from '@puzzlecave/core';
 import { isRanked, levelById } from '../levels';
 import { PREVIEW } from '../preview';
 import { browserStorage, type KV } from '../save';
-import { fetchBest, sanitiseTable, type LiveEntry, type LiveTable } from './api';
+import { RANKING_SIZE, fetchBest, sanitiseTable, type LiveEntry, type LiveTable } from './api';
 
 export const LIVE_KEY = PREVIEW ? 'puzzlecave.preview.records.live' : 'puzzlecave.records.live';
 
@@ -59,8 +59,8 @@ export function makeEntersRanking(
   };
 }
 
-/** A ranking holds at most this many entries. */
-export const RANKING_SIZE = 10;
+/** A ranking holds at most this many entries (see api.ts). */
+export { RANKING_SIZE };
 
 function load(storage: KV | null, key: string): LiveTable {
   try {

@@ -1,4 +1,4 @@
-﻿import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 // the default instances read the Vite-only virtual:levels (no plugin in the root vitest config)
 vi.mock('virtual:levels', () => ({ best: {}, bestBy: {} }));
 vi.mock('../levels', () => ({ levelById: () => ({}), isRanked: () => true }));

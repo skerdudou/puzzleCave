@@ -1,4 +1,4 @@
-﻿import { expect, test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 // the default instances read the Vite-only virtual:levels (no plugin in the root vitest config)
 vi.mock('virtual:levels', () => ({ best: {}, bestBy: {} }));
 vi.mock('../levels', () => ({ levelById: () => ({}), isRanked: () => true }));
@@ -51,7 +51,7 @@ test.each([
 test('flush with ok removes the entry', async () => {
   const p = makePending(memory(), 'k', fpOf);
   p.add(sub('UU'));
-  await p.flush(async () => ({ ok: true, moves: 2, rank: 1, record: true }));
+  await p.flush(async () => ({ ok: true, moves: 2, rank: 1, record: true, at: 111 }));
   expect(p.take()).toEqual([]);
 });
 
@@ -86,10 +86,10 @@ test('an accepted entry is handed to onAccepted and marked as sent; a refusal is
   const onSent = vi.fn();
   const p = makePending(memory(), 'k', fpOf, onAccepted, onSent);
   p.add(sub('UU'));
-  const answer = { ok: true as const, moves: 2, rank: 3, record: false };
+  const answer = { ok: true as const, moves: 2, rank: 3, record: false, at: 777 };
   await p.flush(async () => answer);
   expect(onAccepted).toHaveBeenCalledWith(sub('UU'), answer);
-  expect(onSent).toHaveBeenCalledWith('a', expect.any(Number));
+  expect(onSent).toHaveBeenCalledWith('a', 777);
   onAccepted.mockClear();
   onSent.mockClear();
   p.add(sub('UU'));

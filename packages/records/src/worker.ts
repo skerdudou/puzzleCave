@@ -161,7 +161,7 @@ async function submit(request: Request, env: Env, store: RecordStore, fetchImpl:
   // a record only when still first: a better or equal run may have been stored meanwhile
   const record = result.record && rank === 1;
   if (record) await openIssue(added, result.previous, env, fetchImpl);
-  return { ok: true, moves: result.moves, rank, record } as const;
+  return { ok: true, moves: result.moves, rank, record, at: added.at } as const;
 }
 
 /**

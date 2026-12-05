@@ -48,10 +48,13 @@ export type Reason =
 
 /** The Worker's answer to a submission (mirrors packages/records, which the game does not import). */
 export type SubmitAnswer =
-  /** `rank`: the place in the top 10; `record`: a new first place (strictly better) */
-  | { ok: true; moves: number; rank: number; record: boolean }
+  /** `rank`: the place in the top 10; `record`: a new first place (strictly better); `at`: the stored entry's date (the Worker's clock) */
+  | { ok: true; moves: number; rank: number; record: boolean; at: number }
   /** `cutoff`: the 10th's moves (a refusal as not-ranked) */
   | { ok: false; reason: Reason; cutoff?: number };
+
+/** A ranking holds at most this many entries. */
+export const RANKING_SIZE = 10;
 
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const isBy = (v: unknown): v is string | null => typeof v === 'string' || v === null;
@@ -137,7 +140,7 @@ export async function fetchBoard(level: string, timeoutMs = 6000): Promise<Ranke
         continue;
       out.push({ rank: e.rank, moves: e.moves, by: e.by, at: e.at, mode: e.mode });
     }
-    return out.slice(0, 10);
+    return out.slice(0, RANKING_SIZE);
   } catch {
     return null;
   }
@@ -161,6 +164,8 @@ export async function submitRecord(
     );
     const body = (await res.json()) as SubmitAnswer;
     if (typeof body !== 'object' || body === null || typeof body.ok !== 'boolean') return 'network';
+    // an accepted answer without its date is unusable (the entry could not be recognised)
+    if (body.ok && typeof body.at !== 'number') return 'network';
     return body;
   } catch {
     return 'network';
