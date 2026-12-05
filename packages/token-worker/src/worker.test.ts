@@ -36,7 +36,13 @@ test('exchange sends the code, the client id and secret, redirect_uri postmessag
   const res = await handle(post('/exchange', { code: 'c0de' }), env, g.fetchFn);
   expect(res.status).toBe(200);
   expect(res.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
-  expect(await res.json()).toEqual({ access_token: 'at', expires_in: 3599, refresh_token: 'rt' });
+  // the scope granted goes back: the player may have unticked the Drive's on Google's page
+  expect(await res.json()).toEqual({
+    access_token: 'at',
+    expires_in: 3599,
+    refresh_token: 'rt',
+    scope: 'x',
+  });
   expect(g.calls).toHaveLength(1);
   expect(g.calls[0]!.url).toBe('https://oauth2.googleapis.com/token');
   expect(Object.fromEntries(g.calls[0]!.form)).toEqual({

@@ -18,6 +18,8 @@ export function onSceneKeyDown(
   target: EventTarget = window,
 ): void {
   const listener = (e: Event) => {
+    // a choice page over the game (choicePage.ts) has the keyboard: the scene behind waits
+    if (typeof document !== 'undefined' && document.querySelector('[role="dialog"]')) return;
     if (scene.sys.isActive()) handler(e as KeyboardEvent);
   };
   target.addEventListener('keydown', listener);

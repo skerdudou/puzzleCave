@@ -1,8 +1,10 @@
 import type { KV } from '../save';
-import type { TokenSource } from './remote';
+import { REQUEST_TIMEOUT_MS } from './driveRemote';
+import { RemoteError, type TokenSource } from './remote';
 
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 /** What the game asks the player's Google account (the email: the account shown, the hint). */
-export const SCOPES = 'openid email https://www.googleapis.com/auth/drive.appdata';
+export const SCOPES = `openid email ${DRIVE_SCOPE}`;
 const USERINFO = 'https://www.googleapis.com/oauth2/v3/userinfo';
 const REVOKE = 'https://oauth2.googleapis.com/revoke';
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
@@ -57,11 +59,20 @@ export function loadGisScript(): Promise<Gis> {
 }
 
 interface Stored {
-  refreshToken: string;
+  /**
+   * null when Google gave none (it may give one only on an account's first grant): the access is
+   * then renewed on a tap (renewOnTap)
+   */
+  refreshToken: string | null;
   accessToken?: string;
   /** when the access token expires (ms since 1970) */
   expiresAt?: number;
   email: string | null;
+  /**
+   * connected, its first sync (merge with the Drive's replays winning, conflicts asked) not done
+   * yet: kept so that one interrupted (reload, network) is not run as a plain sync
+   */
+  firstSync: boolean;
 }
 
 export interface GoogleAuthConfig {
@@ -101,20 +112,29 @@ export class GoogleAuth {
   get email(): string | null {
     return this.stored?.email ?? null;
   }
+  /** connected, and the first sync with the Drive not done yet */
+  get firstSyncPending(): boolean {
+    return this.stored?.firstSync ?? false;
+  }
+  markFirstSynced(): void {
+    if (this.stored?.firstSync) this.write({ ...this.stored, firstSync: false });
+  }
 
   private read(): Stored | null {
     try {
       const raw = this.cfg.storage?.getItem(this.cfg.key);
       if (!raw) return null;
       const s = JSON.parse(raw) as Partial<Stored>;
-      return typeof s.refreshToken === 'string'
-        ? {
-            refreshToken: s.refreshToken,
-            accessToken: typeof s.accessToken === 'string' ? s.accessToken : undefined,
-            expiresAt: typeof s.expiresAt === 'number' ? s.expiresAt : undefined,
-            email: typeof s.email === 'string' ? s.email : null,
-          }
-        : null;
+      const refreshToken = typeof s.refreshToken === 'string' ? s.refreshToken : null;
+      const accessToken = typeof s.accessToken === 'string' ? s.accessToken : undefined;
+      if (refreshToken === null && accessToken === undefined) return null;
+      return {
+        refreshToken,
+        accessToken,
+        expiresAt: typeof s.expiresAt === 'number' ? s.expiresAt : undefined,
+        email: typeof s.email === 'string' ? s.email : null,
+        firstSync: s.firstSync === true,
+      };
     } catch {
       return null;
     }
@@ -129,12 +149,19 @@ export class GoogleAuth {
     }
   }
 
+  /** A call to the token Worker; no network (or no answer in time): RemoteError offline. */
   private async worker(path: string, body: unknown): Promise<Record<string, unknown>> {
-    const res = await this.fetchFn(`${this.cfg.workerUrl}${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${this.cfg.workerUrl}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch {
+      throw new RemoteError('offline');
+    }
     const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) throw Object.assign(new Error(String(j.error ?? res.status)), { code: j.error });
     return j;
@@ -155,15 +182,21 @@ export class GoogleAuth {
         .requestCode();
     });
     const t = await this.worker('/exchange', { code });
-    if (typeof t.refresh_token !== 'string' || typeof t.access_token !== 'string')
-      throw new Error('no refresh token');
+    if (typeof t.access_token !== 'string') throw new Error('no access token');
     const accessToken = t.access_token;
+    // Google's page lets the player untick the Drive's access: without it nothing can sync
+    if (typeof t.scope === 'string' && !t.scope.split(' ').includes(DRIVE_SCOPE)) {
+      void this.revoke(typeof t.refresh_token === 'string' ? t.refresh_token : accessToken);
+      throw new Error('scope');
+    }
     const email = await this.userEmail(accessToken);
     this.write({
-      refreshToken: t.refresh_token,
+      // none: Google gave it on an earlier grant only; the access is then renewed on a tap
+      refreshToken: typeof t.refresh_token === 'string' ? t.refresh_token : null,
       accessToken,
       expiresAt: this.now() + Number(t.expires_in ?? 0) * 1000,
       email,
+      firstSync: true,
     });
   }
 
@@ -171,6 +204,7 @@ export class GoogleAuth {
     try {
       const res = await this.fetchFn(USERINFO, {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       const j = (await res.json()) as { email?: unknown };
       return typeof j.email === 'string' ? j.email : null;
@@ -185,10 +219,14 @@ export class GoogleAuth {
     if (!s) throw new NeedsClick('not connected');
     if (!fresh && s.accessToken && (s.expiresAt ?? 0) - this.now() > MARGIN_MS)
       return s.accessToken;
+    // no refresh token (see Stored): only a tap renews the access
+    if (s.refreshToken === null) throw new NeedsClick('no refresh token');
     let t: Record<string, unknown>;
     try {
       t = await this.worker('/refresh', { refresh_token: s.refreshToken });
     } catch (e) {
+      // no network: the sync waits for it (status offline), the connection stays
+      if (e instanceof RemoteError) throw e;
       // revoked or expired at Google: this device is disconnected
       if ((e as { code?: unknown }).code === 'invalid_grant') this.write(null);
       throw new NeedsClick(String((e as Error).message));
@@ -226,15 +264,20 @@ export class GoogleAuth {
     this.write({ ...s, accessToken: t.access_token, expiresAt: this.now() + t.expires_in * 1000 });
   }
 
-  /** Revokes the refresh token at Google (best effort) and forgets the connection. */
+  /** Revokes the connection at Google (best effort) and forgets it. */
   async disconnect(): Promise<void> {
     const s = this.stored;
     this.write(null);
-    if (!s) return;
+    const token = s?.refreshToken ?? s?.accessToken;
+    if (token) await this.revoke(token);
+  }
+
+  private async revoke(token: string): Promise<void> {
     try {
-      await this.fetchFn(`${REVOKE}?token=${encodeURIComponent(s.refreshToken)}`, {
+      await this.fetchFn(`${REVOKE}?token=${encodeURIComponent(token)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch {
       // offline: the token stays valid at Google until the player revokes it there

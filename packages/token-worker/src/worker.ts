@@ -59,6 +59,8 @@ async function token(
     return json({ error: typeof g.error === 'string' ? g.error : 'token_failed' }, 400, origin);
   const out: Record<string, unknown> = { access_token: g.access_token, expires_in: g.expires_in };
   if (typeof g.refresh_token === 'string') out.refresh_token = g.refresh_token;
+  // what the player granted (they may untick the Drive's access on Google's page)
+  if (typeof g.scope === 'string') out.scope = g.scope;
   return json(out, 200, origin);
 }
 

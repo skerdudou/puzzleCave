@@ -24,6 +24,9 @@ export interface CloudAuth {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   renewOnTap(): Promise<void>;
+  /** connected, the first sync not done yet (kept across reloads) */
+  readonly firstSyncPending: boolean;
+  markFirstSynced(): void;
 }
 
 export interface CloudSyncDeps {
@@ -65,6 +68,8 @@ export class CloudSync {
   private again = false;
   private pending = false;
   private listening = false;
+  /** the Drive's copy is being deleted: no sync may write it back meanwhile */
+  private closing = false;
 
   constructor(private readonly deps: CloudSyncDeps) {
     this.status = deps.auth.connected ? 'syncing' : 'off';
@@ -115,7 +120,7 @@ export class CloudSync {
 
   /** The save changed: a sync in a few seconds (one for many changes), or right after the one running. */
   changed(): void {
-    if (!this.deps.auth.connected) return;
+    if (!this.deps.auth.connected || this.closing) return;
     this.pending = true;
     if (this.running) {
       this.again = true;
@@ -128,6 +133,7 @@ export class CloudSync {
   /** A sync now (after the one running, if any). */
   syncNow(): Promise<void> {
     clearTimeout(this.timer);
+    if (this.closing) return Promise.resolve();
     if (!this.deps.auth.connected) {
       this.set('off');
       return Promise.resolve();
@@ -144,7 +150,7 @@ export class CloudSync {
     this.running = (async () => {
       try {
         await job();
-        while (this.again && this.deps.auth.connected) {
+        while (this.again && this.deps.auth.connected && !this.closing) {
           this.again = false;
           await this.once('sync');
         }
@@ -156,8 +162,11 @@ export class CloudSync {
     return this.running;
   }
 
-  private async once(mode: SyncMode): Promise<void> {
+  private async once(asked: SyncMode): Promise<void> {
     if (!this.deps.auth.connected) return this.set('off');
+    // a first connection's sync until one succeeds (an interrupted one is not a plain sync: the
+    // Drive's reset would then replace this device's progress unmerged)
+    const mode: SyncMode = this.deps.auth.firstSyncPending ? 'first' : asked;
     this.pending = false;
     this.set('syncing');
     try {
@@ -198,6 +207,7 @@ export class CloudSync {
   }
 
   private done(): void {
+    this.deps.auth.markFirstSynced();
     this.lastSyncAt = Date.now();
     this.set('synced');
   }
@@ -227,16 +237,23 @@ export class CloudSync {
     this.set('off');
   }
 
-  /** Options › Delete my Drive save: the remote file removed, then disconnected. */
+  /**
+   * Options › Delete my Drive save: the remote file removed, then disconnected. No sync may run
+   * meanwhile (a pending change would write the file back).
+   */
   async deleteRemote(): Promise<void> {
-    await this.running;
+    clearTimeout(this.timer);
+    this.pending = false;
+    this.closing = true;
     try {
+      await this.running;
       await this.deps.remote.remove();
+      await this.disconnect();
     } catch (e) {
       this.fail(e);
-      return;
+    } finally {
+      this.closing = false;
     }
-    await this.disconnect();
   }
 
   /**

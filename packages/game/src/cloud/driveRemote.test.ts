@@ -9,12 +9,21 @@ import { RemoteError } from './remote';
 function fakeDrive() {
   const files = new Map<string, { name: string; text: string }>();
   const log: string[] = [];
-  const state = { unauthorised: 0, down: false, nextId: 1, tokens: [] as string[] };
+  const state = {
+    unauthorised: 0,
+    forbidden: false,
+    down: false,
+    nextId: 1,
+    tokens: [] as string[],
+    signals: [] as unknown[],
+  };
   const fetchFn = async (input: string | URL | Request, init: RequestInit = {}) => {
     if (state.down) throw new TypeError('Failed to fetch');
     const url = new URL(String(input));
     const method = init.method ?? 'GET';
     state.tokens.push(String(new Headers(init.headers).get('Authorization')));
+    state.signals.push(init.signal);
+    if (state.forbidden) return new Response('{}', { status: 403 });
     log.push(`${method} ${url.pathname}`);
     if (state.unauthorised > 0) {
       state.unauthorised--;
@@ -117,4 +126,35 @@ test('a file deleted elsewhere is created again', async () => {
   d.files.clear();
   await r.write('y');
   expect([...d.files.values()]).toEqual([{ name: 'save.json', text: 'y' }]);
+});
+
+test('a file created elsewhere after a lookup found none is found (no duplicate)', async () => {
+  const d = fakeDrive();
+  const a = new DriveRemote('save.json', tokens().token, d.fetchFn);
+  expect(await a.read()).toBeNull();
+  await new DriveRemote('save.json', tokens().token, d.fetchFn).write('from b');
+  expect(await a.read()).toBe('from b');
+  await a.write('from a');
+  expect([...d.files.values()]).toEqual([{ name: 'save.json', text: 'from a' }]);
+  // removed, then written again by another device: found again
+  await a.remove();
+  await new DriveRemote('save.json', tokens().token, d.fetchFn).write('again');
+  expect(await a.read()).toBe('again');
+});
+
+test('every call carries a timeout signal', async () => {
+  const d = fakeDrive();
+  const r = new DriveRemote('save.json', tokens().token, d.fetchFn);
+  await r.write('x');
+  await r.read();
+  expect(d.state.signals.length).toBeGreaterThan(0);
+  for (const s of d.state.signals) expect(s).toBeInstanceOf(AbortSignal);
+});
+
+test('a 403 (Drive access not granted) throws RemoteError auth', async () => {
+  const d = fakeDrive();
+  d.state.forbidden = true;
+  const err = await new DriveRemote('save.json', tokens().token, d.fetchFn).read().catch((e) => e);
+  expect(err).toBeInstanceOf(RemoteError);
+  expect(err.kind).toBe('auth');
 });

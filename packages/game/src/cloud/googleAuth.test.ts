@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { KV } from '../save';
 import { GoogleAuth, NeedsClick, type Gis } from './googleAuth';
+import { RemoteError } from './remote';
 
 const WORKER = 'https://token.example';
 const mem = (): KV & { data: Record<string, string> } => {
@@ -29,8 +30,15 @@ function fakeGis() {
 }
 
 /** A fake network: the Worker, userinfo and revoke. `refresh` answers the Worker's /refresh. */
+const GRANTED = 'openid email https://www.googleapis.com/auth/drive.appdata';
 function fakeNet(
   refresh: () => Response = () => Response.json({ access_token: 'at2', expires_in: 3599 }),
+  exchange: Record<string, unknown> = {
+    access_token: 'at1',
+    expires_in: 3599,
+    refresh_token: 'rt',
+    scope: GRANTED,
+  },
 ) {
   const calls: string[] = [];
   const fetchFn = async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -38,7 +46,7 @@ function fakeNet(
     calls.push(url);
     if (url === `${WORKER}/exchange`) {
       expect(JSON.parse(String(init.body))).toEqual({ code: 'c0de' });
-      return Response.json({ access_token: 'at1', expires_in: 3599, refresh_token: 'rt' });
+      return Response.json(exchange);
     }
     if (url === `${WORKER}/refresh`) {
       expect(JSON.parse(String(init.body))).toEqual({ refresh_token: 'rt' });
@@ -104,15 +112,61 @@ test('invalid_grant disconnects and throws NeedsClick', async () => {
   expect(auth.connected).toBe(false);
 });
 
-test('an unreachable Worker throws NeedsClick and keeps the connection', async () => {
+test('no network: RemoteError offline, the connection kept', async () => {
   const { auth } = make(
     fakeNet(() => {
       throw new TypeError('Failed to fetch');
     }),
   );
   await auth.connect();
+  const err = await auth.token(true).catch((e) => e);
+  expect(err).toBeInstanceOf(RemoteError);
+  expect(err.kind).toBe('offline');
+  expect(auth.connected).toBe(true);
+});
+
+test('a Worker that fails (500) throws NeedsClick and keeps the connection', async () => {
+  const { auth } = make(fakeNet(() => Response.json({ error: 'boom' }, { status: 500 })));
+  await auth.connect();
   await expect(auth.token(true)).rejects.toBeInstanceOf(NeedsClick);
   expect(auth.connected).toBe(true);
+});
+
+test('connect fails when the Drive permission was unticked', async () => {
+  const { auth } = make(
+    fakeNet(undefined, {
+      access_token: 'at1',
+      expires_in: 3599,
+      refresh_token: 'rt',
+      scope: 'openid email',
+    }),
+  );
+  await expect(auth.connect()).rejects.toThrow('scope');
+  expect(auth.connected).toBe(false);
+});
+
+test('an exchange without a refresh token connects; renewal then needs a tap', async () => {
+  const { auth, clock } = make(
+    fakeNet(undefined, { access_token: 'at1', expires_in: 3599, scope: GRANTED }),
+  );
+  await auth.connect();
+  expect(auth.connected).toBe(true);
+  expect(await auth.token()).toBe('at1');
+  clock.t += 3600_000;
+  await expect(auth.token()).rejects.toBeInstanceOf(NeedsClick);
+  expect(auth.connected).toBe(true);
+  await auth.renewOnTap();
+  expect(await auth.token()).toBe('tap');
+});
+
+test('connect leaves a first sync pending until it is marked done, across instances', async () => {
+  const { auth, storage } = make();
+  await auth.connect();
+  expect(auth.firstSyncPending).toBe(true);
+  expect(make(fakeNet(), storage).auth.firstSyncPending).toBe(true);
+  auth.markFirstSynced();
+  expect(auth.firstSyncPending).toBe(false);
+  expect(make(fakeNet(), storage).auth.firstSyncPending).toBe(false);
 });
 
 test('renewOnTap asks a token with the account as hint', async () => {

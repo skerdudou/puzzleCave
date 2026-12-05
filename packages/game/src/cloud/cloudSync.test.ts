@@ -29,7 +29,9 @@ function fakeRemote(text: string | null = null) {
       r.writes++;
       r.text = t;
     },
+    removeGate: null as Promise<void> | null,
     async remove() {
+      if (r.removeGate) await r.removeGate;
       r.text = null;
     },
   };
@@ -41,12 +43,18 @@ function fakeAuth(connected = true) {
     connected,
     email: connected ? 'me@example.com' : null,
     connects: 0,
+    firstSyncPending: false,
     async connect() {
       a.connects++;
       a.connected = true;
+      a.firstSyncPending = true;
+    },
+    markFirstSynced() {
+      a.firstSyncPending = false;
     },
     async disconnect() {
       a.connected = false;
+      a.firstSyncPending = false;
     },
     renewFails: false,
     async renewOnTap() {
@@ -246,5 +254,50 @@ test('disconnect and deleteRemote', async () => {
   expect(sync.status).toBe('off');
   sync.changed();
   await vi.advanceTimersByTimeAsync(5000);
+  expect(remote.writes).toBe(0);
+});
+
+test('an interrupted first sync stays a first sync (merged, not replaced by a reset)', async () => {
+  const local = {
+    ...defaultSave(),
+    levels: { a: level(5) },
+    replays: { r: { mode: 'normal' as const, moves: 'UU', savedAt: 9 } },
+  };
+  // the Drive was reset by another device: a plain sync would take it as it is
+  const drive = {
+    ...defaultSave(),
+    resetAt: 500,
+    replays: { r: { mode: 'normal' as const, moves: 'DD', savedAt: 1 } },
+  };
+  const { sync, remote, auth, box } = make({
+    auth: fakeAuth(false),
+    data: local,
+    remote: fakeRemote(exportCloud(drive)),
+  });
+  remote.fail = new RemoteError('offline');
+  await sync.connect();
+  expect(sync.status).toBe('offline');
+  expect(auth.firstSyncPending).toBe(true);
+  remote.fail = null;
+  await sync.syncNow();
+  expect(box.data.levels).toEqual({ a: level(5) });
+  expect(box.asked).toHaveLength(1);
+  expect(auth.firstSyncPending).toBe(false);
+});
+
+test('a pending change does not bring a deleted save back', async () => {
+  const { sync, remote, box } = make({ remote: fakeRemote(exportCloud(defaultSave())) });
+  box.data = { ...box.data, levels: { a: level(4) } };
+  sync.changed();
+  await vi.advanceTimersByTimeAsync(2900);
+  // the DELETE request takes a while: the change's timer comes due meanwhile
+  let done!: () => void;
+  remote.removeGate = new Promise((r) => (done = r));
+  const deleting = sync.deleteRemote();
+  await vi.advanceTimersByTimeAsync(5000);
+  done();
+  await deleting;
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(remote.text).toBeNull();
   expect(remote.writes).toBe(0);
 });
