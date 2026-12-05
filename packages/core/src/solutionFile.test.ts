@@ -1,10 +1,12 @@
 import { expect, test } from 'vitest';
 import { formatMoves, parseMoves } from './replay';
 import {
+  carryAuthor,
   decodeMoves,
   encodeMoves,
   formatSolution,
   parseSolution,
+  solutionAuthor,
   solutionToLetters,
 } from './solutionFile';
 
@@ -50,4 +52,24 @@ test('a damaged line is refused', () => {
   expect(() => decodeMoves('v1:8w')).toThrow(/unknown move code/);
   // a code no move has yet (5)
   expect(() => decodeMoves('v1:VQ')).toThrow(/unknown move code/);
+});
+
+test('the author of a solution file: its "# by" line', () => {
+  expect(solutionAuthor('# optimal (proven)\n# by ABC\nv1:AAAA\n')).toBe('ABC');
+  expect(solutionAuthor('# optimal (proven)\nv1:AAAA\n')).toBeUndefined();
+});
+
+test('the author line follows the same moves into a new header, after its first line', () => {
+  const moves = parseMoves('RRDDLLUU');
+  const previous = formatSolution(moves, '# 8 moves\n# by ABC');
+  const next = formatSolution(moves, '# optimal (proven)');
+  expect(carryAuthor(previous, next)).toBe(formatSolution(moves, '# optimal (proven)\n# by ABC'));
+});
+
+test('the author line stays behind when the moves differ or there is no previous file', () => {
+  const previous = formatSolution(parseMoves('RRDD'), '# 4 moves\n# by ABC');
+  const next = formatSolution(parseMoves('RDRD'), '# 4 moves');
+  expect(carryAuthor(previous, next)).toBe(next);
+  expect(carryAuthor(undefined, next)).toBe(next);
+  expect(carryAuthor(formatSolution(parseMoves('RDRD'), '# 4 moves'), next)).toBe(next);
 });

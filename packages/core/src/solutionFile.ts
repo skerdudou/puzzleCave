@@ -90,6 +90,28 @@ export function formatSolution(moves: readonly Dir[], header?: string): string {
   return `${header ? `${header}\n` : ''}${encodeMoves(moves)}\n`;
 }
 
+/** The trigram of a solution file's `# by ABC` line, or undefined when it has none. */
+export function solutionAuthor(text: string): string | undefined {
+  return /^# by ([A-Z]{3})\s*$/m.exec(text)?.[1];
+}
+
+/**
+ * `next` with the `# by` line of `previous` kept, when both files hold the same moves: a header
+ * rewritten by a tool (optimal, gold) must not erase who found the solution. The line goes right
+ * after the first line, never first: `provenOptima` reads only the first `#` line.
+ */
+export function carryAuthor(previous: string | undefined, next: string): string {
+  if (previous === undefined) return next;
+  const line = /^# by [A-Z]{3}[ \t]*$/m.exec(previous)?.[0];
+  if (line === undefined) return next;
+  const a = parseSolution(previous);
+  const b = parseSolution(next);
+  if (a.length !== b.length || a.some((d, i) => d !== b[i])) return next;
+  const lines = next.split(/\r?\n/);
+  lines.splice(1, 0, line.trimEnd());
+  return lines.join('\n');
+}
+
 /** A solution file made readable: its comment lines kept, its encoded lines as U/D/L/R letters. */
 export function solutionToLetters(text: string): string {
   return text

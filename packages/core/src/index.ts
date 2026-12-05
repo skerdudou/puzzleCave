@@ -6,6 +6,8 @@ export * from './ascii';
 export * from './session';
 export * from './replay';
 export * from './solutionFile';
+export * from './trigram';
+export * from './fingerprint';
 export * from './validate';
 export * from './medals';
 export * from './progress';
