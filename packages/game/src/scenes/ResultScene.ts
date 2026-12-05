@@ -32,7 +32,9 @@ import {
   type ThresholdRow,
 } from '../medalInfo';
 import { planReveal, prefersReducedMotion, type RevealSlot } from '../medalReveal';
+import { recordOffer } from '../records/offer';
 import { MedalReveal, type MedalSpot } from '../render/MedalReveal';
+import { RecordOffer } from '../render/RecordOffer';
 import {
   COLORS,
   drawMedal,
@@ -48,6 +50,9 @@ import {
   textStyle,
 } from '../ui';
 
+/** The height the record offer's tallest panel (the initials, on a touch screen) needs, base px. */
+const OFFER_ROOM = 250;
+
 export interface ResultSceneData {
   levelId: string;
   mode: Mode;
@@ -57,11 +62,14 @@ export interface ResultSceneData {
   moveLog: Dir[];
   /** laid out again (a resize): the medals shown at once, not revealed a second time */
   instant?: boolean;
+  /** the offer to send a record was answered (sent or declined): not shown again */
+  offerAnswered?: boolean;
 }
 
 export class ResultScene extends Phaser.Scene {
   private info!: ResultSceneData;
   private reveal?: MedalReveal;
+  private offer?: RecordOffer;
   constructor() {
     super('Result');
   }
@@ -99,6 +107,8 @@ export class ResultScene extends Phaser.Scene {
       this.add.text(cx, y + gap(22), t('masterModeName'), textStyle(12, '#9be7ff')).setOrigin(0.5);
     // (a low screen: a little closer, master mode's box below has its medals on one line)
     y += low ? gap(42) : px(48);
+    // the top of the records' rows: the offer to send a record goes over them
+    const rowsTop = y - px(20);
 
     const g = this.add.graphics();
     const th = resolveThresholds(level.thresholds);
@@ -287,6 +297,9 @@ export class ResultScene extends Phaser.Scene {
     first.push({ id: 'watch', label: t('watchReplay'), press: watch, key: 'resultKeyWatch' });
     const items = [...first, ...second];
     const made = new Map<string, Phaser.GameObjects.Text>();
+    // the bottom of the area the offer may cover: above the buttons (a low screen: they are on
+    // the right, the whole column is free)
+    let rowsBottom = this.scale.height - px(8);
     const make = (item: Item, x: number, by: number) =>
       made.set(item.id, makeButton(this, x, by, item.label, item.press));
     if (low) {
@@ -308,6 +321,7 @@ export class ResultScene extends Phaser.Scene {
       const step = Math.max(px(160), buttonW + px(8));
       const perRow = Math.max(1, Math.floor((this.scale.width - px(16) - buttonW) / step) + 1);
       y += px(16);
+      rowsBottom = y - made.get('replay')!.height / 2 - px(8);
       for (const rowItems of [first, second]) {
         for (let from = 0; from < rowItems.length; from += perRow) {
           const row = rowItems.slice(from, from + perRow);
@@ -338,13 +352,30 @@ export class ResultScene extends Phaser.Scene {
       resultReveal: plan.steps.map((s) => `${s.slot}:${s.medal}:${s.emphasis}`),
     });
     const animate = !prefersReducedMotion() && !this.info.instant;
-    this.reveal = new MedalReveal(this, plan, spots, animate, (r) =>
-      setDebug({ resultAnimDone: true, resultMedalScales: r.scales() }),
-    );
+    // a run that beats the best known solution: the offer to send it, once the medals are shown,
+    // and once per result (a resize lays it out again until the player answers)
+    const offer = this.info.offerAnswered ? undefined : recordOffer(levelId, mode, moveLog, true);
+    this.offer = undefined;
+    setDebug({ recordOffer: null, trigramOpen: false });
+    // under the buttons where the screen has room for the initials too (a phone in portrait),
+    // else over the records' rows (as master mode's box: clear of a low screen's buttons)
+    const width = Math.min(lineWidth, px(340));
+    const below = y + made.get('replay')!.height / 2 + px(16);
+    const area =
+      !low && this.scale.height - px(isTouchDevice() ? 8 : 40) - below >= px(OFFER_ROOM)
+        ? { cx, width, top: below, bottom: this.scale.height, atTop: true }
+        : { cx, width, top: rowsTop, bottom: rowsBottom };
+    this.reveal = new MedalReveal(this, plan, spots, animate, (r) => {
+      setDebug({ resultAnimDone: true, resultMedalScales: r.scales() });
+      if (offer)
+        this.offer = new RecordOffer(this, area, offer, () => (this.info.offerAnswered = true));
+    });
     // any key or click shows the final state at once; buttons and keys still work right away
     this.input.on('pointerdown', () => this.reveal?.finish());
 
     onSceneKeyDown(this, (e) => {
+      // the offer to send a record, while open, takes every key
+      if (this.offer?.key(e)) return;
       this.reveal?.finish();
       // a focused button first (arrows, Tab, Enter on it)
       if (focus.key(e)) return;

@@ -1,6 +1,7 @@
 import {
   bestMasterMedal,
   bestMedal,
+  isTrigramAllowed,
   medalFor,
   type LevelRecord,
   type MasterMedal,
@@ -67,6 +68,8 @@ export interface SaveData {
   achievements: Record<string, number>;
   /** the replays kept: level id → replay (one per level) */
   replays: Record<string, SavedReplay>;
+  /** the player's initials for the records they send (three letters, not a blocked trigram) */
+  trigram?: string;
 }
 export interface KV {
   getItem(k: string): string | null;
@@ -196,13 +199,16 @@ export function parseSave(raw: string, ctx: SaveContext = NO_LEVELS): SaveData {
   if (!isRecord(parsed)) throw new Error('format');
   const obj = migrate(parsed, MIGRATIONS, SAVE_VERSION, ctx);
   if (!isRecord(obj.levels)) throw new Error('format');
-  return {
+  const save: SaveData = {
     version: 2,
     settings: sanitiseSettings(obj.settings),
     levels: refreshTimeMedals(sanitiseLevels(obj.levels), ctx),
     achievements: sanitiseAchievements(obj.achievements),
     replays: sanitiseReplays(obj.replays),
   };
+  // not three capital letters, or a blocked trigram: dropped (asked again at the next record)
+  if (typeof obj.trigram === 'string' && isTrigramAllowed(obj.trigram)) save.trigram = obj.trigram;
+  return save;
 }
 
 /** First line of an exported file; the encoded save follows on the next one. */

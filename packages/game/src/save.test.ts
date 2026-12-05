@@ -639,6 +639,18 @@ test('malformed replays are dropped, readable ones kept', () => {
   };
   expect(parseSave(JSON.stringify(raw)).replays).toEqual({ a: { mode: 'master', moves: 'UD' } });
 });
+test('a valid trigram is kept; a malformed or blocked one is dropped', () => {
+  const load = (trigram: unknown) => parseSave(JSON.stringify({ ...defaultSave(), trigram }));
+  expect(load('ABC').trigram).toBe('ABC');
+  expect(load('A1C').trigram).toBeUndefined();
+  expect(load('abc').trigram).toBeUndefined();
+  expect(load('WTF').trigram).toBeUndefined();
+  expect(load(5).trigram).toBeUndefined();
+  expect('trigram' in parseSave(JSON.stringify(defaultSave()))).toBe(false);
+  const d = defaultSave();
+  d.trigram = 'XYZ';
+  expect(importSave(exportSave(d)).trigram).toBe('XYZ');
+});
 test('export then import keeps the replays', () => {
   const d = defaultSave();
   d.replays = { a: { mode: 'normal', moves: 'URDL' } };

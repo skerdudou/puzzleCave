@@ -35,7 +35,8 @@ export type Reason =
 /** The Worker's answer to a submission (mirrors packages/records, which the game does not import). */
 export type SubmitAnswer =
   | { ok: true; moves: number }
-  | { ok: false; reason: Reason; record?: { moves: number; by: string } };
+  /** `record`: the stored record's moves (a refusal as not-better) */
+  | { ok: false; reason: Reason; record?: number };
 
 /** Only the well-formed entries of a parsed table; the others are dropped silently. */
 export function sanitiseTable(raw: unknown): LiveTable {
