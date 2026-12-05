@@ -14,5 +14,10 @@
     "noEmit": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["packages/*/src/**/*.ts", "packages/*/*.ts", "packages/*/e2e/**/*.ts"]
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/*/*.ts",
+    "packages/*/e2e/**/*.ts",
+    "packages/*/scripts/**/*.ts"
+  ]
 }

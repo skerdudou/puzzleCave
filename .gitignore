@@ -8,3 +8,5 @@ playwright-report/
 .claude/
 .superpowers/
 .oneshot/
+packages/records/src/levels.gen.json
+.wrangler/

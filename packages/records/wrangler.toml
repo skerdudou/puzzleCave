@@ -1,0 +1,15 @@
+# The records Worker (docs/superpowers/specs/2026-12-05-live-records-design.md).
+# Its secret is not here: GITHUB_TOKEN (`wrangler secret put GITHUB_TOKEN`).
+name = "puzzlecave-records"
+main = "src/worker.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://skerdudou.github.io"
+REPO = "skerdudou/puzzleCave"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "puzzlecave-records"
+database_id = "REPLACE_ME"
+migrations_dir = "migrations"

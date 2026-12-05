@@ -1,0 +1,19 @@
+{
+  "name": "@puzzlecave/records",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:levels": "tsx scripts/buildLevels.ts",
+    "dev": "npm run build:levels && wrangler dev",
+    "deploy": "npm run build:levels && wrangler deploy"
+  },
+  "dependencies": {
+    "@puzzlecave/core": "*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@puzzlecave/tiled": "*",
+    "wrangler": "^4.171.0"
+  }
+}
