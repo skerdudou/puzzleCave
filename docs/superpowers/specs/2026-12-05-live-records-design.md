@@ -81,8 +81,6 @@ A row whose fingerprint differs from the level the Worker has bundled belongs to
 `/best` leaves it out, `/submit` ignores it (the baseline applies), and a new record replaces it.
 Nobody has to clean anything by hand after a release that edits a level.
 
-plus a small `submissions(ip_hash, at)` table for rate limiting.
-
 `GET /best` returns `{ [levelId]: { moves, by, at } }` (player records only), with
 `Cache-Control: public, max-age=300`. CORS allows `https://skerdudou.github.io`.
 
@@ -99,8 +97,11 @@ plus a small `submissions(ip_hash, at)` table for rate limiting.
   a test replays the longest known solution to check that;
 - `replay(level, moves, mode)` does not end in `won`;
 - its move count (`replay(...).moves`, refused moves excluded) is not strictly below
-  min(baseline, D1 record);
-- the IP has sent more than 20 submissions in the last hour.
+  min(baseline, D1 record).
+
+No rate limit and nothing stored about the sender (user's choice). An issue needs a strictly better
+record, so the repo cannot be flooded without real improvements. Abuse can only use up the free
+tier's 100 000 requests of the day; the game then goes on without live records until the reset.
 
 When none of these apply, the Worker upserts D1, then opens an issue via the REST API, with the token
 held as a Worker secret (fine-grained, this repo only, Issues: write).
@@ -154,8 +155,11 @@ Send / No thanks. Revealing the old record spoils nothing once it is beaten (use
 The run's moves are known at that point (the result screen already has them for the replay feature).
 The submission does not depend on the player saving a replay.
 
-**Preview and dev.** The preview of `main` and the dev server (author mode) never submit. Their
-levels may differ, and author mode would flood the records. They may read `/best`.
+**Preview and dev.** The preview of `main` talks to the real Worker like the release. A level it
+changed is refused by fingerprint and stays pending, which is harmless. The dev server and the tests
+never reach the real Worker: the dev server uses a local one (`wrangler dev`, local D1), set by a
+build-time API base URL, and the Playwright tests use a mocked one. This way development never
+creates real issues or real records.
 
 ### Setup the user does once
 
@@ -171,7 +175,6 @@ levels may differ, and author mode would flood the records. They may read `/best
 - The trigram blocklist content: exact matches, FR and EN, no digits possible. Start from known
   offensive acronyms.
 - The trigram entry's look, in the game's style (Silkscreen, existing buttons and d-pad).
-- The rate-limit storage details, and hashing the IP with a secret salt (no raw IP stored).
 - Tests: Worker logic as pure functions (vitest), the game flow with Playwright and a mocked Worker.
 
 ## Calls made by Claude (to check)
@@ -180,9 +183,7 @@ levels may differ, and author mode would flood the records. They may read `/best
 - The fingerprint check, so that an old game version never submits against changed levels.
 - A pending retry when offline.
 - The trigram stored in the save (synced later if cloud save lands).
-- No submission from the preview or the dev server.
 - The `# by ABC` line in `.sol` files, so that a record keeps its author once it is in the repo.
-- The rate limit: 20 per IP per hour.
 - Records tied to the level's fingerprint: an edited level starts again from its baseline.
 - A "different version" refusal keeps the run pending; a changed puzzle drops it silently.
 - The game sends moves without the refused ones; the Worker refuses, before replaying, any
