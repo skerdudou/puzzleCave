@@ -6,6 +6,6 @@ compatibility_date = "2026-12-01"
 
 [vars]
 # the OAuth client's id (Google Cloud › Google Auth Platform › Clients); not a secret
-GOOGLE_CLIENT_ID = "SET-ME.apps.googleusercontent.com"
+GOOGLE_CLIENT_ID = "1025333462731-5qujl7j301iirjll1vrk4fo671u1fvnu.apps.googleusercontent.com"
 # the game's origins; the development server's port is the e2e one (playwright.config.ts)
 ALLOWED_ORIGINS = "https://skerdudou.github.io,http://localhost:5199"
