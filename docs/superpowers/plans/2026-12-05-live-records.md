@@ -396,11 +396,10 @@ Steps (TDD):
   like before.
 - `effectiveRecord(id)`: the lower of the built-in record and the live `top`. On equal moves the
   live one wins; `by` is optional.
-- `entersRanking(id, moves): { rank: number; record: boolean } | undefined`. It uses the live table
-  when present for the level, else the built-in record only (the ranking holds 1 entry). The rank
-  is an estimate: 1 + the number of ranked entries strictly below `moves`, unknown beyond `top`, so
-  for live data `rank = moves < top ? 1 : 2` when `cutoff` is null, else the number cannot be
-  known: return `rank: 0` and the panel uses the "you enter the top 10" text without a rank.
+- `entersRanking(id, moves): { record: boolean } | undefined`. It uses the live table when present
+  for the level, else the built-in record only (a ranking of 1 entry, never full). It returns
+  undefined when `cutoff` is set and `moves >= cutoff`; `record` is `moves < top.moves`. The rank
+  itself is not estimated: the Worker's answer gives it.
 - `submitRecord` answer type updated (`rank`, `record`, `not-ranked`).
 - `markSent(level, at)` and `sentByMe(level, at): boolean`, which use the save.
 
@@ -430,7 +429,6 @@ Behaviour, per the spec's Revision 2:
   message. Back or Escape returns to the scene that opened it.
 - New i18n keys, in 5 languages:
   - `recordOfferNew` = `New record ({from} → {to})! Sign it?`
-  - `recordOfferRank` = `You enter the top 10: {rank}th ({to} moves)! Sign it?`
   - `recordOfferTop` = `You enter the top 10 ({to} moves)! Sign it?`
   - `recordSign` = `Sign`, `recordSignAs` = `Sign {by}`, `recordAnonymous` = `Anonymous`
   - `recordSentRank`, `recordNotRanked`
@@ -439,7 +437,7 @@ Behaviour, per the spec's Revision 2:
   - Remove `recordNoThanks`, `recordBeaten`.
 - **Visual check:** screenshots in French, portrait and landscape:
   - the panel, new record;
-  - the panel, rank 4;
+  - the panel, entering the top 10 without a record;
   - the entry;
   - the ranking screen, with ???, —, ABC+ and an own entry.
   The user's OK comes before the e2e.

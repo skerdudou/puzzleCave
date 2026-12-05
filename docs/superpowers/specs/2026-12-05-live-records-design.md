@@ -205,8 +205,9 @@ disagree, this section wins.
 - An anonymous entry is signed `???`. The Worker accepts `???` besides `[A-Z]{3}`; the blocklist
   does not apply to it.
 - Panel text: `New record ({from} → {to})! Sign it?` when the run beats the record, else
-  `You enter the top 10: {rank}th ({to} moves)! Sign it?`. The rank shown is the game's estimate
-  from `/best`. After sending, the toast gives the rank the Worker answered.
+  `You enter the top 10 ({to} moves)! Sign it?`. The game cannot know the rank before sending
+  (`/best` gives only the first and the cutoff); after sending, the toast gives the rank the Worker
+  answered.
 
 ### Top 10 per level (user's choice: option B)
 
