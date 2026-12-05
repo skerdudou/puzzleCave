@@ -189,3 +189,70 @@ creates real issues or real records.
 - The game sends moves without the refused ones; the Worker refuses, before replaying, any
   submission with at least as many letters as the record.
 - `# by` sits after the first header line, kept on rewrites, dropped when the solution shortens.
+
+## Revision 2 (2026-12-05): always sent, optional signature, top 10, optimized credit
+
+The user's decisions after seeing the first screenshots. Where this section and the sections above
+disagree, this section wins.
+
+### Always sent, signature optional (user's choice)
+
+- A run that enters a level's top 10 is **always** sent; there is no "No thanks". The panel asks
+  only how to sign it: **[Sign ABC]** (the saved initials, or "Sign" the first time) and
+  **[Anonymous]**. Sign opens the arcade entry, prefilled with the saved initials, so they can be
+  changed each time.
+- Leaving the result screen without answering (Next, Menu, Replay, Escape) sends it anonymously.
+- An anonymous entry is signed `???`. The Worker accepts `???` besides `[A-Z]{3}`; the blocklist
+  does not apply to it.
+- Panel text: `New record ({from} → {to})! Sign it?` when the run beats the record, else
+  `You enter the top 10: {rank}th ({to} moves)! Sign it?`. The rank shown is the game's estimate
+  from `/best`. After sending, the toast gives the rank the Worker answered.
+
+### Top 10 per level (user's choice: option B)
+
+- Each level has a ranking of results, ordered by moves, then by date (the first arrival ahead).
+  Equalling the record enters the ranking. **No protection** (user's choice): copies of public
+  solutions and the same initials several times are all accepted.
+- The baseline (the repo's saved solution) is an entry of the ranking. Its author is the `.sol`'s
+  `# by` line; without one it shows `—`. Its date sorts before every player entry (it is the
+  reference) and is shown as `—`. A player entry with the same author and the same moves as the
+  baseline is the same solution, already brought into the repo: the baseline is not listed a second
+  time.
+- A run enters when the ranking has fewer than 10 entries, or when its moves are strictly below the
+  10th's. A tie with the 10th does not enter: the first arrival keeps the place.
+- **An issue is opened only for a new record strictly better than the current first.** Entering the
+  ranking otherwise sends nothing to GitHub.
+- Entries are kept only for the current layout (fingerprint), and only while in the top 10. The
+  Worker prunes what falls out.
+- Storage: D1 `entries(id INTEGER PRIMARY KEY AUTOINCREMENT, level TEXT, moves INTEGER, mode TEXT,
+  by TEXT, at INTEGER, solution TEXT, fp TEXT)`, replacing `records`.
+- `GET /best`: per level `{ top: { moves, by }, cutoff: number | null, count: number, fp }`.
+  `cutoff` is the 10th's moves when the ranking is full, else null. The baseline is included. The
+  game uses `top` for the "doable in" line and the offer's "new record", and `cutoff` to decide
+  whether a run enters.
+- `GET /board?level=<id>`: `{ entries: [{ rank, moves, by, at | null, mode }] }`, at most 10, the
+  baseline included. It is fetched only when the ranking screen opens.
+- `POST /submit` answers `{ ok: true, moves, rank, record: boolean }`, or a refusal. `not-better`
+  is renamed `not-ranked` and means "does not enter the top 10".
+
+### The ranking screen
+
+- A **Ranking** button on the level's info on the select screen, and on the result screen.
+- The screen lists up to 10 rows: rank, moves, initials (`???` anonymous, `—` unknown, `ABC+`
+  optimized), and date (localised short date, `—` for the baseline). Under the list, a legend:
+  `+: optimized solution of ABC`.
+- Entries sent from this device are highlighted. The save keeps `{ level, at }` of the player's
+  accepted submissions.
+- Offline, or the Worker unreachable: "Ranking unavailable offline". Escape or Back returns.
+
+### Optimized credit, and no default author (user's choices)
+
+- **PFO is a person** (the user's colleague), not a default. No author is ever hard-coded: a
+  solution without a `# by` line shows no author ("doable in N", as before the feature, and `—` in
+  the ranking). The four solutions that beat the grand master limit today are PFO's: pc-04, pc-13,
+  pc-18 and pc-44 get a `# by PFO` line.
+- An optimized solution's line reads `# by ABC optimized` and is shown `ABC+`.
+- `improve` shortens the saved solution, so it keeps the credit as optimized: `# by ABC` (or
+  `# by ABC optimized`) becomes `# by ABC optimized`. A solution found from scratch (`solve`,
+  `longrun`, `plan`, the author-mode save) drops the line. A rewrite with the same moves keeps it
+  as it is. The user may also write or edit the line by hand.
