@@ -5,9 +5,10 @@ Date: 2026-12-05. Status: design, awaiting approval.
 ## Intent
 
 A player's progress follows them across every browser and device where they connect their Google
-account, all the time, the way WhatsApp keeps its backup in the user's Google space. No server of
-ours: the game talks to Google Drive straight from the browser (the user rules out paying for or
-running a backend). This is step 1. Step 2, later and out of this design's scope, swaps Drive for
+account, all the time, the way WhatsApp keeps its backup in the user's Google space. No paid
+server and no data of ours: the game talks to Google Drive straight from the browser; the only
+server piece is a free, stateless Cloudflare Worker that renews Google tokens so no popup ever
+shows after the first connection (chosen after a spike, below). This is step 1. Step 2, later and out of this design's scope, swaps Drive for
 a portal's own storage (Armor Games `saveGame`, CrazyGames) when the game runs on a portal; step 1
 must leave a seam for it.
 
@@ -30,7 +31,7 @@ must leave a seam for it.
 
 - Settings are not synced: each device keeps its own (user's decision).
 - No portal backend in this step (step 2).
-- No server, no leaderboard, no account of ours.
+- No stored data on our side, no paid service, no leaderboard, no account of ours.
 - No sync indicator during levels.
 
 ## Anti-goals
@@ -50,9 +51,12 @@ must leave a seam for it.
   by this app alone, invisible in the user's Drive; Google classes it non-sensitive (basic app
   verification only). Until verified, the OAuth consent screen runs in testing mode with listed
   test users.
-- Browser-only OAuth (Google Identity Services token model): access tokens last about an hour and
-  there is no refresh token; a new one is asked silently (`prompt: ''`), which may fail and then
-  needs a click.
+- Browser-only OAuth gives no refresh token: renewing the hour-long access token opens a popup,
+  which browsers block unless it follows a tap (confirmed by the spike on a PC and on Android).
+  Google's code model with a refresh token needs the client secret, which must stay off the page:
+  hence the token Worker.
+- Cloudflare free plan (Workers: 100,000 requests a day); the user's account exists, wrangler is
+  logged in, workers.dev subdomain `cf-mail-test`.
 - The page has no CSP today; the GIS script (`https://accounts.google.com/gsi/client`) loads at
   runtime, only when needed. The PWA's Workbox precache must not try to cache Google's endpoints.
 - The save format has migrations (`MIGRATIONS`, `SAVE_VERSION` in src/save.ts); every save write
@@ -86,7 +90,8 @@ must leave a seam for it.
 - Erase and Import while connected: a warning pop-in says it will overwrite the online save (and
   so the other connected devices' progress), with Continue, Cancel, and a button to disconnect
   first (then the action applies to this device only).
-- Token renewal at launch (see Open question): decided after a throwaway spike.
+- Token renewal: a stateless token Worker (below), chosen after the spike showed it works with no
+  popup on reload; the browser-only renewal on a tap stays as the fallback.
 
 ## Design
 
@@ -135,10 +140,12 @@ migration time.
   find the file by name in `spaces=appDataFolder`, create it on the first write
   (`parents: ['appDataFolder']`), then update its media. The file name follows the save keys:
   `puzzlecave.save.json` for the release, `puzzlecave.preview.save.json` for the preview.
-- `GoogleAuth`: loads the GIS script on demand, holds the token in memory, asks a new one silently
-  when it expires or on a 401, and reports `needsClick` when that fails. Whether the player is
-  connected (and with which file id, cached) is remembered per device in localStorage under a key
-  of its own (preview keys apart, like the save's).
+- `GoogleAuth` (see Token renewal): loads the GIS script on demand, connects through the code
+  model, keeps the refresh token in localStorage and the access token with its expiry, renews
+  through the Worker before expiry or on a 401, falls back to the tap renewal, and reports
+  `needsClick` when nothing silent works. Whether the player is connected (and with which file
+  id, cached) is remembered per device in localStorage under a key of its own (preview keys apart,
+  like the save's).
 - `CloudSync` drives it: at launch (when connected) pull → merge → persist locally → push if the
   merge changed what the Drive has; after `app.persist()`, a debounced (a few seconds) pull → merge
   → push; on `online` and on the page becoming visible again, a sync. Writes from the merge go
@@ -146,8 +153,9 @@ migration time.
   where it shows progress, e.g. the selection screen on its next visit).
 - A Drive file written by a newer save version (`version` above `SAVE_VERSION`) is never
   overwritten: status "update the game", local play goes on.
-- Disabled unless `VITE_GOOGLE_CLIENT_ID` is set at build time: the dev server and the e2e runs
-  show no Drive UI unless they set it (e2e tests mock the remote).
+- Disabled unless `VITE_GOOGLE_CLIENT_ID` and `VITE_TOKEN_WORKER_URL` are set at build time: the
+  dev server and the e2e runs show no Drive UI unless they set them (e2e tests mock the remote and
+  the auth).
 
 ### Erase and Import while connected
 
@@ -169,17 +177,47 @@ the privacy policy points to it.
   Google popup is unreliable there; the Drive entries are hidden in that context. Safari tabs
   keep them.
 
-### Open question: token renewal at launch
+### Token renewal: the stateless token Worker
 
-Browser-only OAuth gives no refresh token; renewing the hour-long access token (even with
-`prompt: ''`) likely opens a popup, which browsers block unless it follows a tap. To be settled
-by a throwaway spike (a minimal page on an HTTPS origin, tried on a PC and an Android phone)
-before planning. Candidates:
-- (a) renew on the player's first tap of the session (e.g. PLAY), and keep the token in
-  localStorage for its hour so quick relaunches need nothing;
-- (b) nothing automatic: `☁ Reconnect` until pressed;
-- (c) a free Cloudflare Worker holding the client secret and a refresh token: truly continuous,
-  but a server, even if free (the user's call).
+What the spike (2026-12-05, PC and Android) showed:
+- browser-only renewal without a tap: blocked by the browser;
+- browser-only renewal after a tap, with the account as `hint`: a popup opens and closes by
+  itself in about a second;
+- a Worker adding the client secret to Google's token calls: no popup at all after the first
+  connection, on reload too. Chosen.
+
+Options weighed: (a) browser-only, renew on the first tap of the session; (b) nothing automatic,
+`☁ Reconnect` until pressed; (c) the Worker. The user picked (c) for an invisible sync, after
+weighing its security (below); (a) stays as the fallback.
+
+The Worker (in the repo, its own package, deployed with wrangler to the user's Cloudflare
+account):
+- `POST /exchange {code}` → Google's token endpoint with `grant_type=authorization_code`,
+  `redirect_uri=postmessage`, the client id and the client secret → `{access_token, expires_in,
+  refresh_token}`.
+- `POST /refresh {refresh_token}` → `grant_type=refresh_token` → `{access_token, expires_in}`.
+- Stores nothing, logs no token. The client secret is a Worker secret (`wrangler secret put`),
+  never in the repo or the page. The client id is a Worker variable (not taken from the request).
+- CORS: answers only the game's origin (`https://skerdudou.github.io`, plus localhost for
+  development); anything else is refused.
+
+The game:
+- First connection: GIS code model (`initCodeClient`, `ux_mode: 'popup'`, scope `drive.appdata`
+  only), the code goes to `/exchange`; the refresh token is kept in localStorage (per device, its
+  own key, preview apart), the access token and its expiry too.
+- Before the access token expires, or on a 401: `/refresh`. If the Worker is unreachable or
+  refuses, fall back to the browser-only renewal on the player's next tap (popup with `hint`
+  needs the account: without the `email` scope there is none, so the fallback shows the account
+  chooser — acceptable for a fallback); if that fails too, status "reconnection needed".
+- Google answers `invalid_grant` (refresh token revoked or expired): the device is disconnected,
+  status "reconnection needed".
+- Disconnect revokes the refresh token at Google (`oauth2.googleapis.com/revoke`) and forgets it.
+
+Security, as weighed with the user: the refresh token lives in the player's browser beside the
+save; stolen, it only opens the game's hidden folder. Extra risks over (a): a long-lived token
+(only an injected script could take it; the page loads none but Google's) and trust in the Worker
+(a takeover of the Cloudflare account could alter it: two-factor authentication on Cloudflare and
+GitHub). The privacy policy says what is kept where and how to revoke it.
 
 ### Statuses
 
@@ -235,12 +273,17 @@ A Google Cloud project; the Drive API enabled; an OAuth consent screen (app name
 home page, a privacy policy page — both can live on GitHub Pages; Search Console verification of
 `skerdudou.github.io` for the authorised domain); an OAuth client "Web application" with origin
 `https://skerdudou.github.io` (and `http://localhost:<port>` for development); its client id in
-`VITE_GOOGLE_CLIENT_ID` for the release and preview builds. Testing mode with test users until
-verification.
+`VITE_GOOGLE_CLIENT_ID` for the release and preview builds, the Worker's URL in
+`VITE_TOKEN_WORKER_URL`, the client secret as the Worker's secret. Testing mode with test users
+until verification. Done so far (2026-12-05): the project `puzzleCave`, the Drive API, the
+consent screen in testing mode, a web client (its origins hold the spike's for now), the secret
+on the spike Worker.
 
 ## Left to the builder
 
 - Where the merge lives (core vs src/save.ts), module layout under src/, the debounce delay.
+- The Worker's package name and how it is deployed (a script in DEVELOPMENT.md is enough; no CI
+  deploy needed).
 - How the conflict page is drawn, within the game's existing scene and button style.
 - The privacy policy page's wording (short: what is stored, where, that nothing else is read).
 - e2e coverage: a mocked remote for first connection with and without conflicts, sync after a
