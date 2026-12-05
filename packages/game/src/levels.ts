@@ -1,4 +1,4 @@
-import { best, chapters, levels, optima } from 'virtual:levels';
+import { chapters, levels, optima } from 'virtual:levels';
 import {
   hasMasterMode,
   isMasterUnlocked,
@@ -8,6 +8,7 @@ import {
 } from '@puzzlecave/core';
 import { achievementList } from './achievements';
 import { PREVIEW } from './preview';
+import { effectiveRecord } from './records/liveRecords';
 import type { SaveContext } from './save';
 
 export { chapters, levels };
@@ -36,11 +37,15 @@ export function levelById(id: string): LevelData {
 export const provenOptimum = (id: string): number | undefined => optima[id];
 
 /**
- * The best known solution's moves, for the grand master line, once the player holds grand master
- * on the level (`rec`); else undefined (the line names it only where it beats the limit).
+ * The best known solution (moves and author: the built-in or the live record), for the grand
+ * master line, once the player holds grand master on the level (`rec`); else undefined (the line
+ * names it only where it beats the limit).
  */
-export function bestKnownFor(id: string, rec: LevelRecord | undefined): number | undefined {
-  return rec?.medals.master === 'grandMaster' ? best[id] : undefined;
+export function bestKnownFor(
+  id: string,
+  rec: LevelRecord | undefined,
+): { moves: number; by: string } | undefined {
+  return rec?.medals.master === 'grandMaster' ? effectiveRecord(id) : undefined;
 }
 
 /** master mode (and its medals) exists on this level: its chapter does not disable it */

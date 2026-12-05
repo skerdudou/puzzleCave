@@ -70,17 +70,19 @@ test('master row: a limit equal to the proven optimum reads "=", the others "≤
 
 test('grand master line: the best known solution follows it where it beats the limit', () => {
   const th = resolveThresholds({ goldMoves: 220, platinumMoves: 196, goldTime: 60 });
-  expect(thresholdRows(th, true, undefined, 170)[2]!.tiers).toEqual([
+  expect(thresholdRows(th, true, undefined, { moves: 170, by: 'ABC' })[2]!.tiers).toEqual([
     { medal: 'master', text: '≤ 220 moves' },
-    { medal: 'grandMaster', text: '≤ 196 moves (doable in 170)' },
+    { medal: 'grandMaster', text: '≤ 196 moves (doable in 170 by ABC)' },
   ]);
   // not given (grand master not held), or no better than the limit: the plain limit
   expect(thresholdRows(th, true)[2]!.tiers[1]!.text).toBe('≤ 196 moves');
-  expect(thresholdRows(th, true, undefined, 196)[2]!.tiers[1]!.text).toBe('≤ 196 moves');
+  expect(thresholdRows(th, true, undefined, { moves: 196, by: 'ABC' })[2]!.tiers[1]!.text).toBe(
+    '≤ 196 moves',
+  );
   setLang('fr');
   try {
-    expect(thresholdRows(th, true, undefined, 170)[2]!.tiers[1]!.text).toBe(
-      '≤ 196 coups (faisable en 170)',
+    expect(thresholdRows(th, true, undefined, { moves: 170, by: 'ABC' })[2]!.tiers[1]!.text).toBe(
+      '≤ 196 coups (faisable en 170 par ABC)',
     );
   } finally {
     setLang('en');

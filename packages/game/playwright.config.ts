@@ -52,6 +52,11 @@ export default defineConfig({
     // cores instead of 11 when WebGL is drawn in software. VITE_E2E_FPS=0 runs uncapped. Added
     // to the server's environment by Playwright, so no shell syntax is needed.
     // VITE_E2E=1: the game shows what the release shows (no level ids after the names).
-    env: { VITE_E2E_FPS: String(E2E_FPS), VITE_E2E: '1' },
+    env: {
+      VITE_E2E_FPS: String(E2E_FPS),
+      VITE_E2E: '1',
+      // the records Worker: unreachable unless a spec mocks it (page.route); failures are swallowed
+      VITE_RECORDS_URL: 'http://records.test',
+    },
   },
 });

@@ -5,6 +5,8 @@ import { detectLang, setLang, t } from './i18n';
 import { showNotice, showToast } from './notice';
 import { achievements, saveContext } from './levels';
 import { PREVIEW, SAVE_KEYS, previewDevMode } from './preview';
+import { refreshLiveRecords } from './records/liveRecords';
+import { flushPending } from './records/pending';
 import { SaveStore, browserStorage, defaultSave, type SaveData } from './save';
 import { playSfx } from './sfx';
 
@@ -33,6 +35,8 @@ export const app = {
     // a save from before the achievements (or of an older game version): what its records
     // already earn, without a toast for each
     this.checkRecords(true);
+    // the live records, in the background: the game never waits for them (nor reports a failure)
+    void refreshLiveRecords().then(() => flushPending());
   },
   /** a failed save has been shown to the player (once per session: it fails again each time) */
   saveFailShown: false,
