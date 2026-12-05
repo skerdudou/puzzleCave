@@ -463,3 +463,29 @@ Commits: `Result screen: always send a ranked run, signed or anonymous; ranking 
 - migration `0002`.
 
 Then the full suites, after the user's OK on the visuals.
+
+### Task 8b: Ranked chapters (spec Revision 3)
+
+**Files:**
+- `levels/chapters.json`: `"ranking": true` on hard and expert.
+- `packages/core/src/progress.ts` (or wherever `Chapter` and its validation live) and its test.
+- `packages/records/src/levels.ts`: `LevelEntry.ranked: boolean`.
+- `packages/records/src/submit.ts`: the `proven` check becomes `no-ranking`, checked on `!ranked`.
+- `packages/records/src/worker.ts`: `/best` and `/board` cover only ranked levels; `/board` on an
+  unranked level returns 404 `no-ranking`.
+- The tests of all these.
+
+**Interfaces:**
+- `Chapter.ranking?: boolean`.
+- `LevelEntry.ranked`.
+- `Reason`: `proven` is removed and `no-ranking` is added.
+
+Steps (TDD):
+1. Tests:
+   - chapter validation accepts a boolean `ranking` and rejects a non-boolean;
+   - a proven ranked level accepts a run equal to the optimum (`record: false`, no issue);
+   - an unranked level is refused with `no-ranking`;
+   - `/best` leaves out unranked levels.
+2. Implement.
+3. Run the targeted tests (core, records), `npm run validate`, the typecheck and the dry-run.
+4. Commit: `Ranking on the hard and expert chapters only, proven levels included`.

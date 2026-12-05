@@ -257,3 +257,21 @@ disagree, this section wins.
   `# by ABC optimized`) becomes `# by ABC optimized`. A solution found from scratch (`solve`,
   `longrun`, `plan`, the author-mode save) drops the line. A rewrite with the same moves keeps it
   as it is. The user may also write or edit the line by hand.
+
+## Revision 3 (2026-12-05): which levels have a ranking
+
+User's choice: there is a ranking on **every level of the hard and expert chapters**, proven optimal
+or not, and none on the easy and medium chapters. Today the easy and medium chapters hold only proven
+levels, and all 17 levels that can still be beaten are in hard and expert.
+
+- Data, not code: a chapter property `"ranking": true` in `levels/chapters.json` on `hard` and
+  `expert`. It is optional and false when absent, like `masterMode`. Core's `Chapter` type and its
+  validation gain it.
+- On a ranked level, the `proven` refusal goes away. A run that equals the proven optimum enters the
+  top 10 like any tie: "the first ten to find the optimum". It can never be a new record, so it
+  opens no issue. A level of a chapter without ranking is refused with a new reason, `no-ranking`.
+- The offer text on a proven level reads `You found the optimum ({to} moves)! Sign it?`
+  (`recordOfferOptimum`).
+- The Ranking button shows only on ranked levels.
+- The "doable in N by ABC" line is unchanged: it still shows only when the record beats the grand
+  master limit.
