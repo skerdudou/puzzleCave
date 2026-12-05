@@ -136,8 +136,8 @@ in the 5 languages (en, fr, de, es, it). This applies at the two `bestKnownFor` 
 **Submission.** A run is offered when it wins, the level is not proven optimal, and its moves are
 strictly below the **effective record**, in either mode. The effective record is min(built-in, live),
 whether or not it is shown: no grand master needed, chapters without master mode included (user's
-choice). The offer reveals no number: "You beat the best known solution! Send it?" with
-Send / No thanks. On Send:
+choice). The offer gives both numbers: "You beat the best known solution (37 → 35)! Send it?" with
+Send / No thanks. Revealing the old record spoils nothing once it is beaten (user's choice). On Send:
 
 - The first time, an arcade trigram entry: three letters, up/down to change a letter, left/right to
   move, confirm. A blocked trigram is refused on entry with a short message. The trigram is kept in
