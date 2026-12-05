@@ -8,7 +8,7 @@ import {
   type GameState,
 } from '@puzzlecave/core';
 import type { LevelEntry } from './levels';
-import type { StoredRecord } from './store';
+import type { StoredEntry } from './store';
 import { checkSubmission, MAX_MOVES } from './submit';
 import { packEntries } from './testing';
 
@@ -39,7 +39,9 @@ const input = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const stored = (over: Partial<StoredRecord>): StoredRecord => ({
+let nextId = 1;
+const stored = (over: Partial<StoredEntry>): StoredEntry => ({
+  id: nextId++,
   level: ID,
   moves: 1,
   mode: 'normal',
@@ -49,6 +51,9 @@ const stored = (over: Partial<StoredRecord>): StoredRecord => ({
   fp: entry.fp,
   ...over,
 });
+/** `n` stored entries of from, from + 1, ... moves (on the level's layout unless `over` says). */
+const range = (from: number, n: number, over: Partial<StoredEntry> = {}) =>
+  Array.from({ length: n }, (_, i) => stored({ moves: from + i, at: i + 1, ...over }));
 
 beforeEach(() => {
   replaySpy.mockClear(); // (not returned: vitest would call a returned function as a cleanup)
@@ -58,7 +63,7 @@ describe('the fixture', () => {
   it('is a real level with a saved, not proven, solution as its baseline', () => {
     expect(entry.proven).toBe(false);
     expect(entry.best).toBe(best);
-    expect(entry.by).toMatch(/^[A-Z]{3}$/);
+    expect(entry.by).toBe('PFO');
     expect(entry.lowerBound).toBe(82);
   });
 });
@@ -78,29 +83,25 @@ describe('checkSubmission', () => {
       input({ by: undefined }),
       input({ fp: 7 }),
     ])
-      expect(checkSubmission(bad, beatable, undefined)).toEqual({
-        ok: false,
-        reason: 'bad-request',
-      });
+      expect(checkSubmission(bad, beatable, [])).toEqual({ ok: false, reason: 'bad-request' });
   });
 
   it('1. MAX_MOVES letters are still a well-formed request', () => {
-    expect(checkSubmission(input({ moves: 'U'.repeat(MAX_MOVES) }), entry, undefined)).toEqual({
+    expect(checkSubmission(input({ moves: 'U'.repeat(MAX_MOVES) }), entry, [])).toEqual({
       ok: false,
-      reason: 'not-better',
-      record: best,
+      reason: 'not-won',
     });
   });
 
   it('2. unknown-level: no entry', () => {
-    expect(checkSubmission(input({ level: 'pc-999' }), undefined, undefined)).toEqual({
+    expect(checkSubmission(input({ level: 'pc-999' }), undefined, [])).toEqual({
       ok: false,
       reason: 'unknown-level',
     });
   });
 
   it('3. version: another fingerprint', () => {
-    expect(checkSubmission(input({ fp: '00000000' }), beatable, undefined)).toEqual({
+    expect(checkSubmission(input({ fp: '00000000' }), beatable, [])).toEqual({
       ok: false,
       reason: 'version',
     });
@@ -109,99 +110,123 @@ describe('checkSubmission', () => {
   it('4. proven: the level is proven optimal', () => {
     const proven = entries['pc-01']!;
     expect(proven.proven).toBe(true);
-    expect(checkSubmission(input({ level: 'pc-01', fp: proven.fp }), proven, undefined)).toEqual({
+    expect(checkSubmission(input({ level: 'pc-01', fp: proven.fp }), proven, [])).toEqual({
       ok: false,
       reason: 'proven',
     });
   });
 
-  it('5. bad-trigram: not three capitals, or blocked', () => {
-    for (const by of ['abc', 'AB', 'ABCD', 'FDP'])
-      expect(checkSubmission(input({ by }), beatable, undefined)).toEqual({
+  it('5. bad-trigram: not three capitals, or blocked; ??? is the anonymous signature', () => {
+    for (const by of ['abc', 'AB', 'ABCD', 'FDP', 'A1C', '??', '????', '?A?'])
+      expect(checkSubmission(input({ by }), beatable, [])).toEqual({
         ok: false,
         reason: 'bad-trigram',
       });
+    expect(checkSubmission(input({ by: '???' }), beatable, [])).toMatchObject({ ok: true });
   });
 
-  it('6. not-better before any replay: as many letters as the record', () => {
-    expect(checkSubmission(input(), entry, undefined)).toEqual({
+  it('6. not-ranked before any replay: the ranking is full and the run not below the 10th', () => {
+    // nine entries below the baseline: the baseline is the 10th
+    const full = range(best - 9, 9);
+    expect(checkSubmission(input(), entry, full)).toEqual({
       ok: false,
-      reason: 'not-better',
-      record: best,
+      reason: 'not-ranked',
+      cutoff: best,
     });
-    expect(checkSubmission(input({ moves: 'U'.repeat(best + 40) }), entry, undefined)).toEqual({
+    expect(checkSubmission(input({ moves: 'U'.repeat(best + 40) }), entry, full)).toEqual({
       ok: false,
-      reason: 'not-better',
-      record: best,
+      reason: 'not-ranked',
+      cutoff: best,
     });
     expect(replaySpy).not.toHaveBeenCalled();
   });
 
-  it('6. the stored record counts when it has the level fingerprint', () => {
-    const current = stored({ moves: best - 5 });
-    expect(checkSubmission(input(), beatable, current)).toEqual({
-      ok: false,
-      reason: 'not-better',
-      record: best - 5,
+  it('6. no length check while the ranking has room', () => {
+    // a tie with the baseline enters, second
+    expect(checkSubmission(input(), entry, range(best + 1, 8))).toEqual({
+      ok: true,
+      moves: best,
+      record: false,
+      previous: { moves: best, by: 'PFO' },
     });
-    expect(replaySpy).not.toHaveBeenCalled();
+    expect(replaySpy).toHaveBeenCalledOnce();
+  });
+
+  it('6. entries of another layout do not fill the ranking', () => {
+    const stale = range(1, 9, { fp: 'deadbeef' });
+    expect(checkSubmission(input(), beatable, stale)).toEqual({
+      ok: true,
+      moves: best,
+      record: true,
+      previous: { moves: best + 10, by: 'PFO' },
+    });
   });
 
   it('7. not-won: the replay does not win', () => {
-    expect(checkSubmission(input({ moves: 'U' }), beatable, undefined)).toEqual({
+    expect(checkSubmission(input({ moves: 'U' }), beatable, [])).toEqual({
       ok: false,
       reason: 'not-won',
     });
     expect(replaySpy).toHaveBeenCalledOnce();
   });
 
-  it('8. not-better after the replay: its move count is not below the record', () => {
+  it('8. not-ranked after the replay: its move count is not below the cutoff', () => {
     const won = replay(entry.level, parseSolution(solutions[ID]!), 'normal');
     replaySpy.mockClear();
     replaySpy.mockReturnValueOnce({ ...won, moves: best + 10 } as GameState);
-    expect(checkSubmission(input(), beatable, undefined)).toEqual({
+    // the baseline (best + 10) is the 10th
+    expect(checkSubmission(input(), beatable, range(best - 9, 9))).toEqual({
       ok: false,
-      reason: 'not-better',
-      record: best + 10,
+      reason: 'not-ranked',
+      cutoff: best + 10,
     });
     expect(replaySpy).toHaveBeenCalledOnce();
   });
 
-  it('accepts a winning run below the baseline, with the record it beats', () => {
-    expect(checkSubmission(input(), beatable, undefined)).toEqual({
+  it('a run strictly below the first is a record, with the first it beats', () => {
+    expect(checkSubmission(input(), beatable, [])).toEqual({
       ok: true,
       moves: best,
-      previous: { moves: best + 10, by: entry.by },
+      record: true,
+      previous: { moves: best + 10, by: 'PFO' },
     });
-  });
-
-  it('accepts a run below a stored record, which becomes the previous one', () => {
-    expect(checkSubmission(input(), beatable, stored({ moves: best + 5, by: 'XYZ' }))).toEqual({
+    expect(checkSubmission(input(), beatable, [stored({ moves: best + 5, by: 'XYZ' })])).toEqual({
       ok: true,
       moves: best,
+      record: true,
       previous: { moves: best + 5, by: 'XYZ' },
     });
   });
 
-  it('ignores a stored record of another fingerprint: the baseline applies', () => {
-    const stale = stored({ moves: 1, fp: 'deadbeef' });
-    expect(checkSubmission(input(), beatable, stale)).toEqual({
+  it('a run entering at rank 4 is no record', () => {
+    expect(checkSubmission(input(), beatable, range(best - 3, 3))).toEqual({
       ok: true,
       moves: best,
-      previous: { moves: best + 10, by: entry.by },
+      record: false,
+      previous: { moves: best - 3, by: 'XYZ' },
     });
-    expect(checkSubmission(input(), entry, stale)).toEqual({
-      ok: false,
-      reason: 'not-better',
-      record: best,
+  });
+
+  it('equalling the first is no record', () => {
+    expect(checkSubmission(input(), entry, [])).toMatchObject({ ok: true, record: false });
+  });
+
+  it('a baseline without an author is a previous first without one', () => {
+    const { by: _by, ...anonymous } = beatable;
+    expect(checkSubmission(input(), anonymous, [])).toEqual({
+      ok: true,
+      moves: best,
+      record: true,
+      previous: { moves: best + 10, by: null },
     });
   });
 
   it('accepts the first record of a level without a baseline', () => {
     const { best: _b, by: _by, ...bare } = entry;
-    expect(checkSubmission(input(), bare, undefined)).toEqual({
+    expect(checkSubmission(input(), bare, [])).toEqual({
       ok: true,
       moves: best,
+      record: true,
       previous: undefined,
     });
   });
@@ -216,12 +241,13 @@ describe('checkSubmission', () => {
       proven: false,
     };
     const run = { level: 'trap', moves: 'RDRRU', by: 'ABC', fp: trap.fp };
-    expect(checkSubmission({ ...run, mode: 'normal' }, trap, undefined)).toEqual({
+    expect(checkSubmission({ ...run, mode: 'normal' }, trap, [])).toEqual({
       ok: true,
       moves: 4,
+      record: true,
       previous: { moves: 100, by: 'XYZ' },
     });
-    expect(checkSubmission({ ...run, mode: 'master' }, trap, undefined)).toEqual({
+    expect(checkSubmission({ ...run, mode: 'master' }, trap, [])).toEqual({
       ok: false,
       reason: 'not-won',
     });

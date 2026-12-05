@@ -54,10 +54,13 @@ export function levelEntries(
     const best = facts.best[level.id];
     const text = facts.solutions[level.id];
     const lowerBound = text === undefined ? undefined : lowerBoundOf(text);
+    // the author only with a baseline: no credit without a saved solution
+    const by = best !== undefined ? facts.authors[level.id] : undefined;
     out[level.id] = {
       level,
       fp: levelFingerprint(level),
-      ...(best !== undefined ? { best, ...(facts.authors[level.id] ? { by: facts.authors[level.id] } : {}) } : {}),
+      ...(best !== undefined ? { best } : {}),
+      ...(by ? { by } : {}),
       proven: facts.proven[level.id] !== undefined,
       ...(lowerBound !== undefined ? { lowerBound } : {}),
     };

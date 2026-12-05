@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseSolution, type Dir } from '@puzzlecave/core';
 import { levels } from './levelsData';
-import { MemoryStore, type StoredRecord } from './store';
+import { MemoryStore, type NewEntry, type StoredEntry } from './store';
 import { packEntries } from './testing';
 import worker, { handle, type Env } from './worker';
 
@@ -17,6 +17,7 @@ vi.mock('./levelsData', async () => {
 const letters = (dirs: readonly Dir[]) => dirs.map((d) => d[0]!.toUpperCase()).join('');
 const { solutions } = packEntries();
 const saved = letters(parseSolution(solutions['pc-04']!));
+const N = saved.length;
 const pc04 = levels['pc-04']!;
 
 const ORIGIN = 'https://skerdudou.github.io';
@@ -33,54 +34,112 @@ const submit = (body: unknown, origin = ORIGIN) =>
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 
+const get = (path: string) =>
+  new Request(`https://records.example${path}`, { headers: { origin: ORIGIN } });
+
 const run = { level: 'pc-04', mode: 'normal', moves: saved, by: 'ABC', fp: pc04.fp };
+
+const row = (moves: number, over: Partial<NewEntry> = {}): NewEntry => ({
+  level: 'pc-04',
+  moves,
+  mode: 'normal',
+  by: 'XYZ',
+  at: 1000,
+  solution: 'U',
+  fp: pc04.fp,
+  ...over,
+});
+
+/** A store holding `rows`, inserted in order. */
+async function storeWith(rows: NewEntry[], store = new MemoryStore()) {
+  for (const r of rows) await store.insert(r);
+  return store;
+}
 
 const github = () => vi.fn(async () => new Response('{}', { status: 201 }));
 
 afterEach(() => vi.restoreAllMocks());
 
 describe('GET /best', () => {
-  it('gives the stored records of the bundled layouts only, cacheable', async () => {
-    const store = new MemoryStore();
-    const row = (level: string, fp: string, moves: number): StoredRecord => ({
-      level,
-      moves,
-      mode: 'normal',
-      by: 'ABC',
-      at: 1000,
-      solution: 'U',
-      fp,
-    });
-    await store.put(row('pc-04', pc04.fp, 50));
-    await store.put(row('pc-07', 'deadbeef', 60)); // an older layout
-    await store.put(row('pc-gone', 'cafebabe', 70)); // a level no longer bundled
-    const res = await handle(
-      new Request('https://records.example/best', { headers: { origin: ORIGIN } }),
-      env,
-      { store },
-    );
+  it("gives each bundled level's first, cutoff and count, the baseline included, cacheable", async () => {
+    const store = await storeWith([
+      row(50, { by: 'ABC' }),
+      row(60, { level: 'pc-07', fp: 'deadbeef' }), // an older layout
+      row(70, { level: 'pc-gone', fp: 'cafebabe' }), // a level no longer bundled
+    ]);
+    const res = await handle(get('/best'), env, { store });
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('public, max-age=300');
-    expect(await res.json()).toEqual({ 'pc-04': { moves: 50, by: 'ABC', at: 1000, fp: pc04.fp } });
+    const body = await res.json();
+    expect(body['pc-04']).toEqual({
+      top: { moves: 50, by: 'ABC' },
+      cutoff: null,
+      count: 2,
+      fp: pc04.fp,
+    });
+    const pc07 = levels['pc-07']!;
+    expect(body['pc-07']).toEqual({
+      top: { moves: pc07.best, by: pc07.by ?? null },
+      cutoff: null,
+      count: 1,
+      fp: pc07.fp,
+    });
+    expect(body).not.toHaveProperty('pc-gone');
+  });
+
+  it("gives the 10th's moves as the cutoff of a full ranking", async () => {
+    const store = await storeWith(Array.from({ length: 12 }, (_, i) => row(40 + i)));
+    const body = await (await handle(get('/best'), env, { store })).json();
+    expect(body['pc-04']).toMatchObject({ top: { moves: 40, by: 'XYZ' }, cutoff: 49, count: 10 });
+  });
+});
+
+describe('GET /board', () => {
+  it("lists a level's ranking, the baseline included, cacheable a minute", async () => {
+    const store = await storeWith([
+      row(N + 20, { by: '???', at: 5 }),
+      row(N, { by: 'ABC', at: 7 }),
+    ]);
+    const res = await handle(get('/board?level=pc-04'), env, { store });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('public, max-age=60');
+    expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+    expect(await res.json()).toEqual({
+      entries: [
+        { rank: 1, moves: N, by: 'ABC', at: 7, mode: 'normal' },
+        { rank: 2, moves: N + 10, by: 'PFO', at: null, mode: 'normal' },
+        { rank: 3, moves: N + 20, by: '???', at: 5, mode: 'normal' },
+      ],
+    });
+  });
+
+  it('answers 404 unknown-level to an unknown or missing level', async () => {
+    for (const path of ['/board?level=pc-999', '/board?level=__proto__', '/board']) {
+      const res = await handle(get(path), env, { store: new MemoryStore() });
+      expect(res.status).toBe(404);
+      expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+      expect(await res.json()).toEqual({ ok: false, reason: 'unknown-level' });
+    }
   });
 });
 
 describe('POST /submit', () => {
-  it('stores a better record and opens one issue', async () => {
+  it('stores a new record and opens one issue', async () => {
     const store = new MemoryStore();
     const fetchImpl = github();
     const res = await handle(submit(run), env, { store, fetchImpl });
-    expect(await res.json()).toEqual({ ok: true, moves: saved.length });
+    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 1, record: true });
 
-    const rec = await store.get('pc-04');
-    expect(rec).toMatchObject({
-      level: 'pc-04',
-      moves: saved.length,
-      mode: 'normal',
-      by: 'ABC',
-      solution: saved,
-      fp: pc04.fp,
-    });
+    expect(await store.list('pc-04')).toEqual([
+      expect.objectContaining({
+        level: 'pc-04',
+        moves: N,
+        mode: 'normal',
+        by: 'ABC',
+        solution: saved,
+        fp: pc04.fp,
+      }),
+    ]);
 
     expect(fetchImpl).toHaveBeenCalledOnce();
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
@@ -94,13 +153,67 @@ describe('POST /submit', () => {
       'Content-Type': 'application/json',
     });
     const issue = JSON.parse(init.body as string);
-    expect(issue.title).toBe(
-      `pc-04: ${saved.length} moves by ABC (record was ${saved.length + 10})`,
-    );
+    expect(issue.title).toBe(`pc-04: ${N} moves by ABC (record was ${N + 10})`);
+    expect(issue.body).toContain(`Previous record: ${N + 10} by PFO`);
     expect(issue.labels).toEqual(['record']);
   });
 
-  it('keeps the record and answers ok when GitHub fails', async () => {
+  it('enters the ranking at rank 4 without opening an issue', async () => {
+    const store = await storeWith([row(N - 3), row(N - 2), row(N - 1)]);
+    const fetchImpl = github();
+    const res = await handle(submit(run), env, { store, fetchImpl });
+    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 4, record: false });
+    expect(await store.list('pc-04')).toHaveLength(4);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('accepts an anonymous run, signed ???', async () => {
+    const store = new MemoryStore();
+    const res = await handle(submit({ ...run, by: '???' }), env, { store, fetchImpl: github() });
+    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 1, record: true });
+    expect((await store.list('pc-04'))[0]?.by).toBe('???');
+  });
+
+  it('refuses a malformed signature', async () => {
+    const res = await handle(submit({ ...run, by: 'A1C' }), env, { store: new MemoryStore() });
+    expect(await res.json()).toEqual({ ok: false, reason: 'bad-trigram' });
+  });
+
+  it('refuses a run that does not enter a full ranking, storing nothing', async () => {
+    const store = await storeWith(Array.from({ length: 10 }, (_, i) => row(N - 10 + i)));
+    const fetchImpl = github();
+    const res = await handle(submit(run), env, { store, fetchImpl });
+    expect(await res.json()).toEqual({ ok: false, reason: 'not-ranked', cutoff: N - 1 });
+    expect(await store.list('pc-04')).toHaveLength(10);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('a tie with the first enters second, no record', async () => {
+    const store = await storeWith([row(N, { by: 'XYZ' })]);
+    const fetchImpl = github();
+    const res = await handle(submit(run), env, { store, fetchImpl });
+    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 2, record: false });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('prunes to 10 entries: the one pushed out and the older layouts go', async () => {
+    const store = await storeWith([
+      ...Array.from({ length: 8 }, (_, i) => row(N - 8 + i)),
+      row(N + 1),
+      row(N + 2, { by: 'OUT' }),
+      row(1, { fp: 'deadbeef', by: 'OLD' }),
+      row(1, { level: 'pc-07', fp: levels['pc-07']!.fp, by: 'KEP' }),
+    ]);
+    const res = await handle(submit(run), env, { store, fetchImpl: github() });
+    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 9, record: false });
+    const left = await store.list('pc-04');
+    expect(left).toHaveLength(10);
+    expect(left.map((e) => e.by)).not.toContain('OUT');
+    expect(left.map((e) => e.by)).not.toContain('OLD');
+    expect(await store.list('pc-07')).toHaveLength(1);
+  });
+
+  it('keeps the entry and answers ok when GitHub fails', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     for (const fetchImpl of [
       vi.fn(async () => new Response('nope', { status: 500 })),
@@ -110,21 +223,11 @@ describe('POST /submit', () => {
     ]) {
       const store = new MemoryStore();
       const res = await handle(submit(run), env, { store, fetchImpl });
-      expect(await res.json()).toEqual({ ok: true, moves: saved.length });
-      expect((await store.get('pc-04'))?.moves).toBe(saved.length);
+      expect(await res.json()).toEqual({ ok: true, moves: N, rank: 1, record: true });
+      expect((await store.list('pc-04'))[0]?.moves).toBe(N);
       expect(fetchImpl).toHaveBeenCalledOnce();
     }
     expect(error).toHaveBeenCalledTimes(2);
-  });
-
-  it('refuses a run that does not beat the record, without storing or opening an issue', async () => {
-    const store = new MemoryStore();
-    const fetchImpl = github();
-    await handle(submit(run), env, { store, fetchImpl });
-    const again = await handle(submit({ ...run, by: 'XYZ' }), env, { store, fetchImpl });
-    expect(await again.json()).toEqual({ ok: false, reason: 'not-better', record: saved.length });
-    expect((await store.get('pc-04'))?.by).toBe('ABC');
-    expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
   it('answers bad-request to a body that is not JSON', async () => {
@@ -155,7 +258,7 @@ describe('size caps', () => {
     const store = new MemoryStore();
     const res = await handle(req, env, { store, fetchImpl });
     expect(await res.json()).toEqual({ ok: false, reason: 'bad-request' });
-    expect(await store.get('pc-04')).toBeUndefined();
+    expect(await store.list('pc-04')).toEqual([]);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -178,63 +281,85 @@ describe('size caps', () => {
       store: new MemoryStore(),
       fetchImpl: github(),
     });
-    expect(await res.json()).toEqual({ ok: true, moves: saved.length });
+    expect(await res.json()).toMatchObject({ ok: true, moves: N });
   });
 });
 
-describe('a record written meanwhile', () => {
-  it('answers not-better with the stored record, and opens no issue, when the upsert is refused', async () => {
-    // another submission stored a better record between this one's read and its write
-    class Racing extends MemoryStore {
-      private first = true;
-      override async get(level: string) {
-        if (this.first) {
-          this.first = false;
-          return undefined;
-        }
-        return super.get(level);
+describe('entries written meanwhile', () => {
+  // other submissions were stored between this one's read and its write
+  class Racing extends MemoryStore {
+    private first = true;
+    override async list(level: string) {
+      if (this.first) {
+        this.first = false;
+        return [];
       }
+      return super.list(level);
     }
-    const store = new Racing();
-    await store.put({
-      level: 'pc-04',
-      moves: 10,
-      mode: 'normal',
-      by: 'XYZ',
-      at: 1,
-      solution: 'U',
-      fp: pc04.fp,
-    });
+  }
+
+  it('answers not-ranked, keeps nothing and opens no issue when pushed out of the ranking', async () => {
+    const store = await storeWith(
+      Array.from({ length: 10 }, (_, i) => row(10 + i)),
+      new Racing(),
+    );
     const fetchImpl = github();
     const res = await handle(submit(run), env, { store, fetchImpl });
-    expect(await res.json()).toEqual({ ok: false, reason: 'not-better', record: 10 });
-    expect((await store.get('pc-04'))?.by).toBe('XYZ');
+    expect(await res.json()).toEqual({ ok: false, reason: 'not-ranked', cutoff: 19 });
+    const left = await store.list('pc-04');
+    expect(left).toHaveLength(10);
+    expect(left.map((e) => e.moves)).not.toContain(N);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('does not prune an entry inserted after its ranking was read', async () => {
+    // another submission's insert lands between this one's list and its prune
+    class Interleaved extends MemoryStore {
+      private reads = 0;
+      override async list(level: string) {
+        const out = await super.list(level);
+        if (++this.reads === 2) await super.insert(row(N + 30, { by: 'NEW' }));
+        return out;
+      }
+    }
+    const store = await storeWith(
+      Array.from({ length: 9 }, (_, i) => row(10 + i)),
+      new Interleaved(),
+    );
+    const res = await handle(submit(run), env, { store, fetchImpl: github() });
+    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 10, record: false });
+    // the other submission prunes its own entry when it reads the ranking
+    expect((await store.list('pc-04')).map((e) => e.by)).toContain('NEW');
+  });
+
+  it('opens no issue when a better first arrived meanwhile', async () => {
+    const store = await storeWith([row(10)], new Racing());
+    const fetchImpl = github();
+    const res = await handle(submit(run), env, { store, fetchImpl });
+    expect(await res.json()).toEqual({ ok: true, moves: N, rank: 2, record: false });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
 
 describe('an unexpected error', () => {
   class Broken extends MemoryStore {
-    override async get(): Promise<undefined> {
+    override async list(): Promise<StoredEntry[]> {
       throw new Error('D1 down');
     }
-    override async all(): Promise<StoredRecord[]> {
+    override async all(): Promise<StoredEntry[]> {
       throw new Error('D1 down');
     }
   }
 
   it('answers 500 with CORS and reason server, logged without the token', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    for (const req of [
-      submit(run),
-      new Request('https://records.example/best', { headers: { origin: ORIGIN } }),
-    ]) {
+    for (const req of [submit(run), get('/best'), get('/board?level=pc-04')]) {
       const res = await handle(req, env, { store: new Broken(), fetchImpl: github() });
       expect(res.status).toBe(500);
       expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
       expect(await res.json()).toEqual({ ok: false, reason: 'server' });
     }
-    expect(error).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalledTimes(3);
     expect(JSON.stringify(error.mock.calls.map((c) => c.map(String)))).not.toContain(
       'secret-token',
     );

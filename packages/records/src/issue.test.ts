@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { issueFor } from './issue';
-import type { StoredRecord } from './store';
+import type { NewEntry } from './store';
 
-const record: StoredRecord = {
+const record: NewEntry = {
   level: 'pc-42',
   moves: 6,
   mode: 'master',
@@ -39,13 +39,26 @@ describe('issueFor', () => {
       'master',
       '6',
       '37',
-      'XYZ',
+      'Previous record: 37 by XYZ',
       '2026-12-05T10:30:00.000Z',
       '```\n# best known — not proven optimal\n# by ABC\nv1:',
       'RRDDLU',
     ])
       expect(body).toContain(part);
     expect(body.match(/```/g)?.length).toBe(4);
+  });
+
+  it('names no author for a previous record without one', () => {
+    const { title, body } = issueFor(record, { moves: 37, by: null }, 'The Cave');
+    expect(title).toBe('pc-42: 6 moves by ABC (record was 37)');
+    expect(body).toContain('Previous record: 37\n');
+  });
+
+  it('writes no # by line for an anonymous record', () => {
+    const { title, body } = issueFor({ ...record, by: '???' }, undefined, 'The Cave');
+    expect(title).toBe('pc-42: 6 moves, anonymous (first record)');
+    expect(body).toContain('```\n# best known — not proven optimal\nv1:');
+    expect(body).not.toContain('# by');
   });
 
   it("writes the .sol header in the tools' format, keeping a known lower bound", () => {

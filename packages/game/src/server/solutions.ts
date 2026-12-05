@@ -45,7 +45,10 @@ export function bestKnownMoves(levelsDir: string): Record<string, number> {
   return out;
 }
 
-/** The credit label (`ABC`, `ABC+`) of each saved solution that has a `# by` line (the release gets it, as `bestBy`). */
+/**
+ * The credit label (`ABC`, `ABC+`) of each saved solution that has a `# by` line (the release gets
+ * it, as `bestBy`).
+ */
 export function bestAuthors(levelsDir: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [id, text] of Object.entries(readSolutions(levelsDir))) {

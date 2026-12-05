@@ -1,8 +1,10 @@
 // The checks of a submitted solution, in a fixed order: the cheap ones first, and the replay only
-// for a run shorter than the record, so its cost is bounded by the record's length.
+// for a run that may enter the level's top 10, so its cost is bounded by the 10th's length once
+// the ranking is full (by MAX_MOVES before).
 import { isTrigramAllowed, parseMoves, replay, type Mode } from '@puzzlecave/core';
 import type { LevelEntry } from './levels';
-import type { StoredRecord } from './store';
+import { cutoffOf, rankingFor } from './ranking';
+import type { StoredEntry } from './store';
 
 export type Reason =
   | 'bad-request'
@@ -10,7 +12,8 @@ export type Reason =
   | 'version'
   | 'proven'
   | 'bad-trigram'
-  | 'not-better'
+  // does not enter the level's top 10
+  | 'not-ranked'
   | 'not-won'
   // an unexpected error in the Worker (the router's answer, never checkSubmission's)
   | 'server';
@@ -18,20 +21,26 @@ export type Reason =
 /** The most letters a submission may hold (far above any record), so the replay stays bounded. */
 export const MAX_MOVES = 10_000;
 
+/** The signature of an anonymous entry (accepted besides an allowed trigram). */
+export const ANONYMOUS = '???';
+
 /** The body of POST /submit. */
 export interface Submission {
   level: string;
   mode: Mode;
   /** U/D/L/R letters */
   moves: string;
+  /** a trigram, or ANONYMOUS */
   by: string;
   fp: string;
 }
 
-export type Previous = { moves: number; by: string } | undefined;
+/** The level's first before the submission (by null: the baseline's unknown author). */
+export type Previous = { moves: number; by: string | null } | undefined;
 
 export type CheckResult =
-  { ok: true; moves: number; previous: Previous } | { ok: false; reason: Reason; record?: number };
+  | { ok: true; moves: number; record: boolean; previous: Previous }
+  | { ok: false; reason: Reason; cutoff?: number };
 
 const MOVES_RE = /^[UDLR]+$/;
 
@@ -51,30 +60,31 @@ export function isSubmission(input: unknown): input is Submission {
 }
 
 /**
- * Whether a submission beats the level's record: the lower of the bundled baseline and the stored
- * record (`current`, which counts only on the same layout).
+ * Whether a submission enters the level's top 10 (the baseline and the `stored` entries of the
+ * level's layout), and whether it is a record: strictly below the current first.
  */
 export function checkSubmission(
   input: unknown,
   entry: LevelEntry | undefined,
-  current: StoredRecord | undefined,
+  stored: readonly StoredEntry[],
 ): CheckResult {
   if (!isSubmission(input)) return { ok: false, reason: 'bad-request' };
   if (!entry) return { ok: false, reason: 'unknown-level' };
   if (input.fp !== entry.fp) return { ok: false, reason: 'version' };
   if (entry.proven) return { ok: false, reason: 'proven' };
-  if (!isTrigramAllowed(input.by)) return { ok: false, reason: 'bad-trigram' };
+  if (input.by !== ANONYMOUS && !isTrigramAllowed(input.by))
+    return { ok: false, reason: 'bad-trigram' };
 
-  let previous: Previous =
-    entry.best !== undefined ? { moves: entry.best, by: entry.by ?? '' } : undefined;
-  if (current && current.fp === entry.fp && (!previous || current.moves <= previous.moves))
-    previous = { moves: current.moves, by: current.by };
-  const record = previous?.moves ?? Infinity;
+  const ranking = rankingFor(entry, stored);
+  const cutoff = cutoffOf(ranking);
   // before any replay: a run is never shorter than its letters
-  if (input.moves.length >= record) return { ok: false, reason: 'not-better', record };
+  if (cutoff !== null && input.moves.length >= cutoff)
+    return { ok: false, reason: 'not-ranked', cutoff };
 
   const end = replay(entry.level, parseMoves(input.moves), input.mode);
   if (end.status !== 'won') return { ok: false, reason: 'not-won' };
-  if (end.moves >= record) return { ok: false, reason: 'not-better', record };
-  return { ok: true, moves: end.moves, previous };
+  if (cutoff !== null && end.moves >= cutoff) return { ok: false, reason: 'not-ranked', cutoff };
+  const first = ranking[0];
+  const previous: Previous = first && { moves: first.moves, by: first.by };
+  return { ok: true, moves: end.moves, record: !first || end.moves < first.moves, previous };
 }
