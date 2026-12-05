@@ -1,0 +1,173 @@
+import { expect, test } from 'vitest';
+import { defaultSave, type SaveData, type SavedReplay } from '../save';
+import { mergeSaves, sameCloudContent } from './merge';
+
+const save = (patch: Partial<SaveData> = {}): SaveData => ({ ...defaultSave(), ...patch });
+const rep = (moves: string, savedAt: number): SavedReplay => ({ mode: 'normal', moves, savedAt });
+
+test('levels: completed OR, lowest moves and times, best medals', () => {
+  const local = save({
+    levels: {
+      a: {
+        completed: true,
+        bestMoves: 40,
+        bestTimeMs: 9000,
+        masterBestMoves: 50,
+        masterBestTimeMs: 20000,
+        medals: { moves: 'silver', master: 'master' },
+      },
+    },
+  });
+  const remote = save({
+    levels: {
+      a: {
+        completed: false,
+        bestMoves: 38,
+        bestTimeMs: 9500,
+        masterBestMoves: 52,
+        masterBestTimeMs: 18000,
+        medals: { moves: 'gold', time: 'bronze', master: 'grandMaster' },
+      },
+    },
+  });
+  expect(mergeSaves(local, remote, 'sync').merged.levels.a).toEqual({
+    completed: true,
+    bestMoves: 38,
+    bestTimeMs: 9000,
+    masterBestMoves: 50,
+    masterBestTimeMs: 18000,
+    medals: { moves: 'gold', time: 'bronze', master: 'grandMaster' },
+  });
+});
+
+test('a level on one side only is kept', () => {
+  const l = { completed: true, bestMoves: 3, medals: {} };
+  const r = { completed: true, bestMoves: 9, medals: { moves: 'bronze' as const } };
+  const m = mergeSaves(save({ levels: { a: l } }), save({ levels: { b: r } }), 'sync').merged;
+  expect(m.levels).toEqual({ a: l, b: r });
+});
+
+test('achievements: union, earlier date', () => {
+  const m = mergeSaves(
+    save({ achievements: { x: 10, y: 50 } }),
+    save({ achievements: { y: 30, z: 70 } }),
+    'sync',
+  ).merged;
+  expect(m.achievements).toEqual({ x: 10, y: 30, z: 70 });
+});
+
+test('the settings are always the local ones', () => {
+  const local = save();
+  local.settings.sound = false;
+  const remote = save();
+  expect(mergeSaves(local, remote, 'sync').merged.settings).toEqual(local.settings);
+  expect(mergeSaves(local, remote, 'first').merged.settings).toEqual(local.settings);
+});
+
+test('sync: the latest replay wins', () => {
+  const older = rep('UU', 100);
+  const newer = rep('DD', 200);
+  expect(
+    mergeSaves(save({ replays: { a: older } }), save({ replays: { a: newer } }), 'sync').merged
+      .replays.a,
+  ).toEqual(newer);
+  expect(
+    mergeSaves(save({ replays: { a: newer } }), save({ replays: { a: older } }), 'sync').merged
+      .replays.a,
+  ).toEqual(newer);
+});
+
+test('sync: a newer tombstone deletes, an older one does not', () => {
+  const r = rep('UU', 200);
+  const deleted = mergeSaves(
+    save({ replays: { a: r } }),
+    save({ replayDeletions: { a: 300 } }),
+    'sync',
+  ).merged;
+  expect(deleted.replays.a).toBeUndefined();
+  expect(deleted.replayDeletions.a).toBe(300);
+  const kept = mergeSaves(
+    save({ replays: { a: r } }),
+    save({ replayDeletions: { a: 100 } }),
+    'sync',
+  ).merged;
+  expect(kept.replays.a).toEqual(r);
+  expect(kept.replayDeletions.a).toBeUndefined();
+});
+
+test('first: the remote replay wins a conflict and the local one is reported', () => {
+  const local = rep('UU', 900);
+  const remote = rep('DD', 100);
+  const res = mergeSaves(
+    save({ replays: { 'pc-3': local } }),
+    save({ replays: { 'pc-3': remote } }),
+    'first',
+  );
+  expect(res.merged.replays['pc-3']).toEqual(remote);
+  expect(res.conflicts).toEqual([{ levelId: 'pc-3', local }]);
+  const same = mergeSaves(
+    save({ replays: { 'pc-3': rep('DD', 900) } }),
+    save({ replays: { 'pc-3': rep('DD', 100) } }),
+    'first',
+  );
+  expect(same.conflicts).toEqual([]);
+});
+
+test('first: a local replay with no remote one is kept, no conflict', () => {
+  const local = rep('UU', 5);
+  const res = mergeSaves(save({ replays: { a: local } }), save(), 'first');
+  expect(res.merged.replays.a).toEqual(local);
+  expect(res.conflicts).toEqual([]);
+});
+
+test('sync: a newer remote resetAt replaces everything but the settings', () => {
+  const local = save({
+    levels: { a: { completed: true, bestMoves: 3, medals: {} } },
+    achievements: { x: 1 },
+    replays: { a: rep('U', 900) },
+  });
+  local.settings.sound = false;
+  const remote = save({ resetAt: 500 });
+  const m = mergeSaves(local, remote, 'sync').merged;
+  expect(m).toEqual({ ...remote, settings: local.settings });
+});
+
+test('sync: a newer local resetAt keeps local as it is', () => {
+  const local = save({ resetAt: 800, levels: {} });
+  const remote = save({ levels: { a: { completed: true, medals: {} } }, resetAt: 100 });
+  expect(mergeSaves(local, remote, 'sync').merged).toEqual(local);
+});
+
+test('first: resetAt ignored by the rules, the larger one kept', () => {
+  const l = { completed: true, medals: {} };
+  const m = mergeSaves(save({ resetAt: 10 }), save({ resetAt: 500, levels: {} }), 'first').merged;
+  expect(m.resetAt).toBe(500);
+  const kept = mergeSaves(save({ levels: { a: l } }), save({ resetAt: 500 }), 'first').merged;
+  expect(kept.levels.a).toEqual(l);
+});
+
+test('merging twice changes nothing', () => {
+  const local = save({
+    levels: { a: { completed: true, bestMoves: 40, medals: { moves: 'silver' } } },
+    achievements: { x: 5 },
+    replays: { a: rep('UU', 100), b: rep('LL', 400) },
+    replayDeletions: { c: 50 },
+  });
+  const remote = save({
+    levels: { a: { completed: true, bestMoves: 38, medals: {} } },
+    replays: { a: rep('DD', 200), c: rep('RR', 10) },
+    replayDeletions: { b: 300 },
+  });
+  const m = mergeSaves(local, remote, 'sync').merged;
+  expect(mergeSaves(m, remote, 'sync').merged).toEqual(m);
+  expect(m.replays).toEqual({ a: rep('DD', 200), b: rep('LL', 400) });
+  expect(m.replayDeletions).toEqual({ c: 50 });
+});
+
+test('sameCloudContent ignores the settings only', () => {
+  const a = save({ achievements: { x: 1 } });
+  const b = save({ achievements: { x: 1 } });
+  b.settings.sound = false;
+  expect(sameCloudContent(a, b)).toBe(true);
+  expect(sameCloudContent(a, save())).toBe(false);
+});
