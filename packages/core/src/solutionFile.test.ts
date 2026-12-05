@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
 import { formatMoves, parseMoves } from './replay';
 import {
+  authorLabel,
   carryAuthor,
+  withOptimizedAuthor,
   decodeMoves,
   encodeMoves,
   formatSolution,
@@ -55,9 +57,41 @@ test('a damaged line is refused', () => {
 });
 
 test('the author of a solution file: its "# by" line', () => {
-  expect(solutionAuthor('# optimal (proven)\n# by ABC\nv1:AAAA\n')).toBe('ABC');
+  expect(solutionAuthor('# optimal (proven)\n# by ABC\nv1:AAAA\n')).toEqual({
+    by: 'ABC',
+    optimized: false,
+  });
   expect(solutionAuthor('# optimal (proven)\nv1:AAAA\n')).toBeUndefined();
-  expect(solutionAuthor('# optimal (proven)\r\n# by ABC\r\nv1:AAAA\r\n')).toBe('ABC');
+  expect(solutionAuthor('# optimal (proven)\r\n# by ABC\r\nv1:AAAA\r\n')).toEqual({
+    by: 'ABC',
+    optimized: false,
+  });
+  expect(solutionAuthor('# optimal (proven)\n# by ABC optimized\nv1:AAAA\n')).toEqual({
+    by: 'ABC',
+    optimized: true,
+  });
+});
+
+test('authorLabel: ABC, or ABC+ when optimized', () => {
+  expect(authorLabel({ by: 'ABC', optimized: false })).toBe('ABC');
+  expect(authorLabel({ by: 'ABC', optimized: true })).toBe('ABC+');
+});
+
+test('withOptimizedAuthor: credits an improvement to the previous author, nobody otherwise', () => {
+  const next = formatSolution(parseMoves('RRDD'), '# optimal (proven)');
+  const credited = formatSolution(parseMoves('RRDD'), '# optimal (proven)\n# by ABC optimized');
+  expect(withOptimizedAuthor('# 9 moves\n# by ABC\nv1:AAAA\n', next)).toBe(credited);
+  expect(withOptimizedAuthor('# 9 moves\n# by ABC optimized\nv1:AAAA\n', next)).toBe(credited);
+  expect(withOptimizedAuthor('# 9 moves\nv1:AAAA\n', next)).toBe(next);
+  expect(withOptimizedAuthor(undefined, next)).toBe(next);
+});
+
+test('carryAuthor keeps an "optimized" line as it is', () => {
+  const moves = parseMoves('RRDD');
+  const previous = formatSolution(moves, '# 4 moves\n# by ABC optimized');
+  expect(carryAuthor(previous, formatSolution(moves, '# optimal (proven)'))).toBe(
+    formatSolution(moves, '# optimal (proven)\n# by ABC optimized'),
+  );
 });
 
 test('the author line follows the same moves into a new header, after its first line', () => {

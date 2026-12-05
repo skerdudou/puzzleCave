@@ -20,7 +20,7 @@ const won: Dir[] = [R, R, R, R];
 
 beforeEach(() => {
   state.proven = undefined;
-  state.record = { moves: 6, by: 'PFO' };
+  state.record = { moves: 6, by: 'XYZ' };
 });
 
 test('offered with from/to when the run beats the record', () => {
@@ -50,7 +50,7 @@ test('none without a record', () => {
 });
 
 test('none when equal to the record', () => {
-  state.record = { moves: 4, by: 'PFO' };
+  state.record = { moves: 4, by: 'XYZ' };
   expect(recordOffer('a', 'normal', won, true)).toBeUndefined();
 });
 

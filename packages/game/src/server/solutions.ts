@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseSolution, solutionAuthor } from '@puzzlecave/core';
+import { authorLabel, parseSolution, solutionAuthor } from '@puzzlecave/core';
 
 /** A saved solution: levels/solutions/<id>.sol (not the <id>.prev.sol kept during an optimization). */
 const SOLUTION_FILE = /^([a-z0-9][a-z0-9-]*)\.sol$/;
@@ -45,12 +45,12 @@ export function bestKnownMoves(levelsDir: string): Record<string, number> {
   return out;
 }
 
-/** The `# by` trigram of each saved solution that has one (the release gets it, as `bestBy`). */
+/** The credit label (`ABC`, `ABC+`) of each saved solution that has a `# by` line (the release gets it, as `bestBy`). */
 export function bestAuthors(levelsDir: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [id, text] of Object.entries(readSolutions(levelsDir))) {
-    const by = solutionAuthor(text);
-    if (by) out[id] = by;
+    const author = solutionAuthor(text);
+    if (author) out[id] = authorLabel(author);
   }
   return out;
 }

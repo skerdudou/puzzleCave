@@ -59,7 +59,8 @@ test('best authors: the # by trigram of the saved solutions that have one', () =
   mkdirSync(s, { recursive: true });
   writeFileSync(join(s, 'pc-x.sol'), '# best known — not proven optimal\n# by ABC\nv1:AAAA\n');
   writeFileSync(join(s, 'pc-y.sol'), '# best known — not proven optimal\nv1:AAAA\n');
-  expect(bestAuthors(d)).toEqual({ 'pc-x': 'ABC' });
+  writeFileSync(join(s, 'pc-z.sol'), '# optimal (proven)\n# by DEF optimized\nv1:AAAA\n');
+  expect(bestAuthors(d)).toEqual({ 'pc-x': 'ABC', 'pc-z': 'DEF+' });
 });
 
 test('proven optima: a proven file with a # by line is still found', () => {

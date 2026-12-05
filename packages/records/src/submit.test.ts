@@ -212,14 +212,14 @@ describe('checkSubmission', () => {
       level,
       fp: levelFingerprint(level),
       best: 100,
-      by: 'PFO',
+      by: 'XYZ',
       proven: false,
     };
     const run = { level: 'trap', moves: 'RDRRU', by: 'ABC', fp: trap.fp };
     expect(checkSubmission({ ...run, mode: 'normal' }, trap, undefined)).toEqual({
       ok: true,
       moves: 4,
-      previous: { moves: 100, by: 'PFO' },
+      previous: { moves: 100, by: 'XYZ' },
     });
     expect(checkSubmission({ ...run, mode: 'master' }, trap, undefined)).toEqual({
       ok: false,

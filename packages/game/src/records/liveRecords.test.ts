@@ -8,9 +8,9 @@ import { makeLiveRecords, makeEffectiveRecord } from './liveRecords';
 const fpOf = (id: string) => `fp-${id}`;
 const live = (moves: number, by: string, fp = 'fp-a') => ({ moves, by, at: 1, fp });
 
-test('built-in record only: PFO is the author', () => {
+test('built-in record only: no author', () => {
   const eff = makeEffectiveRecord({ a: 20 }, {}, fpOf, () => ({}));
-  expect(eff('a')).toEqual({ moves: 20, by: 'PFO' });
+  expect(eff('a')).toEqual({ moves: 20, by: undefined });
   expect(eff('zz')).toBeUndefined();
 });
 
@@ -23,12 +23,12 @@ test('a lower live entry wins; a higher one does not', () => {
   const low = makeEffectiveRecord({ a: 20 }, {}, fpOf, () => ({ a: live(18, 'XYZ') }));
   expect(low('a')).toEqual({ moves: 18, by: 'XYZ' });
   const high = makeEffectiveRecord({ a: 20 }, {}, fpOf, () => ({ a: live(25, 'XYZ') }));
-  expect(high('a')).toEqual({ moves: 20, by: 'PFO' });
+  expect(high('a')).toEqual({ moves: 20, by: undefined });
 });
 
 test('a live entry with a wrong fp is ignored', () => {
   const eff = makeEffectiveRecord({ a: 20 }, {}, fpOf, () => ({ a: live(10, 'XYZ', 'old') }));
-  expect(eff('a')).toEqual({ moves: 20, by: 'PFO' });
+  expect(eff('a')).toEqual({ moves: 20, by: undefined });
 });
 
 test('an equal live entry gives the live author', () => {
@@ -112,7 +112,7 @@ test('malformed live entries are dropped: from a cached table and from fetchBest
   const lr = makeLiveRecords(st, 'k');
   expect(Object.keys(lr.table())).toEqual(['f']);
   const eff = makeEffectiveRecord({ a: 20 }, {}, fpOf, lr.table);
-  expect(eff('a')).toEqual({ moves: 20, by: 'PFO' });
+  expect(eff('a')).toEqual({ moves: 20, by: undefined });
   const { fetchBest } = await import('./api');
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => bad }));
   expect(Object.keys((await fetchBest(50))!)).toEqual(['f']);

@@ -9,6 +9,7 @@ import {
   normalizeMoves,
   parseSolution,
   replay,
+  withOptimizedAuthor,
   type Dir,
   type ExactEngine,
   type ImproveResult,
@@ -155,10 +156,12 @@ export function reportImprove(
       const bound = keepSaved
         ? r.lowerBound
         : Math.max(r.lowerBound, savedLowerBound(solutionFile(dir, id)));
-      const text = carryAuthor(
-        existsSync(file) ? readFileSync(file, 'utf8') : undefined,
-        formatSolution(r.moves, solutionHeader(r.proven, bound)),
-      );
+      const old = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+      const next = formatSolution(r.moves, solutionHeader(r.proven, bound));
+      let text = carryAuthor(old, next);
+      // a strictly shorter solution than the credited one: its author gets "optimized"
+      if (text === next && old !== undefined && countMoves(old) > r.moves.length)
+        text = withOptimizedAuthor(old, next);
       const previous = keepSaved ? undefined : savedWinningMoves(dir, level);
       if (!existsSync(file) || readFileSync(file, 'utf8') !== text) {
         mkdirSync(join(dir, 'solutions'), { recursive: true });
@@ -180,6 +183,15 @@ export function reportImprove(
   }
   const summary = `${n} moves${r.proven ? '' : ` (≥ ${r.lowerBound})`}, start ${r.initialLength}`;
   return { ok, lines, outcome: r.proven ? 'proven' : 'best', summary };
+}
+
+/** the number of moves of a solution file's text; -1 when it is damaged (never "longer") */
+function countMoves(text: string): number {
+  try {
+    return parseSolution(text).length;
+  } catch {
+    return -1;
+  }
 }
 
 /** a solution is saved but it is unreadable or does not win */

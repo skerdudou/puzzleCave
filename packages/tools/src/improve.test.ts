@@ -83,10 +83,13 @@ test('improve --apply: solution with its comment, platinumMoves lowered, goldMov
   expect(validateCommand(dir).ok).toBe(true);
 });
 
-test('improve --apply: the # by line goes with a shorter solution, stays with the same moves', () => {
+test('improve --apply: a shorter solution is credited "# by ABC optimized", the same moves keep the line', () => {
   const longer = fixture([level('k', 10)], { k: `# 10 moves\n# by ABC\n${LONG}` });
   improveCommand(longer, ['k'], { ...opts, apply: true });
-  expect(solution(longer)).toBe('# optimal (proven)\nRRRR\n');
+  expect(solution(longer)).toBe('# optimal (proven)\n# by ABC optimized\nRRRR\n');
+  const unsigned = fixture([level('k', 10)], { k: `# 10 moves\n${LONG}` });
+  improveCommand(unsigned, ['k'], { ...opts, apply: true });
+  expect(solution(unsigned)).toBe('# optimal (proven)\nRRRR\n');
   const same = fixture([level('k', 10)], { k: '# 4 moves\n# by ABC\nRRRR\n' });
   improveCommand(same, ['k'], { ...opts, apply: true });
   expect(solution(same)).toBe('# optimal (proven)\n# by ABC\nRRRR\n');

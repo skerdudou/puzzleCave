@@ -203,7 +203,8 @@ Release: `npm run deploy -w @puzzlecave/records` with each release (see "Publish
 
 Bringing a record in: write the solution into `levels/solutions/<id>.sol` with a `# by ABC` line
 (the author's three arcade initials) right after the first header line, then `npm run validate`.
-A built-in solution without that line is signed PFO.
+A solution without that line has no author: nobody is named for it. `# by ABC optimized` (shown as
+ABC+) credits who shortened the solution of ABC; `improve` writes it by itself.
 
 ## Creating levels with Tiled
 

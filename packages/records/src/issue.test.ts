@@ -14,7 +14,7 @@ const record: StoredRecord = {
 
 describe('issueFor', () => {
   it('titles a beaten record with the old count', () => {
-    expect(issueFor(record, { moves: 37, by: 'PFO' }, 'The Cave').title).toBe(
+    expect(issueFor(record, { moves: 37, by: 'XYZ' }, 'The Cave').title).toBe(
       'pc-42: 6 moves by ABC (record was 37)',
     );
   });
@@ -32,14 +32,14 @@ describe('issueFor', () => {
   });
 
   it('gives the level, mode, previous record, date and the solution in both forms', () => {
-    const { body } = issueFor(record, { moves: 37, by: 'PFO' }, 'The Cave');
+    const { body } = issueFor(record, { moves: 37, by: 'XYZ' }, 'The Cave');
     for (const part of [
       'pc-42',
       'The Cave',
       'master',
       '6',
       '37',
-      'PFO',
+      'XYZ',
       '2026-12-05T10:30:00.000Z',
       '```\n# best known — not proven optimal\n# by ABC\nv1:',
       'RRDDLU',

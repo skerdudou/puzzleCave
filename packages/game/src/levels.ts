@@ -44,7 +44,7 @@ export const provenOptimum = (id: string): number | undefined => optima[id];
 export function bestKnownFor(
   id: string,
   rec: LevelRecord | undefined,
-): { moves: number; by: string } | undefined {
+): { moves: number; by?: string } | undefined {
   return rec?.medals.master === 'grandMaster' ? effectiveRecord(id) : undefined;
 }
 

@@ -9,7 +9,8 @@ export const LIVE_KEY = PREVIEW ? 'puzzlecave.preview.records.live' : 'puzzlecav
 
 export interface Effective {
   moves: number;
-  by: string;
+  /** undefined: a built-in solution without a `# by` line */
+  by?: string;
 }
 
 /**
@@ -25,7 +26,7 @@ export function makeEffectiveRecord(
   return (id) => {
     const b = builtIn[id];
     const base: Effective | undefined =
-      b === undefined ? undefined : { moves: b, by: builtInBy[id] ?? 'PFO' };
+      b === undefined ? undefined : { moves: b, by: builtInBy[id] };
     const l = live()[id];
     if (l && l.fp === fpOf(id) && (base === undefined || l.moves <= base.moves))
       return { moves: l.moves, by: l.by };

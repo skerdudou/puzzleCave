@@ -90,12 +90,30 @@ export function formatSolution(moves: readonly Dir[], header?: string): string {
   return `${header ? `${header}\n` : ''}${encodeMoves(moves)}\n`;
 }
 
-/** A `# by ABC` line: the trigram of the player who found the solution. */
-const AUTHOR_LINE = /^# by ([A-Z]{3})[ \t\r]*$/m;
+/** A `# by ABC` line (the trigram of who found the solution), or `# by ABC optimized`. */
+const AUTHOR_LINE = /^# by ([A-Z]{3})( optimized)?[ \t\r]*$/m;
 
-/** The trigram of a solution file's `# by ABC` line, or undefined when it has none. */
-export function solutionAuthor(text: string): string | undefined {
-  return AUTHOR_LINE.exec(text)?.[1];
+/** The credit of a solution file's `# by` line, or undefined when it has none. */
+export function solutionAuthor(text: string): { by: string; optimized: boolean } | undefined {
+  const m = AUTHOR_LINE.exec(text);
+  return m ? { by: m[1]!, optimized: m[2] !== undefined } : undefined;
+}
+
+/** `ABC`, or `ABC+` when somebody shortened the solution of ABC. */
+export function authorLabel(a: { by: string; optimized: boolean }): string {
+  return a.optimized ? `${a.by}+` : a.by;
+}
+
+/**
+ * `next`, a shorter solution than `previous`, credited `# by <by> optimized` when `previous` had
+ * an author (right after the first line, like `carryAuthor`); `next` as it is otherwise.
+ */
+export function withOptimizedAuthor(previous: string | undefined, next: string): string {
+  const author = previous === undefined ? undefined : solutionAuthor(previous);
+  if (!author) return next;
+  const lines = next.split(/\r?\n/);
+  lines.splice(1, 0, `# by ${author.by} optimized`);
+  return lines.join('\n');
 }
 
 /**

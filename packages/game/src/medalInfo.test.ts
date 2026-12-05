@@ -84,9 +84,19 @@ test('grand master line: the best known solution follows it where it beats the l
     expect(thresholdRows(th, true, undefined, { moves: 170, by: 'ABC' })[2]!.tiers[1]!.text).toBe(
       '≤ 196 coups (faisable en 170 par ABC)',
     );
+    expect(thresholdRows(th, true, undefined, { moves: 170 })[2]!.tiers[1]!.text).toBe(
+      '≤ 196 coups (faisable en 170)',
+    );
   } finally {
     setLang('en');
   }
+});
+
+test('grand master line: a record without an author does not name one', () => {
+  const th = resolveThresholds({ goldMoves: 220, platinumMoves: 196, goldTime: 60 });
+  expect(thresholdRows(th, true, undefined, { moves: 170 })[2]!.tiers[1]!.text).toBe(
+    '≤ 196 moves (doable in 170)',
+  );
 });
 
 test('master row in French: the moves word is translated', () => {

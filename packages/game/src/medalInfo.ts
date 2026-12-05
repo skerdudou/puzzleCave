@@ -56,7 +56,7 @@ export function thresholdRows(
   th: Thresholds,
   master = false,
   optimum?: number,
-  bestKnown?: { moves: number; by: string },
+  bestKnown?: { moves: number; by?: string },
 ): ThresholdRow[] {
   const rows: ThresholdRow[] = [];
   if (th.moves) rows.push(row('moves', th.moves, String, optimum));
@@ -72,7 +72,9 @@ export function thresholdRows(
       medal: 'grandMaster',
       text:
         bestKnown !== undefined && bestKnown.moves < gm
-          ? t('grandMasterBeaten', { moves: gm, best: bestKnown.moves, who: bestKnown.by })
+          ? bestKnown.by === undefined
+            ? t('grandMasterBeatenAnon', { moves: gm, best: bestKnown.moves })
+            : t('grandMasterBeaten', { moves: gm, best: bestKnown.moves, who: bestKnown.by })
           : text(gm),
     });
     rows.push({ kind: 'master', tiers });

@@ -8,7 +8,7 @@ export interface LevelEntry {
   fp: string;
   /** the saved solution's moves (bestKnownMoves), the baseline a record must beat */
   best?: number;
-  /** who found the saved solution (its `# by` line, else PFO), set only with `best` */
+  /** who found the saved solution (its `# by` line, as a label: ABC or ABC+), set only with `best` */
   by?: string;
   /** the saved solution is proven optimal: nothing to beat */
   proven: boolean;
@@ -28,9 +28,6 @@ export interface SolutionFacts {
   proven: Record<string, number>;
   solutions: Record<string, string>;
 }
-
-/** The author of a saved solution without a `# by` line. */
-export const DEFAULT_AUTHOR = 'PFO';
 
 /**
  * The proven lower bound in a solution's first header line: its own length for
@@ -60,7 +57,7 @@ export function levelEntries(
     out[level.id] = {
       level,
       fp: levelFingerprint(level),
-      ...(best !== undefined ? { best, by: facts.authors[level.id] ?? DEFAULT_AUTHOR } : {}),
+      ...(best !== undefined ? { best, ...(facts.authors[level.id] ? { by: facts.authors[level.id] } : {}) } : {}),
       proven: facts.proven[level.id] !== undefined,
       ...(lowerBound !== undefined ? { lowerBound } : {}),
     };
