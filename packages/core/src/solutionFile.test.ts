@@ -84,13 +84,34 @@ test('authorLabel: ABC, or ABC+ when optimized', () => {
   expect(authorLabel({ by: 'ABC', optimized: true })).toBe('ABC+');
 });
 
-test('withOptimizedAuthor: credits an improvement to the previous author, nobody otherwise', () => {
+test('solutionAuthor reads the date after the initials', () => {
+  expect(solutionAuthor('# 9 moves\n# by PFO 2026-11-13\nv1:AAAA\n')).toEqual({
+    by: 'PFO',
+    optimized: false,
+    date: '2026-11-13',
+  });
+  expect(solutionAuthor('# 9 moves\r\n# by J.P optimized 2026-11-23\r\nv1:AAAA\r\n')).toEqual({
+    by: 'J.P',
+    optimized: true,
+    date: '2026-11-23',
+  });
+  // a date of another shape makes no author line
+  expect(solutionAuthor('# 9 moves\n# by PFO 13/11/2026\nv1:AAAA\n')).toBeUndefined();
+});
+
+test('withOptimizedAuthor: credits an improvement to the previous author, dated today', () => {
+  const today = new Date(Date.UTC(2026, 11, 6, 15));
   const next = formatSolution(parseMoves('RRDD'), '# optimal (proven)');
-  const credited = formatSolution(parseMoves('RRDD'), '# optimal (proven)\n# by ABC optimized');
-  expect(withOptimizedAuthor('# 9 moves\n# by ABC\nv1:AAAA\n', next)).toBe(credited);
-  expect(withOptimizedAuthor('# 9 moves\n# by ABC optimized\nv1:AAAA\n', next)).toBe(credited);
-  expect(withOptimizedAuthor('# 9 moves\nv1:AAAA\n', next)).toBe(next);
-  expect(withOptimizedAuthor(undefined, next)).toBe(next);
+  const credited = formatSolution(
+    parseMoves('RRDD'),
+    '# optimal (proven)\n# by ABC optimized 2026-12-06',
+  );
+  expect(withOptimizedAuthor('# 9 moves\n# by ABC\nv1:AAAA\n', next, today)).toBe(credited);
+  expect(
+    withOptimizedAuthor('# 9 moves\n# by ABC optimized 2026-01-02\nv1:AAAA\n', next, today),
+  ).toBe(credited);
+  expect(withOptimizedAuthor('# 9 moves\nv1:AAAA\n', next, today)).toBe(next);
+  expect(withOptimizedAuthor(undefined, next, today)).toBe(next);
 });
 
 test('carryAuthor keeps an "optimized" line as it is', () => {
@@ -98,6 +119,14 @@ test('carryAuthor keeps an "optimized" line as it is', () => {
   const previous = formatSolution(moves, '# 4 moves\n# by ABC optimized');
   expect(carryAuthor(previous, formatSolution(moves, '# optimal (proven)'))).toBe(
     formatSolution(moves, '# optimal (proven)\n# by ABC optimized'),
+  );
+});
+
+test('carryAuthor keeps a dated line as it is', () => {
+  const moves = parseMoves('RRDD');
+  const previous = formatSolution(moves, '# 4 moves\n# by ABC optimized 2026-11-14');
+  expect(carryAuthor(previous, formatSolution(moves, '# optimal (proven)'))).toBe(
+    formatSolution(moves, '# optimal (proven)\n# by ABC optimized 2026-11-14'),
   );
 });
 

@@ -91,13 +91,28 @@ export function formatSolution(moves: readonly Dir[], header?: string): string {
   return `${header ? `${header}\n` : ''}${encodeMoves(moves)}\n`;
 }
 
-/** A `# by ABC` line (the initials of who found the solution, `J.P` too), or `# by ABC optimized`. */
-const AUTHOR_LINE = new RegExp(`^# by (${TRIGRAM_SOURCE})( optimized)?[ \\t\\r]*$`, 'm');
+/**
+ * A `# by ABC` line (the initials of who found the solution, `J.P` too), or `# by ABC optimized`,
+ * either followed by the day the solution was found (`# by ABC 2026-11-13`, maybe approximate).
+ */
+const AUTHOR_LINE = new RegExp(
+  `^# by (${TRIGRAM_SOURCE})( optimized)?(?: (\\d{4}-\\d{2}-\\d{2}))?[ \\t\\r]*$`,
+  'm',
+);
+
+/** The credit of a solution file's `# by` line. */
+export interface SolutionAuthor {
+  by: string;
+  optimized: boolean;
+  /** YYYY-MM-DD, the day the solution was found; absent from an undated line */
+  date?: string;
+}
 
 /** The credit of a solution file's `# by` line, or undefined when it has none. */
-export function solutionAuthor(text: string): { by: string; optimized: boolean } | undefined {
+export function solutionAuthor(text: string): SolutionAuthor | undefined {
   const m = AUTHOR_LINE.exec(text);
-  return m ? { by: m[1]!, optimized: m[2] !== undefined } : undefined;
+  if (!m) return undefined;
+  return { by: m[1]!, optimized: m[2] !== undefined, ...(m[3] ? { date: m[3] } : {}) };
 }
 
 /** `ABC`, or `ABC+` when somebody shortened the solution of ABC. */
@@ -106,14 +121,19 @@ export function authorLabel(a: { by: string; optimized: boolean }): string {
 }
 
 /**
- * `next`, a shorter solution than `previous`, credited `# by <by> optimized` when `previous` had
- * an author (right after the first line, like `carryAuthor`); `next` as it is otherwise.
+ * `next`, a shorter solution than `previous`, credited `# by <by> optimized <today>` when
+ * `previous` had an author (right after the first line, like `carryAuthor`); `next` as it is
+ * otherwise. The date is `today`'s UTC day, YYYY-MM-DD.
  */
-export function withOptimizedAuthor(previous: string | undefined, next: string): string {
+export function withOptimizedAuthor(
+  previous: string | undefined,
+  next: string,
+  today: Date = new Date(),
+): string {
   const author = previous === undefined ? undefined : solutionAuthor(previous);
   if (!author) return next;
   const lines = next.split(/\r?\n/);
-  lines.splice(1, 0, `# by ${author.by} optimized`);
+  lines.splice(1, 0, `# by ${author.by} optimized ${today.toISOString().slice(0, 10)}`);
   return lines.join('\n');
 }
 
