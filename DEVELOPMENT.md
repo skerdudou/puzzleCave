@@ -70,7 +70,8 @@ tag at the root.
 
 Deploy the records Worker with each release (it is not part of the Pages workflow): the levels it
 bundles must match the published game, or a run is checked against other rules. A submission
-made in the gap stays pending on the player's side and goes through once both agree.
+made in the gap stays pending on the player's side and goes through once both agree. For additive
+level changes, deploy it from `main` right away (see "Live records" for the rules of thumb).
 
 A manual run deploys the commit `main` is at again: it only changes the site if that commit's
 deployment failed. The `github-pages` environment only accepts `main` and `v*` tags, so a manual
@@ -282,6 +283,21 @@ beside `npm run dev` for the game, which reads `.env.development`. `npm run dev`
 credited archived solutions, from `levels/`, the saved solutions and `solutions/archive/`.
 
 Release: `npm run deploy -w @puzzlecave/records` with each release (see "Publishing").
+
+One Worker and one database serve both the release and the preview of `main` (same origin, same
+default URL). Rules of thumb:
+
+- **Additive changes** (new levels, new chapters, new or better `.sol`, new `# by` lines): deploy
+  the Worker from `main` as soon as they land. The preview can use them at once; the release never
+  sends runs for levels it does not have, and existing levels keep their fingerprint, so nothing
+  conflicts.
+- **Changing an existing level's layout**: deploy the Worker **at the release**, not before.
+  Otherwise the release's runs on that level are refused as another version and stay pending until
+  the release ships. The level's ranking entries are dropped (they belong to the old puzzle).
+- **The preview plays for real**: runs sent from the preview enter the real ranking, and a real
+  record opens a real issue. Sign `Anonymous` when testing, or accept your initials in the ranking.
+- A forgotten deploy breaks nothing: runs on unknown or changed levels stay pending on the player's
+  side until the Worker knows them.
 
 Bringing a record in: write the solution into `levels/solutions/<id>.sol` with a
 `# by ABC YYYY-MM-DD` line (the author's initials, same rules as above, and the day the solution was
