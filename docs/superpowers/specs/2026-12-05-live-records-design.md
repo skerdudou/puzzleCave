@@ -109,7 +109,7 @@ held as a Worker secret (fine-grained, this repo only, Issues: write).
 - Issue title: `pc-42: 35 moves by ABC (record was 37)`
 - Labels: `record`
 - Body: level, mode, moves, previous record and its author, the solution as a `.sol` block
-  (`formatSolution`, `v1:` line) and as letters, the date.
+  (`formatSolution`, `v1:` line) only — no letters form (user's choice, 2026-12-06), the date.
 
 The response is `{ ok: true, moves }`. If creating the issue fails, the record stays in D1: the record
 matters more than the alert. The failure is logged.

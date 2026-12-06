@@ -1,12 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  formatMoves,
-  initialState,
-  parseMoves,
-  parseSolution,
-  step,
-  type Dir,
-} from '@puzzlecave/core';
+import { initialState, parseMoves, parseSolution, step, type Dir } from '@puzzlecave/core';
 import { levels } from './levelsData';
 import { MemoryStore, type NewEntry, type StoredEntry } from './store';
 import { packEntries } from './testing';
@@ -266,7 +259,9 @@ describe('POST /submit', () => {
     expect((await store.list('pc-04'))[0]!.solution).toBe(saved);
     const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     const body = JSON.parse(init.body as string).body as string;
-    expect(body).toContain(`Letters:\n\`\`\`\n${formatMoves(parseMoves(saved)).trimEnd()}\n\`\`\``);
+    // the issue's .sol holds exactly the stored moves, the refused ones left out
+    const sol = /```\n([\s\S]*?)\n```/.exec(body)![1]!;
+    expect(letters(parseSolution(sol))).toBe(saved);
   });
 
   it('enters the ranking at rank 4 without opening an issue', async () => {

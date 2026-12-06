@@ -1,4 +1,4 @@
-import { formatMoves, formatSolution, parseMoves } from '@puzzlecave/core';
+import { formatSolution, parseMoves } from '@puzzlecave/core';
 import type { NewEntry } from './store';
 import { ANONYMOUS, type Previous } from './submit';
 
@@ -43,11 +43,6 @@ export function issueFor(
     `levels/solutions/${r.level}.sol:`,
     '```',
     sol.trimEnd(),
-    '```',
-    '',
-    'Letters:',
-    '```',
-    formatMoves(dirs).trimEnd(),
     '```',
     '',
   ].join('\n');

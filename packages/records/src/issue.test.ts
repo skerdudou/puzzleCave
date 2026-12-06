@@ -31,7 +31,7 @@ describe('issueFor', () => {
     expect(issueFor(record, undefined, 'The Cave', 7).labels).toEqual(['record', 'check-solver']);
   });
 
-  it('gives the level, mode, previous record, date and the solution in both forms', () => {
+  it('gives the level, mode, previous record, date and the solution as a .sol only', () => {
     const { body } = issueFor(record, { moves: 37, by: 'XYZ' }, 'The Cave');
     for (const part of [
       'pc-42',
@@ -42,10 +42,12 @@ describe('issueFor', () => {
       'Previous record: 37 by XYZ',
       '2026-12-05T10:30:00.000Z',
       '```\n# best known — not proven optimal\n# by ABC\nv1:',
-      'RRDDLU',
     ])
       expect(body).toContain(part);
-    expect(body.match(/```/g)?.length).toBe(4);
+    // one fenced block, the .sol: no letters form
+    expect(body.match(/```/g)?.length).toBe(2);
+    expect(body).not.toContain('Letters');
+    expect(body).not.toContain('RRDDLU');
   });
 
   it('names no author for a previous record without one', () => {
