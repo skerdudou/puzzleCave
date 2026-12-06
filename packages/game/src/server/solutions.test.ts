@@ -2,7 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { bestAuthors, bestKnownMoves, provenOptima, readSolutions } from './solutions';
+import {
+  bestAuthors,
+  bestKnownMoves,
+  provenOptima,
+  readArchives,
+  readSolutions,
+} from './solutions';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -13,6 +19,22 @@ const levelsDir = () => {
   dirs.push(d);
   return d;
 };
+
+test('archived solutions: their text by level id, in file name order, .sol files only', () => {
+  const d = levelsDir();
+  expect(readArchives(d)).toEqual({});
+  const a = join(d, 'solutions', 'archive');
+  mkdirSync(join(a, 'pc-02'), { recursive: true });
+  mkdirSync(join(a, 'pc-01'), { recursive: true });
+  writeFileSync(join(a, 'pc-01', '30-b.sol'), '# archived\n# by ABC 2026-11-23\nRR');
+  writeFileSync(join(a, 'pc-01', '12-a.sol'), '# archived\nLL');
+  writeFileSync(join(a, 'pc-01', 'notes.md'), 'x');
+  writeFileSync(join(a, 'pc-02', '5-c.sol'), '# archived\nUU');
+  expect(readArchives(d)).toEqual({
+    'pc-01': ['# archived\nLL', '# archived\n# by ABC 2026-11-23\nRR'],
+    'pc-02': ['# archived\nUU'],
+  });
+});
 
 test('no solutions folder: none', () => {
   expect(readSolutions(levelsDir())).toEqual({});

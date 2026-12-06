@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { authorLabel, parseSolution, solutionAuthor } from '@puzzlecave/core';
 
@@ -13,6 +13,26 @@ export function readSolutions(levelsDir: string): Record<string, string> {
   for (const f of readdirSync(dir).sort()) {
     const m = SOLUTION_FILE.exec(f);
     if (m && !f.endsWith('.prev.sol')) out[m[1]!] = readFileSync(join(dir, f), 'utf8');
+  }
+  return out;
+}
+
+/**
+ * The archived solutions (levels/solutions/archive/<id>/*.sol: other noteworthy routes, checked by
+ * `validate`), as their text by level id, each folder's files in name order.
+ */
+export function readArchives(levelsDir: string): Record<string, string[]> {
+  const root = join(levelsDir, 'solutions', 'archive');
+  if (!existsSync(root)) return {};
+  const out: Record<string, string[]> = {};
+  for (const id of readdirSync(root).sort()) {
+    const dir = join(root, id);
+    if (!statSync(dir).isDirectory()) continue;
+    const texts = readdirSync(dir)
+      .filter((f) => f.endsWith('.sol'))
+      .sort()
+      .map((f) => readFileSync(join(dir, f), 'utf8'));
+    if (texts.length) out[id] = texts;
   }
   return out;
 }
