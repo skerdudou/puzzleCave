@@ -217,7 +217,7 @@ at launch), `GET /board?level=<id>` (the ranking screen), `POST /submit`. The ga
 `VITE_RECORDS_URL` (`packages/game/.env.development`: `http://localhost:8787`; release default
 `https://puzzlecave-records.puzzlecave.workers.dev`; the e2e builds fetch nothing unless the page
 sets the storage flag `puzzlecave.e2e.records` to `1`, as `e2e/records.spec.ts` does, which mocks
-`http://records.test`). Design (revisions 2 to 5 win over the first sections):
+`http://records.test`). Design (revisions 2 to 6 win over the first sections):
 `docs/superpowers/specs/2026-12-05-live-records-design.md`.
 
 The ranking:
@@ -225,17 +225,31 @@ The ranking:
 - Only the chapters with `"ranking": true` in `levels/chapters.json` (hard and expert) have one,
   proven optimal levels included (the first ten to find the optimum). Other levels are refused
   (`no-ranking`).
-- Order: moves, then arrival date (on a tie the first arrival is ahead). A run enters when the
-  ranking has fewer than 10 entries or beats the 10th strictly. Equalling the first enters but opens
-  no issue; there is no protection against copies of public solutions or repeated initials.
-- The baseline, the solution saved in `levels/solutions/<id>.sol`, is an entry (no date, shown `—`).
-  A player entry with the same author and moves is the same solution, listed once.
+- Order: moves, then date (on a tie the first arrival is ahead; an undated row first), then the
+  repository's rows ahead of players' entries. A run enters when the ranking has fewer than 10
+  listed entries or beats the 10th strictly. Equalling the first enters but opens no issue; there
+  is no protection against copies of public solutions or repeated initials.
+- The reference is the solution saved in `levels/solutions/<id>.sol`. It is **listed only when
+  credited** (a `# by` line), with the date of that line (`—` when undated). An uncredited reference
+  (a proven optimum, or one that does not beat the grand master limit) is not listed and takes no
+  place, but it stays the record: only a run strictly below it opens an issue, and the first player
+  equalling it is ranked first. `GET /best`'s `top` is that record (the reference, `by` null when
+  uncredited, or the first listed entry when it equals or beats it); `count` and `cutoff` count the
+  listed entries only.
+- **Archived credited solutions are listed**: each `levels/solutions/archive/<id>/*.sol` with a
+  `# by` line that wins on the current layout (replayed in normal mode by `build:levels`) is a fixed
+  row with its own moves, author and date (today PFO's original 263 on pc-44, optimized into the
+  253 `PFO+`).
+- A player entry with the same author and moves as a listed repository solution is the same
+  solution, listed once (as the player's entry).
 - Entries are kept only for the current layout (fingerprint) and only while in the top 10.
 - Initials: `ABC`, or one separator (`.` or `-`) in the middle or last position (`J.P`, `JP-`), a
-  letter first; a blocklist refuses some. A player who does not sign is `???`, and so is a baseline
-  without a `# by` line.
-- `ABC+` is an optimized solution (see `# by ... optimized` below). It is hidden once a player entry
-  for the current layout equals or beats its moves; a baseline `ABC` stays.
+  letter first; a blocklist refuses some. A player who does not sign is `???`.
+- `ABC+` is an optimized solution (see `# by ... optimized` below). Any repository row shown `ABC+`
+  is hidden once a player entry for the current layout equals or beats its moves; a row `ABC` stays.
+- The game's "doable in N (by ABC)" after the grand master limit shows whenever the record (the
+  built-in one or `/best`'s) beats that limit, **grand master held or not** (the ranking shows the
+  record to everyone anyway).
 
 One-time setup, from `packages/records`:
 
@@ -264,20 +278,24 @@ local database made before the migrations were squashed into `0001_entries.sql`:
 `npm run dev -w @puzzlecave/records` (Worker on http://localhost:8787, local D1 in `.wrangler/`)
 beside `npm run dev` for the game, which reads `.env.development`. `npm run dev` and
 `npm run deploy` first run `build:levels` (`scripts/buildLevels.ts`), which writes the git-ignored
-`src/levels.gen.json`: each level, its fingerprint and its baseline, from `levels/` and the saved
-solutions.
+`src/levels.gen.json`: each level, its fingerprint, its reference (moves, credit, date) and its
+credited archived solutions, from `levels/`, the saved solutions and `solutions/archive/`.
 
 Release: `npm run deploy -w @puzzlecave/records` with each release (see "Publishing").
 
-Bringing a record in: write the solution into `levels/solutions/<id>.sol` with a `# by ABC` line
-(the author's initials, same rules as above) right after the first header line, then
-`npm run validate`. A solution without that line has no author (`???` in the ranking, no name in
-"doable in N"); no author is ever a default. `# by ABC optimized` (shown `ABC+`) credits who
-shortened the solution of ABC. `improve` writes it by itself: the saved solution's `# by ABC` or
-`# by ABC optimized` becomes `# by ABC optimized` when it is shortened (none if there was no
-author). The other writers (`optimal`, gold) keep the line when the moves are the same and drop it
-otherwise; a solution found from scratch has none. Current credits: pc-04 PFO, pc-44 PFO+, pc-13
-and pc-18 SKE+.
+Bringing a record in: write the solution into `levels/solutions/<id>.sol` with a
+`# by ABC YYYY-MM-DD` line (the author's initials, same rules as above, and the day the solution was
+found, which may be approximate; the issue's `.sol` already carries the submission's day) right
+after the first header line, then `npm run validate`. The full form is
+`# by ABC [optimized] [YYYY-MM-DD]`; the ranking shows the date, `—` without one. A solution without
+that line has no author (not listed in the ranking, no name in "doable in N"); no author is ever a
+default. `# by ABC optimized` (shown `ABC+`) credits who shortened the solution of ABC. `improve`
+writes it by itself: the saved solution's `# by ABC …` becomes `# by ABC optimized <today>` when
+it is shortened (none if there was no author). The other writers (`optimal`, gold) keep the line
+as it is when the moves are the same and drop it otherwise; a solution found from scratch has none.
+When a credited solution is replaced, archive it with its `# by` line to keep it in the ranking.
+Current credits: pc-04 PFO (2026-11-13), pc-44 PFO+ (2026-11-23) and its archived PFO 263, pc-13
+and pc-18 SKE+ (2026-11-14).
 
 Cleaning the ranking by hand (a test entry, an unwanted one): list the ids, then delete, from
 `packages/records`:
@@ -437,7 +455,7 @@ Format (`packages/core/src/solutionFile.ts`): `levels/solutions/<id>.sol` (and `
 
 `set` replays the solution (it must win) and refuses one that is not shorter than the saved one without `--force`; it keeps the saved header and does not touch the thresholds. The working files of the tools stay letters: `explore --save` / `--from` (`<id>-<length>.txt`), `times --from` (`<dir>/<id>.txt`). Until 2026-11-24 the files were letters in `<id>.txt`: their history is under those names.
 
-`levels/solutions/archive/<id>/<moves>-<name>.sol` keeps other noteworthy routes of a level, for the record: former best known solutions and solutions found by players, when they follow a genuinely different strategy (other blocks sunk, other doors, another way to the exit). A worse variant of a kept route (the same interactions in another order, or a few more) is not archived; neither is the gold reference, already in `gold/`. The first line says where it comes from and its route (the keys, waters and doors in order). `npm run validate` replays them: each must win in the moves its file name starts with, in a folder named after a level of the pack.
+`levels/solutions/archive/<id>/<moves>-<name>.sol` keeps other noteworthy routes of a level, for the record: former best known solutions and solutions found by players, when they follow a genuinely different strategy (other blocks sunk, other doors, another way to the exit). A worse variant of a kept route (the same interactions in another order, or a few more) is not archived; neither is the gold reference, already in `gold/`. The first line says where it comes from and its route (the keys, waters and doors in order). `npm run validate` replays them: each must win in the moves its file name starts with, in a folder named after a level of the pack. A `# by ABC [optimized] [YYYY-MM-DD]` second line credits it: on a ranked level it is then listed in the live ranking (see "Live records"), as long as it wins on the current layout.
 
 Current solver limits: exact A* search bounded by time (60 s by default, `--timeout <s>`) and by memory (`--max-memory <MB>` per process, computed by default, see below); `--max-states <n>` adds a state limit (none by default). The compact engine stores a macro-state in ~60–110 bytes (typed arrays outside the V8 heap, which it caps itself) and processes one in ~1–6 µs. When memory or the state limit stops it before the deadline, it restarts for the remaining time with partial expansion (slower, but deeper for the same memory) and keeps the best bound. Large levels with many pushable objects exceed these limits and stay without an optimal solution: `improve` (below) then starts from the designer's solution or looks for a non-optimal one. When a limit is hit, `solve` prints a **proven lower bound** (`≥ L moves`: no solution is shorter) and reports an error if the level's platinum limit (`platinumMoves`, else `goldMoves`) is below that bound (unreachable threshold).
 
