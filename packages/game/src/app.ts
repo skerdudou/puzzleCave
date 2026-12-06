@@ -9,6 +9,8 @@ import { refreshLiveRecords } from './records/liveRecords';
 import { flushPending } from './records/pending';
 import { bindSent } from './records/sent';
 import { SaveStore, browserStorage, defaultSave, type SaveData } from './save';
+import { cloud, cloudConfig, initCloud } from './cloud';
+import { confirmCloudConflicts } from './cloudPages';
 import { playSfx } from './sfx';
 
 export const app = {
@@ -42,6 +44,41 @@ export const app = {
     this.checkRecords(true);
     // the live records, in the background: the game never waits for them (nor reports a failure)
     void refreshLiveRecords().then(() => flushPending());
+    this.initCloud();
+  },
+  /** The cloud save (src/cloud), when the build and this device allow it; a first sync if connected. */
+  initCloud(): void {
+    const storage = browserStorage();
+    const config = cloudConfig(
+      {
+        clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID,
+        workerUrl: import.meta.env.VITE_TOKEN_WORKER_URL,
+        e2e: import.meta.env.VITE_E2E === '1',
+      },
+      (navigator as Navigator & { standalone?: boolean }).standalone === true,
+      storage,
+      location.origin,
+    );
+    initCloud(config, {
+      getData: () => this.data,
+      setData: (d) => {
+        // local only: the sync that merged it writes the cloud itself
+        this.data = d;
+        this.store.save(d);
+        this.checkRecords(true);
+      },
+      storage,
+      keys: SAVE_KEYS,
+      ctx: saveContext,
+      confirmConflicts: confirmCloudConflicts,
+    });
+    if (cloud) {
+      const c = cloud;
+      const report = () => setDebug({ cloudStatus: c.status, cloudEmail: c.email });
+      c.onChange(report);
+      report();
+      void c.start();
+    }
   },
   /** a failed save has been shown to the player (once per session: it fails again each time) */
   saveFailShown: false,
@@ -53,6 +90,7 @@ export const app = {
       showNotice(t('saveFailed'), '#ff8080');
     }
     setDebug({ saveFailed: !ok });
+    if (ok) cloud?.changed();
     return ok;
   },
   /** Every chapter is open: the Konami code has been entered (once is enough). */

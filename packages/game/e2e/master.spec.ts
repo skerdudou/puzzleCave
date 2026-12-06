@@ -416,11 +416,14 @@ test('master mode: a slow run within the gold time and the grand master moves is
 test('a save of version 1: a platinum becomes grand master, a master run within gold master', async ({
   page,
 }) => {
+  // the medium chapter's first level (master mode there, like ID's chapter)
+  const PLATINUM_ID = 'pc-34';
   const chapters = JSON.parse(read('chapters.json')) as { levels: string[] }[];
   const levels: Record<string, unknown> = {};
   for (const id of chapters[0]!.levels) levels[id] = { completed: true, medals: { moves: 'gold' } };
-  // the former drowning challenge's platinum, without gold: grand master, master mode open
-  levels['pc-19'] = { completed: true, medals: { moves: 'silver', platinum: true } };
+  // a platinum without gold, on a level of a chapter with master mode (pc-19, the former drowning
+  // challenge, is now in the first chapter, which has none): grand master, master mode open
+  levels[PLATINUM_ID] = { completed: true, medals: { moves: 'silver', platinum: true } };
   // a best master run within gold but above platinumMoves: master
   levels[ID] = {
     completed: true,
@@ -434,7 +437,7 @@ test('a save of version 1: a platinum becomes grand master, a master run within 
   );
   await selectLevel(page);
   expect(await field(page, 'masterMedal')).toBe('master');
-  await goToLevel(page, 'pc-19');
+  await goToLevel(page, PLATINUM_ID);
   expect(await field(page, 'masterMedal')).toBe('grandMaster');
   expect(await field(page, 'master')).toBe('open');
 });

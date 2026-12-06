@@ -52,7 +52,18 @@ fi
 
 rm -rf "$site"
 echo "Release $release at the root"
-build "$release" "$site"
+# the cloud save (DEVELOPMENT.md › Cloud save on Google Drive): in the preview whenever its build
+# variables are set; in the release only once CLOUD_IN_RELEASE is 1 (until Google has verified the
+# app, its sign-in is not offered to every player)
+if [ "${CLOUD_IN_RELEASE:-}" = 1 ]; then
+  build "$release" "$site"
+else
+  build "$release" "$site" VITE_GOOGLE_CLIENT_ID= VITE_TOKEN_WORKER_URL=
+  if [ -n "${VITE_TOKEN_WORKER_URL:-}" ] && grep -rqF "$VITE_TOKEN_WORKER_URL" "$site/assets"; then
+    echo "::error::the release bundles the cloud save while CLOUD_IN_RELEASE is not 1"
+    exit 1
+  fi
+fi
 
 if [ -z "$preview_dir" ]; then
   echo "::warning::The PREVIEW_DIR secret is not set: the release is published alone, without the preview of main (DEVELOPMENT.md › Preview of main)."

@@ -1,9 +1,11 @@
 import Phaser from 'phaser';
 import { KonamiCode } from '../achievements';
 import { app } from '../app';
+import { cloud } from '../cloud';
 import { setDebug } from '../debug';
 import { fullscreenEnv, isFullscreen, offersFullscreen, toggleFullscreen } from '../fullscreen';
-import { t } from '../i18n';
+import { t, type MessageKey } from '../i18n';
+import { showNotice } from '../notice';
 import { canInstall, onInstallChange, promptInstall } from '../install';
 import { isTouchDevice } from '../touch';
 import { onSceneKeyDown } from '../input/sceneKeys';
@@ -76,6 +78,51 @@ export class MenuScene extends Phaser.Scene {
         ).setOrigin(1, 1),
         press: journal,
       });
+    // the cloud save (src/cloud; off unless the build and this device allow it), small, in the
+    // bottom right corner; on the preview, left of the journal's icon
+    const c = cloud;
+    let cloudMenu: MessageKey | null = null;
+    if (c) {
+      const menuKey = (): MessageKey =>
+        c.status === 'off'
+          ? 'menuCloudConnect'
+          : c.status === 'needsClick'
+            ? 'menuCloudReconnect'
+            : 'menuCloudOk';
+      cloudMenu = menuKey();
+      const press =
+        cloudMenu === 'menuCloudConnect'
+          ? () => void c.connect().catch(() => showNotice(t('cloudConnectFailed'), '#ff8080'))
+          : cloudMenu === 'menuCloudReconnect'
+            ? () => void c.reconnect()
+            : options;
+      const journalButton = items.find((i) => i.id === 'journal')?.button;
+      const right = journalButton
+        ? journalButton.getBounds().left - px(12)
+        : this.scale.width - px(12);
+      const rest =
+        cloudMenu === 'menuCloudReconnect'
+          ? COLORS.accent
+          : cloudMenu === 'menuCloudOk'
+            ? COLORS.dim
+            : COLORS.text;
+      const button = makeButton(this, right, this.scale.height - px(12), t(cloudMenu), press, 11)
+        .setOrigin(1, 1)
+        .setColor(rest);
+      // back to its own colour once the pointer leaves (makeButton's goes back to the text's)
+      button.on('pointerout', () => {
+        if (!button.getData('focused')) button.setColor(rest);
+      });
+      items.push({ id: 'cloud', button, press });
+      // drawn again when the button's label changes (not on every sync)
+      const shown = cloudMenu;
+      this.events.once(
+        'shutdown',
+        c.onChange(() => {
+          if (menuKey() !== shown) this.scene.restart();
+        }),
+      );
+    }
     // full screen (a phone's browser tab only, where the page may go full screen: not the
     // installed app, nor an iPhone's Safari), small, in the top right corner (off the menu's
     // column); the menu is drawn again on the resize that follows, with the other label
@@ -137,6 +184,7 @@ export class MenuScene extends Phaser.Scene {
       versionLine: versionLine.text,
       fullscreenOffered: fullscreen,
       installOffered: install,
+      cloudMenu,
     });
   }
 }

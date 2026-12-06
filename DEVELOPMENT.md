@@ -168,6 +168,43 @@ before the menu shows, if the check answers within 2.5 s), and a game left open 
 time it goes to the background or to another menu screen. On the dev server the service worker is disabled
 (`registerSW` does nothing).
 
+### Cloud save on Google Drive
+
+The player's save can follow them on their Google Drive, in its hidden `appDataFolder`
+(docs/superpowers/specs/2026-12-05-drive-cloud-save-design.md). Two pieces outside the game:
+
+- **The Google OAuth client** (Google Cloud project `puzzleCave` › Google Auth Platform): a "Web
+  application" client whose authorised JavaScript origins are `https://skerdudou.github.io` and
+  `http://localhost:5199`; scopes `openid email …/auth/drive.appdata` (Data access). Branding:
+  home page `https://skerdudou.github.io/puzzleCave/`, privacy policy
+  `https://skerdudou.github.io/puzzleCave/privacy.html` (`packages/game/public/privacy.html`), the
+  authorised domain `skerdudou.github.io` verified in Google Search Console. In testing mode
+  (Audience) only the listed test users can connect; publishing the app opens it to everyone
+  after Google's basic verification (the scopes are non-sensitive).
+- **The token Worker** (`packages/token-worker`), on Cloudflare's free plan: it adds the client
+  secret to Google's token calls, so the page never holds it and the sync renews its access
+  without a popup. It stores nothing. To deploy it (wrangler logged in to the Cloudflare account):
+  1. set the client id in `packages/token-worker/wrangler.toml` (`GOOGLE_CLIENT_ID`);
+  2. in **your own terminal** (the secret must not land in a chat or a log), from
+     `packages/token-worker`: `npx wrangler secret put GOOGLE_CLIENT_SECRET`;
+  3. `npm run deploy -w @puzzlecave/token-worker`; it prints the Worker's URL.
+
+The game turns the cloud save on only when both `VITE_GOOGLE_CLIENT_ID` and
+`VITE_TOKEN_WORKER_URL` are set at build time. The Pages workflow reads them from the repository
+variables `GOOGLE_CLIENT_ID` and `TOKEN_WORKER_URL` (Settings › Secrets and variables › Actions ›
+Variables). The preview of `main` gets them whenever they are set; the release only once the
+repository variable `CLOUD_IN_RELEASE` is `1` (set it when Google has verified the app, then
+publish a release: `.github/scripts/build-site.sh` builds the release without them otherwise, and
+fails if the release bundles the Worker's URL anyway). The dev server and the e2e tests run
+without them (the e2e tests turn the cloud on with stand-ins, `e2e/cloud.spec.ts`).
+
+The OAuth consent screen's home page is `packages/game/public/about.html` (a presentation page,
+left out of the PWA's precache), its privacy policy `packages/game/public/privacy.html`; both are
+served by the release, at the root. Publishing the app (Google Auth Platform › Audience) and its
+brand verification (Verification Center) need them online. The domain `skerdudou.github.io` is
+verified in Google Search Console through the file at the root of the user site's repository
+(`skerdudou/skerdudou.github.io`).
+
 ## Live records (Cloudflare Worker)
 
 `packages/records` is a Cloudflare Worker (free plan) that keeps a top 10 of the best solutions of

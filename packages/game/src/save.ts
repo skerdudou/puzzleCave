@@ -59,15 +59,27 @@ export interface Settings {
 export interface SavedReplay {
   mode: Mode;
   moves: string;
+  /** when it was saved (ms since 1970, this device's clock; 0: unknown): the cloud sync's order */
+  savedAt: number;
 }
 export interface SaveData {
-  version: 2;
+  version: 3;
   settings: Settings;
   levels: Record<string, LevelRecord>;
   /** the achievements earned: id → when (ms since 1970) */
   achievements: Record<string, number>;
   /** the replays kept: level id → replay (one per level) */
   replays: Record<string, SavedReplay>;
+  /**
+   * the replays deleted: level id → when (ms since 1970). The cloud sync carries a deletion to the
+   * other devices instead of bringing the replay back from them; saving a replay removes its entry.
+   */
+  replayDeletions: Record<string, number>;
+  /**
+   * when the progress was last replaced wholesale by an Erase or an Import while connected to the
+   * cloud (ms since 1970; 0: never): the other devices take such a save as it is, not merged
+   */
+  resetAt: number;
   /** the player's initials for the records they send (`ABC` or `J.P`, not blocked) */
   trigram?: string;
   /**
@@ -89,22 +101,34 @@ export interface KV {
 
 export const SAVE_KEY = 'puzzlecave.save.v1';
 export const CORRUPT_KEY = 'puzzlecave.save.corrupt';
-/** Where a save lives in the storage, and where an unreadable one is copied. */
+/**
+ * Where a save lives in the storage, where an unreadable one is copied, where the cloud sync keeps
+ * its connection (src/cloud), and the name of the save's file on the player's Google Drive.
+ */
 export interface SaveKeys {
   save: string;
   corrupt: string;
+  cloud: string;
+  driveFile: string;
 }
-export const RELEASE_KEYS: SaveKeys = { save: SAVE_KEY, corrupt: CORRUPT_KEY };
+export const RELEASE_KEYS: SaveKeys = {
+  save: SAVE_KEY,
+  corrupt: CORRUPT_KEY,
+  cloud: 'puzzlecave.cloud.v1',
+  driveFile: 'puzzlecave.save.json',
+};
 /**
  * The keys of the preview of `main` (src/preview.ts, which chooses): the preview shares the
- * release's origin, so keys of its own keep it off the player's real progress.
+ * release's origin, so keys of its own keep it off the player's real progress (on the Drive too).
  */
 export const PREVIEW_KEYS: SaveKeys = {
   save: 'puzzlecave.preview.save.v1',
   corrupt: 'puzzlecave.preview.save.corrupt',
+  cloud: 'puzzlecave.preview.cloud.v1',
+  driveFile: 'puzzlecave.preview.save.json',
 };
 /** The save format written by this version of the game. */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 /** What the migrations may need to know about the game's levels. */
 export interface SaveContext {
@@ -127,7 +151,21 @@ export type Migration = (
 ) => Record<string, unknown>;
 export const MIGRATIONS: Readonly<Record<number, Migration>> = {
   1: masterMedals,
+  2: datedReplays,
 };
+
+/**
+ * Version 2 → 3, for the cloud sync: the replays kept get a date (now: their real one is unknown,
+ * and a later sync orders them by it), no deletion is known yet, the save was never reset.
+ */
+function datedReplays(save: Record<string, unknown>): Record<string, unknown> {
+  const now = Date.now();
+  const replays: Record<string, unknown> = {};
+  if (isRecord(save.replays))
+    for (const [id, r] of Object.entries(save.replays))
+      replays[id] = isRecord(r) ? { ...r, savedAt: now } : r;
+  return { ...save, replays, replayDeletions: {}, resetAt: 0 };
+}
 
 /**
  * Version 1 → 2: master mode's single platinum medal (`medals.platinum: true`) became two,
@@ -211,11 +249,13 @@ export function parseSave(raw: string, ctx: SaveContext = NO_LEVELS): SaveData {
   const obj = migrate(parsed, MIGRATIONS, SAVE_VERSION, ctx);
   if (!isRecord(obj.levels)) throw new Error('format');
   const save: SaveData = {
-    version: 2,
+    version: 3,
     settings: sanitiseSettings(obj.settings),
     levels: refreshTimeMedals(sanitiseLevels(obj.levels), ctx),
-    achievements: sanitiseAchievements(obj.achievements),
+    achievements: sanitiseDates(obj.achievements),
     replays: sanitiseReplays(obj.replays),
+    replayDeletions: sanitiseDates(obj.replayDeletions),
+    resetAt: typeof obj.resetAt === 'number' && Number.isFinite(obj.resetAt) ? obj.resetAt : 0,
   };
   // not initials, or blocked ones: dropped (asked again at the next record)
   if (typeof obj.trigram === 'string' && isTrigramAllowed(obj.trigram)) save.trigram = obj.trigram;
@@ -253,6 +293,15 @@ export const EXPORT_HEADER = 'puzzlecave-save-1';
  */
 export function exportSave(d: SaveData): string {
   return encodeSave(JSON.stringify(d));
+}
+
+/**
+ * The save as its file on the player's Google Drive (src/cloud): the export format without the
+ * settings, which stay on each device.
+ */
+export function exportCloud(d: SaveData): string {
+  const { settings: _settings, ...rest } = d;
+  return encodeSave(JSON.stringify(rest));
 }
 
 /** A save's JSON text in the export format (exportSave; the tests encode older saves with it). */
@@ -308,7 +357,7 @@ function fromBase64(text: string): Uint8Array {
 
 export function defaultSave(): SaveData {
   return {
-    version: 2,
+    version: 3,
     settings: {
       sound: true,
       sfx: true,
@@ -330,6 +379,8 @@ export function defaultSave(): SaveData {
     levels: {},
     achievements: {},
     replays: {},
+    replayDeletions: {},
+    resetAt: 0,
   };
 }
 
@@ -421,8 +472,11 @@ function sanitiseLevels(raw: Record<string, unknown>): Record<string, LevelRecor
   return out;
 }
 
-/** The achievements earned (saves from before them: none); an id the game does not know stays. */
-function sanitiseAchievements(raw: unknown): Record<string, number> {
+/**
+ * An id → date map (the achievements earned, the replays deleted; saves from before them: none);
+ * an id the game does not know stays, a date that is not a count is dropped.
+ */
+function sanitiseDates(raw: unknown): Record<string, number> {
   const out: Record<string, number> = {};
   if (!isRecord(raw)) return out;
   for (const [id, when] of Object.entries(raw)) if (isCount(when)) out[id] = when;
@@ -435,13 +489,13 @@ function sanitiseReplays(raw: unknown): Record<string, SavedReplay> {
   if (!isRecord(raw)) return out;
   for (const [id, r] of Object.entries(raw)) {
     if (!isRecord(r)) continue;
-    const { mode, moves } = r;
+    const { mode, moves, savedAt } = r;
     if (
       (mode === 'normal' || mode === 'master') &&
       typeof moves === 'string' &&
       /^[UDLR]+$/.test(moves)
     )
-      out[id] = { mode, moves };
+      out[id] = { mode, moves, savedAt: isCount(savedAt) ? savedAt : 0 };
   }
   return out;
 }
