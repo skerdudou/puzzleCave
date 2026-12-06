@@ -291,3 +291,22 @@ User's choices:
   (`S.S`, `S-S`…). The arcade entry cycles A–Z then `.` and `-` on the second and third letters only.
 - **Unknown author shown `???`.** A baseline without a `# by` line shows `???`, like an anonymous
   entry, not `—`. The baseline's date still shows `—`.
+
+## Revision 5 (2026-12-06): final review
+
+- **A pending submission refused at launch** (not-ranked, no-ranking, bad-trigram, not-won,
+  bad-request, or another layout) is dropped silently: no message.
+- **Watch replay is a round trip**, like Ranking: going from the result to the replay player and
+  back sends nothing, and the offer shows again on return. Every other way out of the result screen
+  still sends the run once, anonymously (`???`).
+- **No usable live data** for a ranked level (offline, never fetched, or another layout): the offer
+  shows only for a run strictly below the built-in record (as a record). With live data the rule is
+  unchanged (cutoff, then the first).
+- **Initials and sent entries are per player** through the cloud save: the merge keeps the local
+  initials when set (else the Drive's), and the union of the sent entries (deduplicated on level
+  and date, the newest kept). Export and import keep both.
+- An anonymous live first (`???`) is not named in "doable in N".
+- The Worker stores the moves that count (refused moves stripped), bounds the replay by three times
+  the baseline while the ranking has room, and lists a player entry equal to an anonymous baseline
+  once. CORS: the deployed Worker allows only `ALLOWED_ORIGINS`; localhost only through
+  `.dev.vars` (`http://localhost:*`) for wrangler dev.
