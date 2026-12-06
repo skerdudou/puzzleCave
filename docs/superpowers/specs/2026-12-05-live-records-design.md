@@ -275,3 +275,19 @@ levels, and all 17 levels that can still be beaten are in hard and expert.
 - The Ranking button shows only on ranked levels.
 - The "doable in N by ABC" line is unchanged: it still shows only when the record beats the grand
   master limit.
+
+## Revision 4 (2026-12-06): after the second screenshots
+
+User's choices:
+
+- **Sign button.** Its label is always `Sign` (`recordSign`); `recordSignAs` is removed. It always
+  opens the arcade entry, prefilled with the last initials used (already the behaviour).
+- **Optimized entries make way.** An optimized baseline (`ABC+`) stays in the ranking only while no
+  player entry for the current layout equals or beats its moves. Once one does, the `ABC+` entry is
+  no longer listed. A non-optimized baseline (`PFO`, or no author) stays in place.
+- **One separator in the initials.** Besides `[A-Z]{3}`, initials may hold exactly one separator, `.`
+  or `-`, in the **middle or last** position: `J.P`, `J-P`, `JP.`, `JP-`. The first character is
+  always a letter. The blocklist also holds the separated forms of its entries where they make sense
+  (`S.S`, `S-S`…). The arcade entry cycles A–Z then `.` and `-` on the second and third letters only.
+- **Unknown author shown `???`.** A baseline without a `# by` line shows `???`, like an anonymous
+  entry, not `—`. The baseline's date still shows `—`.
