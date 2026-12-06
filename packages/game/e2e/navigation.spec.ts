@@ -97,6 +97,9 @@ test('Back in the browser goes back a screen; from the menu it leaves the game',
   await expect.poll(async () => (await debug(page)).notice).toBe('Press back again to quit');
   expect(await scene(page)).toBe('Menu');
   expect(page.url()).not.toBe('about:blank');
+  // down to the page's own entry: the next Back is the browser's, which also closes an
+  // installed app (nothing before the game: a `go` past the start would do nothing)
+  await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
   // a second one leaves for the page before the game
   await page.goBack({ waitUntil: 'commit' }).catch(() => undefined);
   await expect.poll(() => page.url()).toBe('about:blank');

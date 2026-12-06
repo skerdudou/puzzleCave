@@ -1,12 +1,5 @@
 import { expect, test } from 'vitest';
-import {
-  BackHistory,
-  LEAVE_WINDOW_MS,
-  LeaveGate,
-  RESERVE,
-  backAction,
-  type HistoryLike,
-} from './backButton';
+import { BackHistory, RESERVE, backAction, type HistoryLike } from './backButton';
 
 test('Back leaves the game from the menu, else goes back a screen like Escape', () => {
   expect(backAction('Menu')).toBe('leave');
@@ -16,24 +9,10 @@ test('Back leaves the game from the menu, else goes back a screen like Escape', 
     expect(backAction(s)).toBe('escape');
 });
 
-test('Back on the menu: a second press soon after leaves, a late one warns again', () => {
-  const g = new LeaveGate();
-  expect(g.press(1000)).toBe(false);
-  expect(g.press(1000 + LEAVE_WINDOW_MS)).toBe(true);
-  expect(g.press(10_000)).toBe(false);
-  expect(g.press(10_000 + LEAVE_WINDOW_MS + 1)).toBe(false);
-  expect(g.press(10_000 + LEAVE_WINDOW_MS + 2)).toBe(true);
-});
-
-test('the menu left and back: the next Back warns again', () => {
-  const g = new LeaveGate();
-  expect(g.press(1000)).toBe(false);
-  g.reset();
-  expect(g.press(1500)).toBe(false);
-  expect(g.press(2000)).toBe(true);
-});
-
-/** A browser history: the page before the game (-1), the game's own entry (0) and its pushes. */
+/**
+ * A browser history: the game's own entry (0) and its pushes, nothing before it (an installed
+ * app). Like a browser, a `go` past either end does nothing; the browser's own Back from 0 leaves.
+ */
 class FakeHistory implements HistoryLike {
   entries: unknown[] = [null];
   index = 0;
@@ -50,9 +29,23 @@ class FakeHistory implements HistoryLike {
   }
   go(delta: number): void {
     const to = this.index + delta;
-    if (to < 0) this.left = true;
-    else this.index = to;
+    if (to >= 0 && to < this.entries.length) this.index = to;
   }
+  /** The player's Back: one entry down, or the app closes from the first entry. */
+  back(): boolean {
+    if (this.index === 0) this.left = true;
+    else this.index--;
+    return !this.left;
+  }
+}
+
+/** The player's Back on `scene`, and the popstate of the game's own drop that may follow it. */
+function back(h: FakeHistory, b: BackHistory, scene: string): string {
+  if (!h.back()) return 'left';
+  const at = h.index;
+  const r = b.popped(scene);
+  if (h.index !== at) expect(b.popped(scene)).toBe('landed');
+  return r;
 }
 
 test('Back answers from the reserve: never a push on a Back, the menu warns then leaves', () => {
@@ -60,16 +53,36 @@ test('Back answers from the reserve: never a push on a Back, the menu warns then
   const b = new BackHistory(h);
   b.topUp(); // a tap (a user gesture)
   expect(h.index).toBe(RESERVE);
-  const back = (scene: string, now: number) => (h.go(-1), b.popped(scene, now));
   const pushes = h.pushes;
-  // the bug: in a level, Back to the selection, Back to the menu, Back at once
-  expect(back('Game', 0)).toBe('escape');
-  expect(back('Select', 100)).toBe('escape');
-  expect(back('Menu', 200)).toBe('warn');
+  // in a level, Back to the selection, Back to the menu, Back at once
+  expect(back(h, b, 'Game')).toBe('escape');
+  expect(back(h, b, 'Select')).toBe('escape');
+  expect(back(h, b, 'Menu')).toBe('warn');
   expect(h.left).toBe(false);
-  expect(back('Menu', 300)).toBe('leave');
-  expect(h.left).toBe(true);
+  // the bug: with nothing before the game (an installed app), it only closed once the
+  // reserve was used up
+  expect(back(h, b, 'Menu')).toBe('left');
   expect(h.pushes).toBe(pushes);
+});
+
+test('after the warning, the game is on its own entry: the next Back is the browser’s', () => {
+  const h = new FakeHistory();
+  const b = new BackHistory(h);
+  b.topUp();
+  expect(back(h, b, 'Menu')).toBe('warn');
+  expect(h.index).toBe(0);
+  expect(back(h, b, 'Menu')).toBe('left');
+});
+
+test('a touch after the warning: the reserve is back, and the menu warns again', () => {
+  const h = new FakeHistory();
+  const b = new BackHistory(h);
+  b.topUp();
+  expect(back(h, b, 'Menu')).toBe('warn');
+  b.topUp();
+  expect(h.index).toBe(RESERVE);
+  expect(back(h, b, 'Menu')).toBe('warn');
+  expect(h.left).toBe(false);
 });
 
 test('the reserve is topped up on the next gesture; Forward is not a Back', () => {
@@ -77,22 +90,17 @@ test('the reserve is topped up on the next gesture; Forward is not a Back', () =
   const b = new BackHistory(h);
   b.topUp();
   h.go(-1);
-  expect(b.popped('Select', 0)).toBe('escape');
+  expect(b.popped('Select')).toBe('escape');
   b.topUp();
   expect(h.index).toBe(RESERVE);
   h.go(-2);
-  b.popped('Select', 0);
+  b.popped('Select');
   h.go(1);
-  expect(b.popped('Select', 0)).toBe('forward');
+  expect(b.popped('Select')).toBe('forward');
 });
 
-test('a late second Back on the menu warns again', () => {
+test('before any touch, Back on the menu leaves at once (the game has no entry yet)', () => {
   const h = new FakeHistory();
   const b = new BackHistory(h);
-  b.topUp();
-  h.go(-1);
-  expect(b.popped('Menu', 0)).toBe('warn');
-  h.go(-1);
-  expect(b.popped('Menu', LEAVE_WINDOW_MS + 1)).toBe('warn');
-  expect(h.left).toBe(false);
+  expect(back(h, b, 'Menu')).toBe('left');
 });

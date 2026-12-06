@@ -9,23 +9,6 @@ export function backAction(scene: string | undefined): BackAction {
   return scene === undefined || scene === 'Menu' || scene === 'Boot' ? 'leave' : 'escape';
 }
 
-/** How long after a first Back on the menu a second one leaves the game, ms. */
-export const LEAVE_WINDOW_MS = 2500;
-
-/** Back on the menu: the first press warns, a second one soon after leaves (true). */
-export class LeaveGate {
-  private last = -Infinity;
-  press(now: number): boolean {
-    const leave = now - this.last <= LEAVE_WINDOW_MS;
-    this.last = leave ? -Infinity : now;
-    return leave;
-  }
-  /** The first press is forgotten (the menu was left): the next one warns again. */
-  reset(): void {
-    this.last = -Infinity;
-  }
-}
-
 /**
  * How many history entries the game keeps above the page's own: one per Back it answers in a
  * row without the player touching anything (Game → Select → Menu → the warning is 3; a replay
@@ -42,8 +25,11 @@ export interface HistoryLike {
   go(delta: number): void;
 }
 
-/** What one Back did. */
-export type BackResult = 'escape' | 'warn' | 'leave' | 'forward';
+/**
+ * What one move in the history was: a Back on a screen (`escape`), a Back on the menu (`warn`),
+ * a Forward, or the game's own drop to the page's entry after a warning (`landed`).
+ */
+export type BackResult = 'escape' | 'warn' | 'forward' | 'landed';
 
 /**
  * The game's entries above the page's own, numbered 1 to RESERVE (the page's own entry is 0).
@@ -52,10 +38,16 @@ export type BackResult = 'escape' | 'warn' | 'leave' | 'forward';
  * an entry put back in the popstate of a Back is pushed without a user gesture, and the Back
  * after it then leaves the page at once. So a Back only takes an entry off; the entries are
  * topped up on a key or a touch (`topUp`), which are user gestures.
+ *
+ * A first Back on the menu warns and drops to the page's own entry: the next Back is the
+ * browser's own, which leaves (the page before, or closes an installed app). The game never
+ * goes below its own entry itself: an installed app has nothing below it, and a `go` past the
+ * start of the history does nothing at all (it used to, and Back then emptied the reserve).
  */
 export class BackHistory {
   private depth: number;
-  private readonly gate = new LeaveGate();
+  /** the depth the game's own `go` is taking the browser to (its popstate is no Back) */
+  private landing: number | undefined;
 
   constructor(private readonly h: HistoryLike) {
     this.depth = this.current();
@@ -67,7 +59,10 @@ export class BackHistory {
     return s?.pc === GUARD && typeof s.n === 'number' ? s.n : 0;
   }
 
-  /** Pushes the entries missing up to RESERVE (call it on a user gesture). */
+  /**
+   * Pushes the entries missing up to RESERVE (call it on a user gesture): after a warning, a
+   * touch puts the entries back, and a Back on the menu warns again.
+   */
   topUp(): void {
     this.depth = this.current();
     while (this.depth < RESERVE) {
@@ -76,29 +71,32 @@ export class BackHistory {
     }
   }
 
-  /** Another screen came up: a Back on the menu warns again before leaving. */
-  sceneChanged(): void {
-    this.gate.reset();
-  }
-
-  /** The browser moved in the history (a popstate), on `scene`, at `now` ms. */
-  popped(scene: string | undefined, now: number): BackResult {
+  /** The browser moved in the history (a popstate), on `scene`. */
+  popped(scene: string | undefined): BackResult {
     const was = this.depth;
     this.depth = this.current();
+    if (this.landing !== undefined && this.depth === this.landing) {
+      this.landing = undefined;
+      return 'landed';
+    }
+    this.landing = undefined;
     if (this.depth > was) return 'forward';
     if (backAction(scene) === 'escape') return 'escape';
-    if (!this.gate.press(now)) return 'warn';
-    // the page before the game: past the page's own entry
-    this.h.go(-(this.depth + 1));
-    return 'leave';
+    // the menu: down to the page's own entry, where the next Back is the browser's (leaves)
+    if (this.depth > 0) {
+      this.landing = 0;
+      this.h.go(-this.depth);
+    }
+    return 'warn';
   }
 }
 
 /**
- * Installs it on the page: Back on a screen gives it an Escape, on the menu `warn`s then leaves.
- * The entries are pushed on a key or a touch only, never at load or when a screen opens (which
- * may follow a Back): before the first one, Back leaves the page as usual. `warn` returns what
- * takes its warning away, done as soon as the menu is left (`sceneChanged`, returned).
+ * Installs it on the page: Back on a screen gives it an Escape, on the menu `warn`s, and the
+ * next Back leaves. The entries are pushed on a key or a touch only, never at load or when a
+ * screen opens (which may follow a Back): before the first one, Back leaves the page as usual.
+ * `warn` returns what takes its warning away, done as soon as the menu is left (`sceneChanged`,
+ * returned).
  */
 export function installBackButton(
   topScene: () => string | undefined,
@@ -113,7 +111,7 @@ export function installBackButton(
   // not Escape: it is no user gesture
   window.addEventListener('keydown', (e) => e.key !== 'Escape' && topUp(e), true);
   window.addEventListener('popstate', () => {
-    const r = back.popped(topScene(), performance.now());
+    const r = back.popped(topScene());
     if (r === 'escape')
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape' }));
     else if (r === 'warn') {
@@ -123,7 +121,6 @@ export function installBackButton(
   });
   return {
     sceneChanged: () => {
-      back.sceneChanged();
       unwarn?.();
       unwarn = undefined;
     },
