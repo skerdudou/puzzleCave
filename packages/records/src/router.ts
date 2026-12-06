@@ -1,0 +1,259 @@
+// The records Worker: each level has a top 10 (the players' entries and the repository's saved
+// solution). GET /best gives every level's first and cutoff, GET /board one level's ranking, POST
+// /submit checks a solution, keeps it in D1 when it enters the top 10 and opens a GitHub issue when
+// it is a new record.
+import type { D1Database } from '@cloudflare/workers-types';
+import { normalizeMoves, parseMoves } from '@puzzlecave/core';
+import { issueFor } from './issue';
+import type { LevelEntry } from './levels';
+import { levels } from './levelsData';
+import { cutoffOf, rankedRows, rankingFor } from './ranking';
+import { D1Store, type NewEntry, type RecordStore, type StoredEntry } from './store';
+import { checkSubmission, isSubmission, type Previous, type Reason } from './submit';
+
+export interface Env {
+  DB: D1Database;
+  /** the origins allowed to call the Worker, comma-separated (`http://localhost:*`: any port) */
+  ALLOWED_ORIGINS: string;
+  /** owner/name of the repository receiving the issues */
+  REPO: string;
+  /** a secret: fine-grained token, this repository only, Issues: write */
+  GITHUB_TOKEN: string;
+}
+
+export interface Deps {
+  store?: RecordStore;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Whether `origin` is one of ALLOWED_ORIGINS: an exact origin, or `scheme://host:*`, that origin
+ * on any port (wrangler dev's `.dev.vars`: `http://localhost:*`).
+ */
+function originAllowed(origin: string, allowedOrigins: string): boolean {
+  return allowedOrigins
+    .split(',')
+    .map((o) => o.trim())
+    .some((a) =>
+      a.endsWith(':*')
+        ? origin.startsWith(a.slice(0, -1)) && /^\d+$/.test(origin.slice(a.length - 1))
+        : a === origin,
+    );
+}
+
+function corsHeaders(request: Request, env: Env): Record<string, string> {
+  const origin = request.headers.get('origin');
+  const ok = origin !== null && originAllowed(origin, env.ALLOWED_ORIGINS);
+  return ok ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : { Vary: 'Origin' };
+}
+
+function json(
+  body: unknown,
+  cors: Record<string, string>,
+  extra: Record<string, string> = {},
+  status = 200,
+) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...cors, ...extra },
+  });
+}
+
+/** A bundled level's entry: own keys only ("constructor" or "__proto__" is no level). */
+function levelOf(id: string | null): LevelEntry | undefined {
+  return id !== null && Object.hasOwn(levels, id) ? levels[id] : undefined;
+}
+
+interface Best {
+  top: { moves: number; by: string | null };
+  /** the 10th's moves when the ranking is full (a run must be strictly below it), else null */
+  cutoff: number | null;
+  count: number;
+  fp: string;
+}
+
+/** Every bundled level's first, cutoff and count, the baseline included (none: no entry). */
+async function best(store: RecordStore) {
+  const byLevel = new Map<string, StoredEntry[]>();
+  for (const e of await store.all()) {
+    const list = byLevel.get(e.level);
+    if (list) list.push(e);
+    else byLevel.set(e.level, [e]);
+  }
+  const out: Record<string, Best> = {};
+  for (const [id, entry] of Object.entries(levels)) {
+    if (!entry.ranked) continue;
+    const ranking = rankingFor(entry, byLevel.get(id) ?? []);
+    const top = ranking[0];
+    if (top)
+      out[id] = {
+        top: { moves: top.moves, by: top.by },
+        cutoff: cutoffOf(ranking),
+        count: ranking.length,
+        fp: entry.fp,
+      };
+  }
+  return out;
+}
+
+/** The headers of a GitHub REST call made with the Worker's token. */
+function githubHeaders(env: Env): Record<string, string> {
+  return {
+    Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'puzzlecave-records',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+}
+
+async function openIssue(
+  r: NewEntry,
+  previous: Previous,
+  env: Env,
+  fetchImpl: typeof fetch,
+): Promise<void> {
+  const entry = levels[r.level]!;
+  const issue = issueFor(r, previous, entry.level.name, entry.lowerBound);
+  try {
+    const res = await fetchImpl(`https://api.github.com/repos/${env.REPO}/issues`, {
+      method: 'POST',
+      headers: { ...githubHeaders(env), 'Content-Type': 'application/json' },
+      body: JSON.stringify(issue),
+    });
+    if (!res.ok) throw new Error(`GitHub answered ${res.status}: ${await res.text()}`);
+  } catch (err) {
+    // the record is kept: it matters more than the alert
+    console.error(`issue for ${r.level} (${r.moves} moves by ${r.by}) not created:`, err);
+  }
+}
+
+/** The largest body POST /submit reads (a real one, at most MAX_MOVES letters, is far below). */
+export const MAX_BODY = 16 * 1024;
+
+/** The body's JSON, or undefined when it is too large or not JSON. */
+async function readBody(request: Request): Promise<{ input: unknown } | undefined> {
+  const length = request.headers.get('content-length');
+  if (length !== null && !(Number(length) <= MAX_BODY)) return undefined;
+  const text = await request.text();
+  if (new TextEncoder().encode(text).length > MAX_BODY) return undefined;
+  try {
+    return { input: JSON.parse(text) };
+  } catch {
+    return undefined;
+  }
+}
+
+async function submit(request: Request, env: Env, store: RecordStore, fetchImpl: typeof fetch) {
+  const body = await readBody(request);
+  if (!body) return { ok: false, reason: 'bad-request' } as const;
+  const { input } = body;
+  const s = isSubmission(input) ? input : undefined;
+  const entry = s ? levelOf(s.level) : undefined;
+  const stored = s && entry ? await store.list(s.level) : [];
+  const result = checkSubmission(input, entry, stored);
+  if (!result.ok || !s || !entry) return result;
+  // the moves that count only (a refused one, into a wall, is left out): stored, and the issue's .sol
+  const solution = normalizeMoves(entry.level, parseMoves(s.moves), s.mode)
+    .moves.map((d) => d[0]!.toUpperCase())
+    .join('');
+  const added: NewEntry = {
+    level: s.level,
+    moves: result.moves,
+    mode: s.mode,
+    by: s.by,
+    at: Date.now(),
+    solution,
+    fp: entry.fp,
+  };
+  const id = await store.insert(added);
+  // the ranking as it is now (other entries may have arrived since the read): only its stored
+  // entries stay, which drops the ones pushed out and those of an older layout; an entry inserted
+  // after this read (above the last id read) is left to its own submission
+  const read = await store.list(s.level);
+  const rows = rankedRows(entry, read);
+  const keep = rows.flatMap((r) => (r.id !== undefined ? [r.id] : []));
+  await store.prune(s.level, keep, Math.max(id, ...read.map((e) => e.id)));
+  const rank = rows.find((r) => r.id === id)?.rank;
+  if (rank === undefined) {
+    // pushed out by entries written meanwhile
+    const cutoff = cutoffOf(rows);
+    return { ok: false, reason: 'not-ranked', ...(cutoff !== null ? { cutoff } : {}) } as const;
+  }
+  // a record only when still first: a better or equal run may have been stored meanwhile
+  const record = result.record && rank === 1;
+  if (record) await openIssue(added, result.previous, env, fetchImpl);
+  return { ok: true, moves: result.moves, rank, record, at: added.at } as const;
+}
+
+/**
+ * GET /board?level=<id>: the level's ranking, or the reason it has none (an unknown level, or a
+ * level of a chapter without ranking).
+ */
+async function board(url: URL, store: RecordStore) {
+  const id = url.searchParams.get('level');
+  const entry = levelOf(id);
+  if (!entry || id === null) return { reason: 'unknown-level' } as const;
+  if (!entry.ranked) return { reason: 'no-ranking' } as const;
+  return { entries: rankingFor(entry, await store.list(id)) };
+}
+
+/**
+ * GET /health: whether GitHub accepts the Worker's token for the repo's issues, checked by reading
+ * one issue (nothing is created). The secret cannot be read back, so this is how its deployed value
+ * is checked, and how its expiry shows. The token itself is never given back.
+ */
+async function health(env: Env, fetchImpl: typeof fetch) {
+  if (!env.GITHUB_TOKEN) return { github: 'missing' } as const;
+  try {
+    const res = await fetchImpl(
+      `https://api.github.com/repos/${env.REPO}/issues?per_page=1&state=all`,
+      { method: 'GET', headers: githubHeaders(env) },
+    );
+    if (res.ok) return { github: 'ok' } as const;
+    if (res.status === 401) return { github: 'unauthorized' } as const;
+    // a fine-grained token without access to the repo gets 404 (the repo looks absent) or 403
+    if (res.status === 403 || res.status === 404) return { github: 'forbidden' } as const;
+    return { github: 'error', status: res.status } as const;
+  } catch {
+    return { github: 'error' } as const;
+  }
+}
+
+/** The router; the tests give it a store and a fetch of their own. */
+export async function handle(request: Request, env: Env, deps: Deps = {}): Promise<Response> {
+  const cors = corsHeaders(request, env);
+  if (request.method === 'OPTIONS')
+    return new Response(null, {
+      status: 204,
+      headers: {
+        ...cors,
+        'Access-Control-Allow-Methods': 'GET, POST',
+        'Access-Control-Allow-Headers': 'content-type',
+      },
+    });
+  try {
+    const store = deps.store ?? new D1Store(env.DB);
+    const fetchImpl = deps.fetchImpl ?? ((input, init) => fetch(input, init));
+    const url = new URL(request.url);
+    const { pathname } = url;
+    if (pathname === '/best' && request.method === 'GET')
+      return json(await best(store), cors, { 'Cache-Control': 'public, max-age=300' });
+    if (pathname === '/board' && request.method === 'GET') {
+      const out = await board(url, store);
+      if ('entries' in out) return json(out, cors, { 'Cache-Control': 'public, max-age=60' });
+      return json({ ok: false, reason: out.reason satisfies Reason }, cors, {}, 404);
+    }
+    if (pathname === '/health' && request.method === 'GET')
+      return json(await health(env, fetchImpl), cors, { 'Cache-Control': 'no-store' });
+    if (pathname === '/submit' && request.method === 'POST')
+      return json(await submit(request, env, store, fetchImpl), cors);
+    return new Response('Not found', { status: 404, headers: cors });
+  } catch (err) {
+    // the error only: never the request's headers or the token
+    console.error(`${request.method} ${new URL(request.url).pathname} failed:`, err);
+    return new Response(JSON.stringify({ ok: false, reason: 'server' satisfies Reason }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json', ...cors },
+    });
+  }
+}

@@ -10,7 +10,8 @@ import {
 import { levels } from './levelsData';
 import { MemoryStore, type NewEntry, type StoredEntry } from './store';
 import { packEntries } from './testing';
-import worker, { handle, type Env } from './worker';
+import { handle, type Env } from './router';
+import worker from './worker';
 
 // the levels built in memory (no levels.gen.json needed), pc-04's baseline weakened so that its
 // saved solution beats it
