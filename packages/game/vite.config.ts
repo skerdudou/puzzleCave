@@ -67,13 +67,20 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,png,mp3,woff2}'],
+          // the presentation page (public/about.html, the OAuth consent screen's home page) is
+          // for visitors, not the game: not downloaded with it
+          globIgnores: ['**/about.html', '**/about/**'],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           // the previous version's files are deleted once the new one takes over
           cleanupOutdatedCaches: true,
           // the release never answers a navigation into the preview's folder (published beside
           // it, preview-<secret>/) with its own index.html; the preview's worker, scoped to that
           // folder, needs no such rule (and must serve its own root offline)
-          ...(!preview && { navigateFallbackDenylist: [/\/preview-[^/]+(\/|$)/] }),
+          // nor the presentation page with the game's index.html (it is not precached, above)
+          navigateFallbackDenylist: [
+            /\/about\.html$/,
+            ...(preview ? [] : [/\/preview-[^/]+(\/|$)/]),
+          ],
         },
       }),
     ],

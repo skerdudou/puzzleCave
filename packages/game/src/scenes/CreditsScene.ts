@@ -4,7 +4,7 @@ import { setDebug } from '../debug';
 import { t } from '../i18n';
 import { onSceneKeyDown } from '../input/sceneKeys';
 import { syncMusic } from '../music';
-import { COLORS, HEADER_BAND, headerBand, makeButton, px, textStyle } from '../ui';
+import { COLORS, HEADER_BAND, dpr, headerBand, makeButton, px, textStyle } from '../ui';
 
 /** The credits, one under the other (a key of i18n each). */
 export const CREDITS = [
@@ -36,6 +36,16 @@ export class CreditsScene extends Phaser.Scene {
         .setOrigin(0.5, 0);
       y = c.getBounds().bottom + px(16);
     }
+    // the privacy page (public/privacy.html: what the cloud save keeps, and where), in a new tab
+    const privacy = makeButton(
+      this,
+      cx,
+      y + px(8),
+      t('privacy'),
+      () => window.open('privacy.html', '_blank', 'noopener'),
+      12,
+    ).setOrigin(0.5, 0);
+    y = privacy.getBounds().bottom + px(16);
     const back = () => this.scene.start('Menu');
     headerBand(
       this,
@@ -50,6 +60,11 @@ export class CreditsScene extends Phaser.Scene {
     this.scale.on('resize', onResize);
     this.events.once('shutdown', () => this.scale.off('resize', onResize));
     syncMusic(this, app.data.settings.sound, 'music-menu');
-    setDebug({ scene: 'Credits', creditsBottom: y });
+    const p = privacy.getBounds();
+    setDebug({
+      scene: 'Credits',
+      creditsBottom: y,
+      buttons: { privacy: [p.centerX / dpr(), p.centerY / dpr()] },
+    });
   }
 }

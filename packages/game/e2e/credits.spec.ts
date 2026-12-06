@@ -32,3 +32,19 @@ for (const [w, h] of [
     await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
   });
 }
+
+test('the credits link the privacy page (a new tab)', async ({ page, context }) => {
+  await page.goto('/');
+  await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
+  const [x, y] = (await debug(page)).buttons!.credits!;
+  await page.mouse.click(x, y);
+  await expect.poll(async () => (await debug(page)).scene).toBe('Credits');
+  await expect.poll(async () => (await debug(page)).buttons?.privacy).toBeTruthy();
+  const [px, py] = (await debug(page)).buttons!.privacy!;
+  const opened = context.waitForEvent('page');
+  await page.mouse.click(px, py);
+  const tab = await opened;
+  await tab.waitForLoadState();
+  expect(new URL(tab.url()).pathname).toMatch(/\/privacy\.html$/);
+  await expect(tab.locator('h1').first()).toHaveText(/privacy/i);
+});
