@@ -48,7 +48,9 @@ export default defineConfig(({ mode }) => {
           name,
           short_name: name,
           description: 'Turn-based puzzle game: blocks, keys, doors and water.',
-          display: 'fullscreen',
+          // the phone's status bar (clock, battery) stays, in the theme colour; full screen hid
+          // it, and Android sometimes brought it back blank (white) on returning to the app
+          display: 'standalone',
           orientation: 'any',
           background_color: '#1d1b26',
           theme_color: '#1d1b26',
