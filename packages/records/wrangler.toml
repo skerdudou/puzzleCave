@@ -11,5 +11,5 @@ REPO = "skerdudou/puzzleCave"
 [[d1_databases]]
 binding = "DB"
 database_name = "puzzlecave-records"
-database_id = "REPLACE_ME"
+database_id = "77860e23-6981-4a8b-8bf6-6b8590f400a4"
 migrations_dir = "migrations"

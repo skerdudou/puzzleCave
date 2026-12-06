@@ -240,7 +240,7 @@ The ranking:
 One-time setup, from `packages/records`:
 
 1. `npx wrangler d1 create puzzlecave-records`, then put the `database_id` it prints in
-   `wrangler.toml` (it holds `REPLACE_ME`; binding `DB`).
+   `wrangler.toml` (binding `DB`; done on 2026-12-06, the id is committed).
 2. `npx wrangler d1 migrations apply puzzlecave-records --remote` (`migrations/`: `0001` creates
    the table `entries`).
 3. A fine-grained GitHub token limited to the repository, permission Issues: write, with an
