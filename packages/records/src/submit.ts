@@ -1,6 +1,6 @@
 // The checks of a submitted solution, in a fixed order: the cheap ones first, and the replay only
 // for a run that may enter the level's top 10, so its cost is bounded by the 10th's length once
-// the ranking is full (by MAX_MOVES before).
+// the ranking is full (before: by 3 × the baseline, or MAX_MOVES without one).
 import { isTrigramAllowed, parseMoves, replay, type Mode } from '@puzzlecave/core';
 import type { LevelEntry } from './levels';
 import { cutoffOf, rankingFor } from './ranking';
@@ -21,6 +21,9 @@ export type Reason =
 
 /** The most letters a submission may hold (far above any record), so the replay stays bounded. */
 export const MAX_MOVES = 10_000;
+
+/** The most letters a submission may hold while the ranking has room, given the baseline's moves. */
+export const roomBound = (baseline: number): number => Math.min(MAX_MOVES, 3 * baseline);
 
 /** The signature of an anonymous entry (accepted besides an allowed trigram). */
 export const ANONYMOUS = '???';
@@ -81,6 +84,10 @@ export function checkSubmission(
   // before any replay: a run is never shorter than its letters
   if (cutoff !== null && input.moves.length >= cutoff)
     return { ok: false, reason: 'not-ranked', cutoff };
+  // with room: at most 3 × the baseline (a run that long is no solution worth ranking), so the
+  // replay stays bounded by the level's size rather than by MAX_MOVES
+  if (cutoff === null && entry.best !== undefined && input.moves.length > roomBound(entry.best))
+    return { ok: false, reason: 'not-ranked' };
 
   const end = replay(entry.level, parseMoves(input.moves), input.mode);
   if (end.status !== 'won') return { ok: false, reason: 'not-won' };

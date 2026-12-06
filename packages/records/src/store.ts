@@ -36,7 +36,7 @@ export interface RecordStore {
 
 const COLUMNS = 'level, moves, mode, by, at, solution, fp';
 
-/** The entries in D1 (see migrations/0002_entries.sql). */
+/** The entries in D1 (see migrations/0001_entries.sql). */
 export class D1Store implements RecordStore {
   constructor(private readonly db: D1Database) {}
 

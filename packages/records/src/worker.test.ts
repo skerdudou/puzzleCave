@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseSolution, type Dir } from '@puzzlecave/core';
+import {
+  formatMoves,
+  initialState,
+  parseMoves,
+  parseSolution,
+  step,
+  type Dir,
+} from '@puzzlecave/core';
 import { levels } from './levelsData';
 import { MemoryStore, type NewEntry, type StoredEntry } from './store';
 import { packEntries } from './testing';
@@ -184,6 +191,24 @@ describe('POST /submit', () => {
     expect(issue.title).toBe(`pc-04: ${N} moves by ABC (record was ${N + 10})`);
     expect(issue.body).toContain(`Previous record: ${N + 10} by PFO`);
     expect(issue.labels).toEqual(['record']);
+  });
+
+  it('stores the moves without the refused ones; the issue gives them too', async () => {
+    // a move into a wall at the start: refused (the counter does not move)
+    const start = initialState(pc04.level, 'normal');
+    const refused = (['up', 'down', 'left', 'right'] as const).find(
+      (d) => step(start, d).state.moves === 0,
+    )!;
+    expect(refused).toBeDefined();
+    const store = new MemoryStore();
+    const fetchImpl = github();
+    const padded = `${letters([refused, refused])}${saved}`;
+    const res = await handle(submit({ ...run, moves: padded }), env, { store, fetchImpl });
+    expect(await res.json()).toMatchObject({ ok: true, moves: N, rank: 1, record: true });
+    expect((await store.list('pc-04'))[0]!.solution).toBe(saved);
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(init.body as string).body as string;
+    expect(body).toContain(`Letters:\n\`\`\`\n${formatMoves(parseMoves(saved)).trimEnd()}\n\`\`\``);
   });
 
   it('enters the ranking at rank 4 without opening an issue', async () => {
@@ -442,11 +467,26 @@ describe('CORS', () => {
       store: new MemoryStore(),
     });
 
-  it('echoes an allowed origin, and any localhost port', async () => {
+  it('echoes an allowed origin; localhost only when ALLOWED_ORIGINS lists it', async () => {
     expect((await best(ORIGIN)).headers.get('access-control-allow-origin')).toBe(ORIGIN);
+    // the production settings: no localhost
     expect((await best('http://localhost:5173')).headers.get('access-control-allow-origin')).toBe(
-      'http://localhost:5173',
+      null,
     );
+    const dev = { ...env, ALLOWED_ORIGINS: `${ORIGIN}, http://localhost:*` } as Env;
+    const from = async (origin: string) =>
+      (
+        await handle(new Request('https://records.example/best', { headers: { origin } }), dev, {
+          store: new MemoryStore(),
+        })
+      ).headers.get('access-control-allow-origin');
+    // `:*`: any port of that origin, and nothing else
+    expect(await from('http://localhost:5173')).toBe('http://localhost:5173');
+    expect(await from('http://localhost:5233')).toBe('http://localhost:5233');
+    expect(await from('http://localhost')).toBeNull();
+    expect(await from('https://localhost:5173')).toBeNull();
+    expect(await from('http://localhost:5173.evil.example')).toBeNull();
+    expect(await from(ORIGIN)).toBe(ORIGIN);
   });
 
   it('leaves the header out for another origin', async () => {

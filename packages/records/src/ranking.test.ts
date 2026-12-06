@@ -88,6 +88,16 @@ describe('rankingFor', () => {
     expect(rankingFor(entry, [stored(49, { by: 'PFO' })])).toHaveLength(2);
   });
 
+  it('lists an anonymous entry brought into the repository (no `# by`) once', () => {
+    const { by: _by, ...anonymous } = entry;
+    const same = stored(50, { by: '???', at: 7 });
+    expect(rankingFor(anonymous, [same])).toEqual([
+      { rank: 1, moves: 50, by: '???', at: 7, mode: 'normal' },
+    ]);
+    // a signed entry of the same moves is another solution
+    expect(rankingFor(anonymous, [stored(50, { by: 'ABC' })])).toHaveLength(2);
+  });
+
   it('hides an optimized baseline once a stored entry equals or beats it', () => {
     const optimized: LevelEntry = { ...entry, best: 253, by: 'PFO+' };
     for (const moves of [253, 240]) {

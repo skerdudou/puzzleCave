@@ -87,7 +87,9 @@ describe('checkSubmission', () => {
   });
 
   it('1. MAX_MOVES letters are still a well-formed request', () => {
-    expect(checkSubmission(input({ moves: 'U'.repeat(MAX_MOVES) }), entry, [])).toEqual({
+    // (a level without baseline: no tighter bound)
+    const { best: _b, by: _by, ...bare } = entry;
+    expect(checkSubmission(input({ moves: 'U'.repeat(MAX_MOVES) }), bare, [])).toEqual({
       ok: false,
       reason: 'not-won',
     });
@@ -164,6 +166,27 @@ describe('checkSubmission', () => {
       previous: { moves: best, by: 'PFO' },
     });
     expect(replaySpy).toHaveBeenCalledOnce();
+  });
+
+  it('6. with room, more letters than 3 × the baseline is not-ranked before any replay', () => {
+    const long = 'UD'.repeat(Math.ceil((3 * best + 1) / 2)).slice(0, 3 * best + 1);
+    expect(checkSubmission(input({ moves: long }), entry, [])).toEqual({
+      ok: false,
+      reason: 'not-ranked',
+    });
+    expect(replaySpy).not.toHaveBeenCalled();
+    // 3 × the baseline letters are replayed (and lose here)
+    expect(checkSubmission(input({ moves: long.slice(1) }), entry, [])).toEqual({
+      ok: false,
+      reason: 'not-won',
+    });
+    expect(replaySpy).toHaveBeenCalledOnce();
+    // without a baseline, MAX_MOVES alone bounds it
+    const { best: _b, by: _by, ...bare } = entry;
+    expect(checkSubmission(input({ moves: long }), bare, [])).toEqual({
+      ok: false,
+      reason: 'not-won',
+    });
   });
 
   it('6. entries of another layout do not fill the ranking', () => {

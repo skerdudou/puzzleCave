@@ -10,3 +10,4 @@ playwright-report/
 .oneshot/
 packages/records/src/levels.gen.json
 .wrangler/
+.dev.vars

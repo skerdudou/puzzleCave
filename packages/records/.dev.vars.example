@@ -1,0 +1,8 @@
+# Local settings for `npm run dev -w @puzzlecave/records` (wrangler dev): copy this file to
+# `.dev.vars` (git-ignored), which wrangler dev reads over wrangler.toml's [vars].
+# The deployed Worker allows only wrangler.toml's ALLOWED_ORIGINS (the site): localhost is allowed
+# here only. `http://localhost:*` is that origin on any port (the dev server's 5173, a worktree's
+# `npx vite --port ...`).
+ALLOWED_ORIGINS="https://skerdudou.github.io, http://localhost:*"
+# a record opens a GitHub issue: leave it unset locally (the issue fails, logged; the entry stays)
+# GITHUB_TOKEN="..."

@@ -3,6 +3,7 @@
 // /submit checks a solution, keeps it in D1 when it enters the top 10 and opens a GitHub issue when
 // it is a new record.
 import type { D1Database } from '@cloudflare/workers-types';
+import { normalizeMoves, parseMoves } from '@puzzlecave/core';
 import { issueFor } from './issue';
 import type { LevelEntry } from './levels';
 import { levels } from './levelsData';
@@ -12,7 +13,7 @@ import { checkSubmission, isSubmission, type Previous, type Reason } from './sub
 
 export interface Env {
   DB: D1Database;
-  /** the origins allowed to call the Worker, comma-separated (any http://localhost:<port> too) */
+  /** the origins allowed to call the Worker, comma-separated (`http://localhost:*`: any port) */
   ALLOWED_ORIGINS: string;
   /** owner/name of the repository receiving the issues */
   REPO: string;
@@ -25,12 +26,24 @@ export interface Deps {
   fetchImpl?: typeof fetch;
 }
 
-const LOCALHOST = /^http:\/\/localhost:\d+$/;
+/**
+ * Whether `origin` is one of ALLOWED_ORIGINS: an exact origin, or `scheme://host:*`, that origin
+ * on any port (wrangler dev's `.dev.vars`: `http://localhost:*`).
+ */
+function originAllowed(origin: string, allowedOrigins: string): boolean {
+  return allowedOrigins
+    .split(',')
+    .map((o) => o.trim())
+    .some((a) =>
+      a.endsWith(':*')
+        ? origin.startsWith(a.slice(0, -1)) && /^\d+$/.test(origin.slice(a.length - 1))
+        : a === origin,
+    );
+}
 
 function corsHeaders(request: Request, env: Env): Record<string, string> {
   const origin = request.headers.get('origin');
-  const allowed = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim());
-  const ok = origin !== null && (allowed.includes(origin) || LOCALHOST.test(origin));
+  const ok = origin !== null && originAllowed(origin, env.ALLOWED_ORIGINS);
   return ok ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : { Vary: 'Origin' };
 }
 
@@ -135,13 +148,17 @@ async function submit(request: Request, env: Env, store: RecordStore, fetchImpl:
   const stored = s && entry ? await store.list(s.level) : [];
   const result = checkSubmission(input, entry, stored);
   if (!result.ok || !s || !entry) return result;
+  // the moves that count only (a refused one, into a wall, is left out): stored, and the issue's .sol
+  const solution = normalizeMoves(entry.level, parseMoves(s.moves), s.mode)
+    .moves.map((d) => d[0]!.toUpperCase())
+    .join('');
   const added: NewEntry = {
     level: s.level,
     moves: result.moves,
     mode: s.mode,
     by: s.by,
     at: Date.now(),
-    solution: s.moves,
+    solution,
     fp: entry.fp,
   };
   const id = await store.insert(added);

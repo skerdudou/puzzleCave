@@ -33,12 +33,14 @@ export function rankedRows(entry: LevelEntry, stored: readonly StoredEntry[]): R
     mode,
   }));
   const best = entry.best;
-  // the baseline, unless a player entry is that very solution (same author, same moves); an
-  // optimized one (ABC+) makes way once a player entry equals or beats it
+  // the baseline, unless a player entry is that very solution (same author, same moves; a baseline
+  // without author is an anonymous entry brought in); an optimized one (ABC+) makes way once a
+  // player entry equals or beats it
   const optimized = entry.by?.endsWith('+') ?? false;
+  const author = entry.by ?? '???';
   if (
     best !== undefined &&
-    !current.some((e) => (e.by === entry.by && e.moves === best) || (optimized && e.moves <= best))
+    !current.some((e) => (e.by === author && e.moves === best) || (optimized && e.moves <= best))
   )
     // the saved solutions are played in normal mode
     rows.push({ moves: best, by: entry.by ?? null, at: null, mode: 'normal' });

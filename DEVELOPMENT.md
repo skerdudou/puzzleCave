@@ -240,18 +240,22 @@ One-time setup, from `packages/records`:
 
 1. `npx wrangler d1 create puzzlecave-records`, then put the `database_id` it prints in
    `wrangler.toml` (it holds `REPLACE_ME`; binding `DB`).
-2. `npx wrangler d1 migrations apply puzzlecave-records --remote` (`migrations/`). Migration `0002`
-   replaces the single record per level (`records`) with the top 10 (`entries`): apply it before
-   deploying a Worker that has the ranking (the old table held no data worth keeping).
+2. `npx wrangler d1 migrations apply puzzlecave-records --remote` (`migrations/`: `0001` creates
+   the table `entries`).
 3. A fine-grained GitHub token limited to the repository, permission Issues: write, with an
    expiry (note the date: after it, issues can no longer be opened), then
    `npx wrangler secret put GITHUB_TOKEN`.
 4. The labels `record` and `check-solver` in the repository (Issues › Labels).
 
-`wrangler.toml` holds the other settings: `ALLOWED_ORIGINS` (comma-separated CORS origins, the
-site's) and `REPO` (`owner/name`, where issues are opened).
+`wrangler.toml` holds the other settings: `ALLOWED_ORIGINS` (comma-separated CORS origins: the
+site's only, the deployed Worker refuses any other, localhost included; `scheme://host:*` stands
+for that origin on any port) and `REPO` (`owner/name`, where issues are opened).
 
-Local development: `npx wrangler d1 migrations apply puzzlecave-records --local`, then
+Local development: copy `.dev.vars.example` to `.dev.vars` (git-ignored; wrangler dev reads it over
+`[vars]`: it adds `http://localhost:*` to `ALLOWED_ORIGINS`, so the game's dev server may call the
+local Worker on any port), then `npx wrangler d1 migrations apply puzzlecave-records --local` (a
+local database made before the migrations were squashed into `0001_entries.sql`: delete
+`.wrangler/state` first), then
 `npm run dev -w @puzzlecave/records` (Worker on http://localhost:8787, local D1 in `.wrangler/`)
 beside `npm run dev` for the game, which reads `.env.development`. `npm run dev` and
 `npm run deploy` first run `build:levels` (`scripts/buildLevels.ts`), which writes the git-ignored
