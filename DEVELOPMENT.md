@@ -69,7 +69,7 @@ tag at the root.
     npm run deploy -w @puzzlecave/records   # the records Worker, below
 
 Deploy the records Worker with each release (it is not part of the Pages workflow): the levels it
-bundles must match the published game, or a record is checked against other rules. A submission
+bundles must match the published game, or a run is checked against other rules. A submission
 made in the gap stays pending on the player's side and goes through once both agree.
 
 A manual run deploys the commit `main` is at again: it only changes the site if that commit's
@@ -170,20 +170,42 @@ time it goes to the background or to another menu screen. On the dev server the 
 
 ## Live records (Cloudflare Worker)
 
-`packages/records` is a Cloudflare Worker (free plan) that keeps the best known solution of each
-level in a D1 database and receives solutions from players. It replays a submitted solution
-against the level; when it beats the record it stores it and opens a GitHub issue (label
-`record`, plus `check-solver` when the solution is shorter than the proven lower bound) for the
-designer to bring it into the repository. The game reads the records at launch from
+`packages/records` is a Cloudflare Worker (free plan) that keeps a top 10 of the best solutions of
+each ranked level in a D1 database (table `entries`) and receives solutions from players. It
+replays a submitted solution against the level; when it enters the top 10 it stores it, and when it
+is strictly better than the first place it also opens a GitHub issue (label `record`, plus
+`check-solver` when the solution is shorter than the proven lower bound) for the designer to bring
+it into the repository. Routes: `GET /best` (first place and cutoff of each level, read by the game
+at launch), `GET /board?level=<id>` (the ranking screen), `POST /submit`. The game reads them from
 `VITE_RECORDS_URL` (`packages/game/.env.development`: `http://localhost:8787`; release default
 `https://puzzlecave-records.puzzlecave.workers.dev`; the e2e tests mock `http://records.test`).
-Design: `docs/superpowers/specs/2026-12-05-live-records-design.md`.
+Design (revisions 2 to 4 win over the first sections):
+`docs/superpowers/specs/2026-12-05-live-records-design.md`.
+
+The ranking:
+
+- Only the chapters with `"ranking": true` in `levels/chapters.json` (hard and expert) have one,
+  proven optimal levels included (the first ten to find the optimum). Other levels are refused
+  (`no-ranking`).
+- Order: moves, then arrival date (on a tie the first arrival is ahead). A run enters when the
+  ranking has fewer than 10 entries or beats the 10th strictly. Equalling the first enters but opens
+  no issue; there is no protection against copies of public solutions or repeated initials.
+- The baseline, the solution saved in `levels/solutions/<id>.sol`, is an entry (no date, shown `—`).
+  A player entry with the same author and moves is the same solution, listed once.
+- Entries are kept only for the current layout (fingerprint) and only while in the top 10.
+- Initials: `ABC`, or one separator (`.` or `-`) in the middle or last position (`J.P`, `JP-`), a
+  letter first; a blocklist refuses some. A player who does not sign is `???`, and so is a baseline
+  without a `# by` line.
+- `ABC+` is an optimized solution (see `# by ... optimized` below). It is hidden once a player entry
+  for the current layout equals or beats its moves; a baseline `ABC` stays.
 
 One-time setup, from `packages/records`:
 
 1. `npx wrangler d1 create puzzlecave-records`, then put the `database_id` it prints in
    `wrangler.toml` (it holds `REPLACE_ME`; binding `DB`).
-2. `npx wrangler d1 migrations apply puzzlecave-records --remote` (`migrations/`).
+2. `npx wrangler d1 migrations apply puzzlecave-records --remote` (`migrations/`). Migration `0002`
+   replaces the single record per level (`records`) with the top 10 (`entries`): apply it before
+   deploying a Worker that has the ranking (the old table held no data worth keeping).
 3. A fine-grained GitHub token limited to the repository, permission Issues: write, with an
    expiry (note the date: after it, issues can no longer be opened), then
    `npx wrangler secret put GITHUB_TOKEN`.
@@ -196,16 +218,28 @@ Local development: `npx wrangler d1 migrations apply puzzlecave-records --local`
 `npm run dev -w @puzzlecave/records` (Worker on http://localhost:8787, local D1 in `.wrangler/`)
 beside `npm run dev` for the game, which reads `.env.development`. `npm run dev` and
 `npm run deploy` first run `build:levels` (`scripts/buildLevels.ts`), which writes the git-ignored
-`src/levels.gen.json`: each level, its fingerprint and its baseline record, from `levels/` and
-the saved solutions.
+`src/levels.gen.json`: each level, its fingerprint and its baseline, from `levels/` and the saved
+solutions.
 
 Release: `npm run deploy -w @puzzlecave/records` with each release (see "Publishing").
 
 Bringing a record in: write the solution into `levels/solutions/<id>.sol` with a `# by ABC` line
-(the author's arcade initials: `ABC`, or `J.P`, `JP-` with one separator) right after the first
-header line, then `npm run validate`.
-A solution without that line has no author: nobody is named for it. `# by ABC optimized` (shown as
-ABC+) credits who shortened the solution of ABC; `improve` writes it by itself.
+(the author's initials, same rules as above) right after the first header line, then
+`npm run validate`. A solution without that line has no author (`???` in the ranking, no name in
+"doable in N"); no author is ever a default. `# by ABC optimized` (shown `ABC+`) credits who
+shortened the solution of ABC. `improve` writes it by itself: the saved solution's `# by ABC` or
+`# by ABC optimized` becomes `# by ABC optimized` when it is shortened (none if there was no
+author). The other writers (`optimal`, gold) keep the line when the moves are the same and drop it
+otherwise; a solution found from scratch has none. Current credits: pc-04 PFO, pc-44 PFO+, pc-13
+and pc-18 SKE+.
+
+Cleaning the ranking by hand (a test entry, an unwanted one): list the ids, then delete, from
+`packages/records`:
+
+    npx wrangler d1 execute puzzlecave-records --remote --command "SELECT id, level, moves, by, at FROM entries ORDER BY level, moves, at"
+    npx wrangler d1 execute puzzlecave-records --remote --command "DELETE FROM entries WHERE id = N"
+
+(without `--remote`, the local database). The ranking then fills from the next arrivals.
 
 ## Creating levels with Tiled
 
