@@ -75,6 +75,17 @@ const CAMERA = [
   '####...####....',
   '###########....',
 ];
+/** The Ranking button's podium ('#'), where its word does not fit: first, second, third. */
+const PODIUM = [
+  '....#####....',
+  '....##.##....',
+  '###.##.##....',
+  '###.#####.###',
+  '###.#####.###',
+  '###.#####.###',
+  '###.#####.###',
+  '#############',
+];
 /** The camera's width without the "+" (its small copy on a level's tile). */
 const CAMERA_W = 11;
 
@@ -527,7 +538,16 @@ export class SelectScene extends Phaser.Scene {
         row.push(this.button(0, y, t('master'), () => this.play('master'), 14));
       camera = this.cameraButton(y);
       row.push(camera);
-      if (ranked) row.push((ranking = rankingButton(y)));
+      const total = () =>
+        row.reduce((sum, b) => sum + b.width, 0) + px(6) * Math.max(0, row.length - 1);
+      if (ranked) {
+        row.push((ranking = rankingButton(y)));
+        // too wide for the column with its word (a narrow phone, a long translation): a podium
+        if (total() > infoW - px(16)) {
+          ranking.destroy();
+          row[row.length - 1] = ranking = this.rankingIconButton(y);
+        }
+      }
       const widths = row.reduce((sum, b) => sum + b.width, 0);
       const gap = Math.min(px(32), Math.max(px(6), (infoW - px(16) - widths) / (row.length - 1)));
       let x = icx - (widths + gap * (row.length - 1)) / 2;
@@ -538,6 +558,8 @@ export class SelectScene extends Phaser.Scene {
       playButton = row[0]!;
     }
     camera.emit('placed');
+    ranking?.emit('placed');
+    setDebug({ rankingIcon: ranking?.name === 'rankingIcon' });
     // for the e2e tests: the Play and camera buttons' centres, CSS px
     const centre = (b: Phaser.GameObjects.Text | undefined) => {
       const r = b?.getBounds();
@@ -568,34 +590,69 @@ export class SelectScene extends Phaser.Scene {
    */
   private cameraButton(y: number): Phaser.GameObjects.Text {
     const saved = !!getReplay(this.currentId());
-    const b = this.button(0, y, ' ', () => this.openSavedReplay(), 16).setName('camera');
+    return this.iconButton(
+      y,
+      'camera',
+      () => this.openSavedReplay(),
+      CAMERA,
+      (ch) => ch === '#' || (!saved && ch === '+'),
+      saved ? COLORS.accent : COLORS.dim,
+      saved ? COLORS.accent : COLORS.text,
+    );
+  }
+
+  /** The Ranking button as a podium, where its word does not fit: the camera's size. */
+  private rankingIconButton(y: number): Phaser.GameObjects.Text {
+    return this.iconButton(
+      y,
+      'rankingIcon',
+      () => this.openRanking(),
+      PODIUM,
+      (ch) => ch === '#',
+      COLORS.text,
+      COLORS.accent,
+    );
+  }
+
+  /**
+   * A button showing pixel art (`lit` cells), centred on its '#' cells; as wide as the camera's
+   * grid whatever the art. Drawn once its row has placed it ('placed').
+   */
+  private iconButton(
+    y: number,
+    name: string,
+    onPress: () => void,
+    art: readonly string[],
+    lit: (ch: string) => boolean,
+    color: string,
+    hover: string,
+  ): Phaser.GameObjects.Text {
+    const b = this.button(0, y, ' ', onPress, 16).setName(name);
     const cell = Math.max(1, Math.round(px(2)));
     const iconW = CAMERA[0]!.length * cell;
     const extra = Math.max(0, Math.ceil((iconW + px(16) - b.width) / 2));
     const p = b.padding;
     b.setPadding(p.left! + extra, p.top!, p.right! + extra, p.bottom!);
     const g = this.add.graphics();
-    // the camera centred, with a saved replay or not; the "+" (no replay) beside it on the right,
-    // in the room the button keeps for it (its width is the whole grid's)
-    const cols = CAMERA.flatMap((line) => [...line].flatMap((ch, c) => (ch === '#' ? [c] : [])));
+    // the '#' cells centred (the camera, with a saved replay or not); the camera's "+" (no replay)
+    // beside it on the right, in the room the button keeps for it (its width is the whole grid's)
+    const cols = art.flatMap((line) => [...line].flatMap((ch, c) => (ch === '#' ? [c] : [])));
     const first = Math.min(...cols);
     const drawnW = (Math.max(...cols) - first + 1) * cell;
     const paint = (color: string) => {
       const r = b.getBounds();
       const gx = Math.round(r.x + (r.width - drawnW) / 2) - first * cell;
-      const gy = Math.round(r.y + (r.height - CAMERA.length * cell) / 2);
+      const gy = Math.round(r.y + (r.height - art.length * cell) / 2);
       // over the button (in the band at the top on a low screen: over the band too)
       g.setDepth(b.depth + 1).setScrollFactor(b.scrollFactorX, b.scrollFactorY);
       g.clear().fillStyle(hex(color), 1);
-      CAMERA.forEach((line, row) => {
+      art.forEach((line, row) => {
         for (let c = 0; c < line.length; c++)
-          if (line[c] === '#' || (!saved && line[c] === '+'))
-            g.fillRect(gx + c * cell, gy + row * cell, cell, cell);
+          if (lit(line[c]!)) g.fillRect(gx + c * cell, gy + row * cell, cell, cell);
       });
     };
-    const color = saved ? COLORS.accent : COLORS.dim;
-    // lit under the pointer as a word is (the coloured one already is)
-    b.on('pointerover', () => paint(saved ? COLORS.accent : COLORS.text));
+    // lit under the pointer as a word is
+    b.on('pointerover', () => paint(hover));
     b.on('pointerout', () => paint(color));
     b.on('placed', () => paint(color));
     b.once(Phaser.GameObjects.Events.DESTROY, () => g.destroy());
