@@ -24,12 +24,14 @@ export function issueFor(
   const dirs = parseMoves(r.solution);
   // the header of packages/tools' solutionHeader (not imported: the Worker bundles core only), so
   // the committed file keeps the level's proven lower bound; `# by` comes right after it (none for
-  // an anonymous record: the saved solution then has no author)
+  // an anonymous record: the saved solution then has no author), dated with the submission's
+  // UTC day, the date the ranking shows for the saved solution
   const header =
     lowerBound !== undefined
       ? `# best known — not proven optimal (proven lower bound ≥ ${lowerBound})`
       : '# best known — not proven optimal';
-  const sol = formatSolution(dirs, anonymous ? header : `${header}\n# by ${r.by}`);
+  const day = new Date(r.at).toISOString().slice(0, 10);
+  const sol = formatSolution(dirs, anonymous ? header : `${header}\n# by ${r.by} ${day}`);
   const before = previous
     ? `${previous.moves}${previous.by !== null ? ` by ${previous.by}` : ''}`
     : 'none';

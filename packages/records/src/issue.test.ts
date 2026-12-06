@@ -41,7 +41,8 @@ describe('issueFor', () => {
       '37',
       'Previous record: 37 by XYZ',
       '2026-12-05T10:30:00.000Z',
-      '```\n# best known — not proven optimal\n# by ABC\nv1:',
+      // the submission's day: the ranking's date of the saved solution
+      '```\n# best known — not proven optimal\n# by ABC 2026-12-05\nv1:',
     ])
       expect(body).toContain(part);
     // one fenced block, the .sol: no letters form
@@ -66,7 +67,7 @@ describe('issueFor', () => {
   it("writes the .sol header in the tools' format, keeping a known lower bound", () => {
     const { body } = issueFor(record, undefined, 'The Cave', 5);
     expect(body).toContain(
-      '```\n# best known — not proven optimal (proven lower bound ≥ 5)\n# by ABC\nv1:',
+      '```\n# best known — not proven optimal (proven lower bound ≥ 5)\n# by ABC 2026-12-05\nv1:',
     );
   });
 });
