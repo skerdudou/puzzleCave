@@ -187,8 +187,18 @@ The player's save can follow them on their Google Drive, in its hidden `appDataF
 The game turns the cloud save on only when both `VITE_GOOGLE_CLIENT_ID` and
 `VITE_TOKEN_WORKER_URL` are set at build time. The Pages workflow reads them from the repository
 variables `GOOGLE_CLIENT_ID` and `TOKEN_WORKER_URL` (Settings › Secrets and variables › Actions ›
-Variables). The dev server and the e2e tests run without them (the e2e tests turn the cloud on
-with stand-ins, `e2e/cloud.spec.ts`).
+Variables). The preview of `main` gets them whenever they are set; the release only once the
+repository variable `CLOUD_IN_RELEASE` is `1` (set it when Google has verified the app, then
+publish a release: `.github/scripts/build-site.sh` builds the release without them otherwise, and
+fails if the release bundles the Worker's URL anyway). The dev server and the e2e tests run
+without them (the e2e tests turn the cloud on with stand-ins, `e2e/cloud.spec.ts`).
+
+The OAuth consent screen's home page is `packages/game/public/about.html` (a presentation page,
+left out of the PWA's precache), its privacy policy `packages/game/public/privacy.html`; both are
+served by the release, at the root. Publishing the app (Google Auth Platform › Audience) and its
+brand verification (Verification Center) need them online. The domain `skerdudou.github.io` is
+verified in Google Search Console through the file at the root of the user site's repository
+(`skerdudou/skerdudou.github.io`).
 
 ## Creating levels with Tiled
 
