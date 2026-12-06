@@ -70,6 +70,13 @@ test('the author of a solution file: its "# by" line', () => {
     by: 'ABC',
     optimized: true,
   });
+  // initials with a separator, as the game accepts them
+  expect(solutionAuthor('# 9 moves\n# by J.P optimized\nv1:AAAA\n')).toEqual({
+    by: 'J.P',
+    optimized: true,
+  });
+  expect(solutionAuthor('# 9 moves\n# by JP-\nv1:AAAA\n')?.by).toBe('JP-');
+  expect(solutionAuthor('# 9 moves\n# by .JP\nv1:AAAA\n')).toBeUndefined();
 });
 
 test('authorLabel: ABC, or ABC+ when optimized', () => {

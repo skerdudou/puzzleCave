@@ -68,7 +68,7 @@ export interface SaveData {
   achievements: Record<string, number>;
   /** the replays kept: level id → replay (one per level) */
   replays: Record<string, SavedReplay>;
-  /** the player's initials for the records they send (three letters, not a blocked trigram) */
+  /** the player's initials for the records they send (`ABC` or `J.P`, not blocked) */
   trigram?: string;
   /**
    * the player's accepted ranking entries (level, and the entry's date as the Worker stored it),
@@ -217,7 +217,7 @@ export function parseSave(raw: string, ctx: SaveContext = NO_LEVELS): SaveData {
     achievements: sanitiseAchievements(obj.achievements),
     replays: sanitiseReplays(obj.replays),
   };
-  // not three capital letters, or a blocked trigram: dropped (asked again at the next record)
+  // not initials, or blocked ones: dropped (asked again at the next record)
   if (typeof obj.trigram === 'string' && isTrigramAllowed(obj.trigram)) save.trigram = obj.trigram;
   const sent = sanitiseSent(obj.sent);
   if (sent.length > 0) save.sent = sent;

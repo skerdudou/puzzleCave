@@ -176,7 +176,7 @@ against the level; when it beats the record it stores it and opens a GitHub issu
 `record`, plus `check-solver` when the solution is shorter than the proven lower bound) for the
 designer to bring it into the repository. The game reads the records at launch from
 `VITE_RECORDS_URL` (`packages/game/.env.development`: `http://localhost:8787`; release default
-`https://puzzlecave-records.cf-mail-test.workers.dev`; the e2e tests mock `http://records.test`).
+`https://puzzlecave-records.puzzlecave.workers.dev`; the e2e tests mock `http://records.test`).
 Design: `docs/superpowers/specs/2026-12-05-live-records-design.md`.
 
 One-time setup, from `packages/records`:
@@ -202,7 +202,8 @@ the saved solutions.
 Release: `npm run deploy -w @puzzlecave/records` with each release (see "Publishing").
 
 Bringing a record in: write the solution into `levels/solutions/<id>.sol` with a `# by ABC` line
-(the author's three arcade initials) right after the first header line, then `npm run validate`.
+(the author's arcade initials: `ABC`, or `J.P`, `JP-` with one separator) right after the first
+header line, then `npm run validate`.
 A solution without that line has no author: nobody is named for it. `# by ABC optimized` (shown as
 ABC+) credits who shortened the solution of ABC; `improve` writes it by itself.
 

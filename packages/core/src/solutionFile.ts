@@ -5,6 +5,7 @@
 // repository cannot be pasted as is into the game's replay import (which reads letters only). It
 // is no secret (the decoder is here): `npm run solution -- show <id>` prints the letters.
 import { formatMoves, parseMoves } from './replay';
+import { TRIGRAM_SOURCE } from './trigram';
 import type { Dir } from './types';
 
 /** The extension of the solution files. */
@@ -90,8 +91,8 @@ export function formatSolution(moves: readonly Dir[], header?: string): string {
   return `${header ? `${header}\n` : ''}${encodeMoves(moves)}\n`;
 }
 
-/** A `# by ABC` line (the trigram of who found the solution), or `# by ABC optimized`. */
-const AUTHOR_LINE = /^# by ([A-Z]{3})( optimized)?[ \t\r]*$/m;
+/** A `# by ABC` line (the initials of who found the solution, `J.P` too), or `# by ABC optimized`. */
+const AUTHOR_LINE = new RegExp(`^# by (${TRIGRAM_SOURCE})( optimized)?[ \\t\\r]*$`, 'm');
 
 /** The credit of a solution file's `# by` line, or undefined when it has none. */
 export function solutionAuthor(text: string): { by: string; optimized: boolean } | undefined {

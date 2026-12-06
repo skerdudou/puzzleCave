@@ -146,9 +146,7 @@ export class RecordOffer {
       })
       .setOrigin(0.5, 0)
       .setDepth(DEPTH);
-    const saved = app.data.trigram;
-    const signLabel = saved ? t('recordSignAs', { by: saved }) : t('recordSign');
-    const sign = makeButton(s, 0, 0, signLabel, () => this.showTrigram(), 14).setDepth(DEPTH);
+    const sign = makeButton(s, 0, 0, t('recordSign'), () => this.showTrigram(), 14).setDepth(DEPTH);
     const anonymous = makeButton(s, 0, 0, t('recordAnonymous'), () => this.answer(ANONYMOUS), 14);
     anonymous.setDepth(DEPTH);
     sameWidth([sign, anonymous]);

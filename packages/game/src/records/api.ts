@@ -2,7 +2,7 @@ import type { Mode } from '@puzzlecave/core';
 
 /** The records Worker (the development server's own: .env.development). */
 export const RECORDS_URL: string =
-  import.meta.env.VITE_RECORDS_URL ?? 'https://puzzlecave-records.cf-mail-test.workers.dev';
+  import.meta.env.VITE_RECORDS_URL ?? 'https://puzzlecave-records.puzzlecave.workers.dev';
 
 export interface LiveEntry {
   /** the first of the ranking */

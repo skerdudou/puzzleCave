@@ -4,7 +4,7 @@ import type { RankedEntry } from './api';
 export interface BoardRow {
   rank: number;
   moves: number;
-  /** the initials (`ABC+` optimized), `???` anonymous, `—` without a known author */
+  /** the initials (`ABC+` optimized), `???` anonymous or without a known author */
   label: string;
   /** a short date in the game language, `—` for the baseline */
   date: string;
@@ -12,7 +12,7 @@ export interface BoardRow {
   mine: boolean;
 }
 
-export const entryLabel = (by: string | null): string => by ?? '—';
+export const entryLabel = (by: string | null): string => by ?? '???';
 
 export function shortDate(at: number | null, lang: string): string {
   if (at === null) return '—';

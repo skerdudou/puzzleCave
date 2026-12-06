@@ -128,13 +128,15 @@ describe('checkSubmission', () => {
     });
   });
 
-  it('5. bad-trigram: not three capitals, or blocked; ??? is the anonymous signature', () => {
-    for (const by of ['abc', 'AB', 'ABCD', 'FDP', 'A1C', '??', '????', '?A?'])
+  it('5. bad-trigram: not initials, or blocked; ??? is the anonymous signature', () => {
+    for (const by of ['abc', 'AB', 'ABCD', 'FDP', 'A1C', '??', '????', '?A?', '.JP', 'J..', 'S.S'])
       expect(checkSubmission(input({ by }), beatable, [])).toEqual({
         ok: false,
         reason: 'bad-trigram',
       });
     expect(checkSubmission(input({ by: '???' }), beatable, [])).toMatchObject({ ok: true });
+    for (const by of ['J.P', 'JP-'])
+      expect(checkSubmission(input({ by }), beatable, [])).toMatchObject({ ok: true });
   });
 
   it('6. not-ranked before any replay: the ranking is full and the run not below the 10th', () => {

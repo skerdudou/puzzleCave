@@ -1,21 +1,20 @@
 import Phaser from 'phaser';
-import { isTrigramAllowed } from '@puzzlecave/core';
+import { TRIGRAM_RE, isTrigramAllowed, setTrigramChar, turnTrigram } from '@puzzlecave/core';
 import { setDebug } from '../debug';
 import { t } from '../i18n';
 import { COLORS, KeyFocus, makeButton, px, sameWidth, textStyle } from '../ui';
 
-const A = 'A'.charCodeAt(0);
-
 /**
- * The player's initials, arcade style: three letters, each turned with ▲ and ▼ (or the up and
- * down keys; left and right go from letter to letter, a typed letter sets it and goes on). Enter
+ * The player's initials, arcade style: three characters, each turned with ▲ and ▼ (or the up and
+ * down keys; left and right go from one to the next, a typed one sets it and goes on). The first
+ * is a letter A-Z; the second and third also cycle through `.` and `-`, one separator at most. Enter
  * or OK confirms; a blocked trigram says so and stays. Escape or Back cancels. Its objects are
  * built from `top` down, centred on `cx`; `height` says how tall they are.
  */
 export class TrigramEntry {
   readonly objects: Phaser.GameObjects.GameObject[] = [];
   readonly height: number;
-  private readonly letters: number[];
+  private chars: string;
   private cursor = 0;
   private readonly letterTexts: Phaser.GameObjects.Text[] = [];
   private readonly message: Phaser.GameObjects.Text;
@@ -30,7 +29,7 @@ export class TrigramEntry {
     private readonly onConfirm: (trigram: string) => void,
     private readonly onCancel: () => void,
   ) {
-    this.letters = [...(/^[A-Z]{3}$/.test(start) ? start : 'AAA')].map((c) => c.charCodeAt(0) - A);
+    this.chars = TRIGRAM_RE.test(start) ? start : 'AAA';
     const add = <T extends Phaser.GameObjects.GameObject>(o: T): T => {
       (o as unknown as Phaser.GameObjects.Components.Depth).setDepth(depth);
       this.objects.push(o);
@@ -82,7 +81,7 @@ export class TrigramEntry {
   }
 
   get trigram(): string {
-    return this.letters.map((n) => String.fromCharCode(A + n)).join('');
+    return this.chars;
   }
 
   /** Every key while open is for it. */
@@ -95,9 +94,12 @@ export class TrigramEntry {
       this.confirm();
     } else if (e.key === 'Escape') {
       this.onCancel();
-    } else if (/^[a-z]$/i.test(e.key)) {
-      this.letters[this.cursor] = e.key.toUpperCase().charCodeAt(0) - A;
-      this.moveTo(Math.min(2, this.cursor + 1));
+    } else if (/^[a-z.-]$/i.test(e.key)) {
+      const next = setTrigramChar(this.chars, this.cursor, e.key);
+      if (next !== undefined) {
+        this.chars = next;
+        this.moveTo(Math.min(2, this.cursor + 1));
+      }
     } else if (e.key === 'Tab' || e.key === ' ') {
       // Tab to Back and OK, Space presses the focused one
       this.focus.key(e);
@@ -113,7 +115,7 @@ export class TrigramEntry {
   }
 
   private turn(i: number, by: number): void {
-    this.letters[i] = (this.letters[i]! + by + 26) % 26;
+    this.chars = turnTrigram(this.chars, i, by);
     this.cursor = i;
     this.show();
   }
@@ -135,9 +137,7 @@ export class TrigramEntry {
 
   private show(): void {
     this.letterTexts.forEach((txt, i) =>
-      txt
-        .setText(String.fromCharCode(A + this.letters[i]!))
-        .setColor(i === this.cursor ? COLORS.accent : COLORS.text),
+      txt.setText(this.chars[i]!).setColor(i === this.cursor ? COLORS.accent : COLORS.text),
     );
     this.message.setText('');
     setDebug({ trigram: this.trigram, trigramCursor: this.cursor, trigramBlocked: false });

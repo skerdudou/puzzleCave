@@ -30,8 +30,8 @@ export interface RankingSceneData {
 let lastBoard: { levelId: string; entries: RankedEntry[] | null } | null = null;
 
 /**
- * A level's ranking (its top 10, from the records Worker): rank, moves, who (`???` anonymous,
- * `—` unknown, `ABC+` an optimized solution) and the date, the player's own entries lit. A
+ * A level's ranking (its top 10, from the records Worker): rank, moves, who (`???` anonymous or
+ * unknown, `ABC+` an optimized solution) and the date, the player's own entries lit. A
  * loading line while it comes, a message offline. Back or Escape returns where it was opened.
  */
 export class RankingScene extends Phaser.Scene {

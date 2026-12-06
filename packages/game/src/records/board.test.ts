@@ -11,11 +11,12 @@ const e = (rank: number, by: string | null, at: number | null): RankedEntry => (
 });
 const AT = Date.UTC(2026, 11, 5, 12);
 
-test('labels: the initials, ??? anonymous, — without an author', () => {
+test('labels: the initials, ??? anonymous or without a known author', () => {
   expect(entryLabel('ABC')).toBe('ABC');
+  expect(entryLabel('J.P')).toBe('J.P');
   expect(entryLabel('ABC+')).toBe('ABC+');
   expect(entryLabel('???')).toBe('???');
-  expect(entryLabel(null)).toBe('—');
+  expect(entryLabel(null)).toBe('???');
 });
 
 test('a short date in the game language, — without one', () => {
@@ -33,7 +34,7 @@ test('rows: rank, moves, label, date, and the player own entries', () => {
     (at) => at === AT + 1,
   );
   expect(rows).toEqual([
-    { rank: 1, moves: 21, label: '—', date: '—', mine: false },
+    { rank: 1, moves: 21, label: '???', date: '—', mine: false },
     { rank: 2, moves: 22, label: '???', date: shortDate(AT, 'en'), mine: false },
     { rank: 3, moves: 23, label: 'ABC', date: shortDate(AT + 1, 'en'), mine: true },
   ]);

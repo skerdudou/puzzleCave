@@ -32,10 +32,16 @@ export function rankedRows(entry: LevelEntry, stored: readonly StoredEntry[]): R
     at,
     mode,
   }));
-  // the baseline, unless a player entry is that very solution (same author, same moves)
-  if (entry.best !== undefined && !current.some((e) => e.by === entry.by && e.moves === entry.best))
+  const best = entry.best;
+  // the baseline, unless a player entry is that very solution (same author, same moves); an
+  // optimized one (ABC+) makes way once a player entry equals or beats it
+  const optimized = entry.by?.endsWith('+') ?? false;
+  if (
+    best !== undefined &&
+    !current.some((e) => (e.by === entry.by && e.moves === best) || (optimized && e.moves <= best))
+  )
     // the saved solutions are played in normal mode
-    rows.push({ moves: entry.best, by: entry.by ?? null, at: null, mode: 'normal' });
+    rows.push({ moves: best, by: entry.by ?? null, at: null, mode: 'normal' });
   rows.sort(
     (a, b) =>
       a.moves - b.moves ||

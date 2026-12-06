@@ -86,8 +86,23 @@ describe('rankingFor', () => {
     // another author or another count is another entry
     expect(rankingFor(entry, [stored(50, { by: 'ABC' })])).toHaveLength(2);
     expect(rankingFor(entry, [stored(49, { by: 'PFO' })])).toHaveLength(2);
-    // an optimized label is not its author's own solution
-    expect(rankingFor({ ...entry, by: 'PFO+' }, [same])).toHaveLength(2);
+  });
+
+  it('hides an optimized baseline once a stored entry equals or beats it', () => {
+    const optimized: LevelEntry = { ...entry, best: 253, by: 'PFO+' };
+    for (const moves of [253, 240]) {
+      expect(rankingFor(optimized, [stored(moves)]).map((r) => r.by)).toEqual(['ABC']);
+    }
+    expect(rankingFor(optimized, [stored(254)]).map((r) => r.by)).toEqual(['PFO+', 'ABC']);
+    // an entry of another layout does not count
+    expect(rankingFor(optimized, [stored(200, { fp: 'old' })]).map((r) => r.by)).toEqual(['PFO+']);
+  });
+
+  it('keeps a plain or unknown baseline in place', () => {
+    const plain: LevelEntry = { ...entry, best: 253 };
+    expect(rankingFor(plain, [stored(240)]).map((r) => r.by)).toEqual(['ABC', 'PFO']);
+    const { by: _by, ...unknown } = plain;
+    expect(rankingFor(unknown, [stored(253)]).map((r) => r.by)).toEqual([null, 'ABC']);
   });
 });
 
