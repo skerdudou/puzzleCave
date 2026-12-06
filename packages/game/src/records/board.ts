@@ -41,3 +41,20 @@ export function boardRows(
   }));
   return { rows, optimized: rows.some((r) => r.label.endsWith('+')) };
 }
+
+/** The ranking's row height and text sizes (base px) where there is room: today's look. */
+const ROW = { rowH: 28, size: 13, dateSize: 11 } as const;
+
+/**
+ * The rows' height and text sizes (base px) so that `count` rows fit in `available` base px: as
+ * they are with room, else shorter rows and smaller text (a phone in landscape), never unreadable.
+ */
+export function rowMetrics(
+  available: number,
+  count: number,
+): { rowH: number; size: number; dateSize: number } {
+  const rowH = Math.min(ROW.rowH, Math.floor(available / Math.max(1, count)));
+  if (rowH >= ROW.rowH) return { ...ROW };
+  const size = Math.max(8, Math.min(ROW.size, Math.round(rowH * 0.55)));
+  return { rowH, size, dateSize: Math.max(7, size - 2) };
+}

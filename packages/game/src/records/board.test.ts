@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { RankedEntry } from './api';
-import { boardRows, entryLabel, shortDate } from './board';
+import { boardRows, entryLabel, rowMetrics, shortDate } from './board';
 
 const e = (rank: number, by: string | null, at: number | null): RankedEntry => ({
   rank,
@@ -48,4 +48,20 @@ test('the baseline (no date) is never the player own entry', () => {
 
 test('an optimized label calls for the legend', () => {
   expect(boardRows([e(1, 'ABC+', null)], 'en', () => false).optimized).toBe(true);
+});
+
+test('row metrics: today look with room, smaller rows and text when ten must fit', () => {
+  // plenty of room (a phone in portrait): 28 px rows, 13 px text
+  expect(rowMetrics(600, 10)).toEqual({ rowH: 28, size: 13, dateSize: 11 });
+  expect(rowMetrics(100, 3)).toEqual({ rowH: 28, size: 13, dateSize: 11 });
+  // a phone in landscape: the ten rows share the height left
+  const m = rowMetrics(200, 10);
+  expect(m.rowH * 10).toBeLessThanOrEqual(200);
+  expect(m.rowH).toBe(20);
+  expect(m.size).toBeLessThan(13);
+  expect(m.size).toBeLessThanOrEqual(m.rowH);
+  // never unreadable
+  const tiny = rowMetrics(80, 10);
+  expect(tiny.size).toBeGreaterThanOrEqual(8);
+  expect(tiny.dateSize).toBeGreaterThanOrEqual(7);
 });

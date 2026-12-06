@@ -4,7 +4,7 @@ import { getLang, t } from '../i18n';
 import { onSceneKeyDown } from '../input/sceneKeys';
 import { levelById, levelTitle } from '../levels';
 import { fetchBoard, type RankedEntry } from '../records/api';
-import { boardRows } from '../records/board';
+import { boardRows, rowMetrics } from '../records/board';
 import { sentByMe } from '../records/sent';
 import {
   COLORS,
@@ -25,6 +25,11 @@ export interface RankingSceneData {
   /** laid out again (a resize): the board already fetched is shown again */
   relayout?: boolean;
 }
+
+/** The legend under the rows: its gap above, its height; the margin under it (base px). */
+const LEGEND_GAP = 12;
+const LEGEND_H = 14;
+const BOTTOM = 8;
 
 /** The last board fetched: a re-layout (a resize) shows it again without fetching it again. */
 let lastBoard: { levelId: string; entries: RankedEntry[] | null } | null = null;
@@ -88,7 +93,15 @@ export class RankingScene extends Phaser.Scene {
       const movesX = left + px(92);
       this.add.text(movesX, ry, t('moves'), textStyle(10, COLORS.dim)).setOrigin(1, 0);
       ry += px(20);
-      const rowH = px(28);
+      // the rows and the legend fit the screen (a phone in landscape: shorter rows, smaller text)
+      const unit = px(100) / 100;
+      const legendH = optimized ? LEGEND_GAP + LEGEND_H : 0;
+      const {
+        rowH: baseRowH,
+        size,
+        dateSize,
+      } = rowMetrics((this.scale.height - ry) / unit - legendH - BOTTOM, rows.length);
+      const rowH = px(baseRowH);
       for (const r of rows) {
         const color = r.mine ? COLORS.accent : COLORS.text;
         const mid = ry + rowH / 2;
@@ -96,21 +109,21 @@ export class RankingScene extends Phaser.Scene {
           this.add
             .rectangle(cx, mid, rowW + px(12), rowH - px(4), hex(COLORS.panel))
             .setStrokeStyle(Math.max(1, px(1)), hex(COLORS.accent));
-        this.add.text(left + px(30), mid, `${r.rank}.`, textStyle(13, color)).setOrigin(1, 0.5);
-        this.add.text(movesX, mid, String(r.moves), textStyle(13, color)).setOrigin(1, 0.5);
-        this.add.text(left + px(116), mid, r.label, textStyle(13, color)).setOrigin(0, 0.5);
+        this.add.text(left + px(30), mid, `${r.rank}.`, textStyle(size, color)).setOrigin(1, 0.5);
+        this.add.text(movesX, mid, String(r.moves), textStyle(size, color)).setOrigin(1, 0.5);
+        this.add.text(left + px(116), mid, r.label, textStyle(size, color)).setOrigin(0, 0.5);
         const date = this.add.text(
           left + rowW,
           mid,
           r.date,
-          textStyle(11, r.mine ? color : COLORS.dim),
+          textStyle(dateSize, r.mine ? color : COLORS.dim),
         );
         date.setOrigin(1, 0.5);
         ry += rowH;
       }
       if (optimized)
         this.add
-          .text(cx, ry + px(12), t('rankingLegendOptimized'), textStyle(11, COLORS.dim))
+          .text(cx, ry + px(LEGEND_GAP), t('rankingLegendOptimized'), textStyle(11, COLORS.dim))
           .setOrigin(0.5, 0);
       setDebug({ rankingState: 'rows', rankingRows: rows, rankingLegend: optimized });
     };

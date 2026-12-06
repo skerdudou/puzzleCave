@@ -86,6 +86,8 @@ export class TrigramEntry {
 
   /** Every key while open is for it. */
   key(e: KeyboardEvent): boolean {
+    // a shortcut (Ctrl+R, Cmd+C, Alt+…) is the browser's, not a letter
+    if (e.ctrlKey || e.metaKey || e.altKey) return true;
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       this.turn(this.cursor, e.key === 'ArrowUp' ? 1 : -1);
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {

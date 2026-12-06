@@ -33,7 +33,7 @@ import {
   type ThresholdRow,
 } from '../medalInfo';
 import { planReveal, prefersReducedMotion, type RevealSlot } from '../medalReveal';
-import { recordOffer } from '../records/offer';
+import { recordOffer, type RecordOfferInfo } from '../records/offer';
 import { MedalReveal, type MedalSpot } from '../render/MedalReveal';
 import { ANONYMOUS, RecordOffer, sendOnce } from '../render/RecordOffer';
 import {
@@ -65,9 +65,11 @@ export interface ResultSceneData {
   instant?: boolean;
   /**
    * the run was sent to the ranking (signed, or anonymously as the screen was left): not offered
-   * again. One object for the run, kept by reference through the re-layouts and the replay player
+   * again. One object for the run, kept by reference through the re-layouts, the replay player
+   * and a visit to the ranking. `offer`: the run's offer, worked out once (null: none), so that a
+   * live table refreshed between two layouts cannot change it
    */
-  offerState?: { sent: boolean };
+  offerState?: { sent: boolean; offer?: RecordOfferInfo | null };
 }
 
 export class ResultScene extends Phaser.Scene {
@@ -301,13 +303,17 @@ export class ResultScene extends Phaser.Scene {
     first.push({ id: 'watch', label: t('watchReplay'), press: watch, key: 'resultKeyWatch' });
     // the level's top 10 (a ranked level); Escape there comes back here
     const ranked = isRanked(levelId);
-    const ranking = () =>
-      ranked &&
+    // a visit to the ranking is not leaving: the run is not sent, its offer shows again on return
+    let toRanking = false;
+    const ranking = () => {
+      if (!ranked) return;
+      toRanking = true;
       this.scene.start('Ranking', {
         levelId,
         back: 'Result',
         backData: { ...this.info, instant: true },
       });
+    };
     if (ranked)
       first.push({ id: 'ranking', label: t('ranking'), press: ranking, key: 'resultKeyRanking' });
     const items = [...first, ...second];
@@ -371,7 +377,9 @@ export class ResultScene extends Phaser.Scene {
     // medals are), or anonymously when the screen is left without an answer (a resize lays it
     // out again, the offer still open)
     const offerState = (this.info.offerState ??= { sent: false });
-    const offer = offerState.sent ? undefined : recordOffer(levelId, mode, moveLog, true);
+    if (offerState.offer === undefined)
+      offerState.offer = recordOffer(levelId, mode, moveLog, true) ?? null;
+    const offer = offerState.sent ? undefined : (offerState.offer ?? undefined);
     this.offer = undefined;
     setDebug({ recordOffer: null, trigramOpen: false });
     // under the buttons where the screen has room for the initials too (a phone in portrait),
@@ -408,10 +416,11 @@ export class ResultScene extends Phaser.Scene {
     this.scale.on('resize', onResize);
     this.events.once('shutdown', () => {
       this.scale.off('resize', onResize);
-      if (!offer) return;
-      // left any way (Next, Menu, Replay, Watch, Master, Ranking, Escape) without an answer:
-      // sent anonymously. A re-layout (a resize, maybe several queued) starts this screen again
-      // with the same run in the same step: once it has, nothing is sent
+      // to the ranking: it comes back here with the same run, still unanswered
+      if (!offer || toRanking) return;
+      // left any other way (Next, Menu, Replay, Watch, Master, Escape) without an answer: sent
+      // anonymously. A re-layout (a resize, maybe several queued) starts this screen again with
+      // the same run in the same step: once it has, nothing is sent
       setTimeout(() => {
         if (this.sys.isActive() && this.info.offerState === offerState) return;
         sendOnce(offerState, offer, ANONYMOUS);
