@@ -489,3 +489,48 @@ Steps (TDD):
 2. Implement.
 3. Run the targeted tests (core, records), `npm run validate`, the typecheck and the dry-run.
 4. Commit: `Ranking on the hard and expert chapters only, proven levels included`.
+
+### Task 12: Spec Revision 4, the solution credits, the Worker URL
+
+**Files:**
+- `packages/core/src/trigram.ts` (+ test)
+- `packages/records/src/ranking.ts`, `submit.ts` (+ tests)
+- `packages/game/src/render/RecordOffer.ts`, `render/TrigramEntry.ts`, `scenes/RankingScene.ts`,
+  `records/` (row labels), `i18n.ts`
+- `packages/game/src/records/api.ts` (`RECORDS_URL` default)
+- `DEVELOPMENT.md` (the URL)
+- `levels/solutions/{pc-04,pc-13,pc-18,pc-44}.sol`
+
+**Changes:**
+- **Initials.** Accepted forms are `[A-Z]{3}`, `[A-Z][.-][A-Z]` and `[A-Z]{2}[.-]`, exactly one
+  separator at most. `isTrigramAllowed` uses the new regex. The blocklist adds the separated forms of
+  its entries where they read the same: for each blocked `XYZ`, `X.Z`, `X-Z`, `XY.` and `XY-` are
+  blocked when they still read as the word, for example `S.S`. Keep the list explicit and reviewed,
+  not generated blindly.
+- **TrigramEntry.** The first letter cycles A–Z only. The second and third cycle A–Z, `.`, `-`. If the
+  middle character is a separator, the last one cannot be a separator.
+- **Sign button.** It is always labelled `recordSign`. Remove `recordSignAs`.
+- **`rankingFor`** (Worker): an optimized baseline (its label ends with `+`) is not listed when a
+  stored entry for the current fp has moves ≤ the baseline's.
+- **Unknown author.** A baseline with `by: null` is shown `???` on the ranking screen.
+- **`RECORDS_URL`** default: `https://puzzlecave-records.puzzlecave.workers.dev` (the user renamed
+  the workers.dev subdomain). Update DEVELOPMENT.md to match.
+- **Credits** (verified in transcripts and git):
+  - `pc-04.sol`: `# by PFO`;
+  - `pc-44.sol`: `# by PFO optimized`;
+  - `pc-13.sol` and `pc-18.sol`: `# by SKE optimized`;
+  - always the second line.
+
+**Tests (TDD):**
+- trigram forms accepted and refused (`J.P`, `JP-`, `.JP`, `J..`, `J.-`, `S.S`);
+- the TrigramEntry cycle rules, if it has a pure helper;
+- `rankingFor` hides `PFO+` at 253 when a stored entry has 253 or fewer, and keeps it otherwise;
+- a plain `PFO` baseline is kept;
+- `npm run validate` still passes with the new `.sol` lines.
+
+**Screenshots, French, portrait and landscape**, the same way as `shots2`, into `tmp/shots3/`:
+- the offer with the `Signer` label;
+- the entry with `J.P`;
+- the ranking showing `???` for an unknown baseline and a `PFO+` row.
+
+Commit: `Revision 4: separators in initials, optimized entries make way, ??? for unknown authors; credits; Worker URL`.
