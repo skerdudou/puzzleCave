@@ -310,3 +310,25 @@ User's choices:
   the baseline while the ranking has room, and lists a player entry equal to an anonymous baseline
   once. CORS: the deployed Worker allows only `ALLOWED_ORIGINS`; localhost only through
   `.dev.vars` (`http://localhost:*`) for wrangler dev.
+
+## Revision 6 (2026-12-06): credited references only, archived credits, dates, no grand master gate
+
+User's choices:
+
+- **Only credited references are listed.** A level's reference solution (its `.sol`) is listed in
+  the ranking only when it has a `# by` line. An uncredited reference (a proven optimum, or one that
+  does not beat the grand master limit; no author) is not shown and takes no place. It stays the
+  reference: only a run strictly below it is a new record (an issue), and the first player equalling
+  it is ranked first.
+- **Archived credited solutions are listed.** A solution in `levels/solutions/archive/<id>/` with a
+  `# by` line, for the current layout, is a ranking entry like any other, with its own moves,
+  author and date. Today this concerns PFO's original 263 on pc-44 (later optimized into the 253
+  PFO+).
+- **Dates in the author line.** The line reads `# by ABC [optimized] [YYYY-MM-DD]`. The date is the
+  day the solution was found, which may be approximate, and the ranking shows it instead of `—`.
+  The tools keep the line as it is on a rewrite with the same moves. `improve` writes
+  `# by X optimized <today>` on a shorter solution, and an issue's `.sol` carries the submission's
+  date.
+- **No grand master gate.** "Doable in N (by ABC)" shows whenever the record beats the grand master
+  limit, whether or not the player holds grand master. The ranking already shows the record to
+  everyone, so hiding it until grand master no longer hides anything.
