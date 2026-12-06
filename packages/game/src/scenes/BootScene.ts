@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { levels } from '../levels';
 import { afterStartCheck, hideUpdatingAfter, startScreen } from '../pwa';
-import { SHORE_TEXTURES } from '../render/shore';
+import { SHORE_TEXTURES, shoreArt } from '../render/shore';
 import { SHADED_TEXTURES, shade } from '../render/wallShadow';
 import { FOOT_TEXTURE, footArt } from '../render/decor';
 import { SUNK_STEPS, SUNK_TEXTURES, sunkBlock, sunkKey } from '../render/sunk';
@@ -42,8 +42,6 @@ export const TEXTURES = [
   'WALL_NES',
   'WALL_WES',
   'WALL_NWES',
-  // the water's banks (render/shore.ts)
-  ...SHORE_TEXTURES.filter((n) => n !== 'WATER'),
 ];
 
 export class BootScene extends Phaser.Scene {
@@ -63,6 +61,13 @@ export class BootScene extends Phaser.Scene {
       const block = texturePixels(this.textures, 'BLOCK');
       for (const by of SUNK_STEPS)
         addPixels(this.textures, sunkKey(by), sunkBlock(block, by), false, false);
+    }
+    // the water's banks, made from the water's art (and the floor's, for the bank face)
+    if (this.textures.exists('WATER') && this.textures.exists('FLOOR')) {
+      const water = texturePixels(this.textures, 'WATER');
+      const floor = texturePixels(this.textures, 'FLOOR');
+      for (const { key, shore } of SHORE_TEXTURES)
+        addPixels(this.textures, key, shoreArt(water, floor, shore), false, false);
     }
     // the floor, the gravel and the exit in the walls' shadow, made from their art
     for (const { key, base, shadow } of SHADED_TEXTURES)

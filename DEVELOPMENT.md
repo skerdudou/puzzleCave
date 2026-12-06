@@ -809,11 +809,12 @@ chosen by their neighbours (`src/render/autotile.ts`, `src/render/shore.ts`):
 - `WALL_<NWES>`: the sides where the wall goes on (`WALL` alone).
 - `WATER_<NWES>[_cNW][_cNE]`: the sides that are a bank (not water), and the corners above that
   are a bank between two water sides (`WATER` alone: open water). The water sits about 2 px below
-  the floor: under a bank to the north, a 1 px dark bank face (the exit's darkest tone) then 2
-  rows of shadow; along a bank to the west or east, and at such a corner, 1 px of softer shadow;
-  along a bank to the south, a 1 px light lip. The 25 files were drawn once from `WATER.png` by
-  those rules; like the walls, they are edited as images (a change to `WATER.png` means
-  redrawing them).
+  the floor: under a bank to the north, a 1 px dark bank face (the floor at 60 % of its light)
+  then 2 rows of shadow (the water at 80 then 89 %); along a bank to the west or east, and at
+  such a corner, 1 px of that softer shadow (89 %, the walls' `SIDE_LIGHT`); along a bank to the
+  south, a 1 px light lip (the water + 21). Only `WATER.png` is a file: like the walls' shadow,
+  the 25 bank textures are made at start from it and `FLOOR.png` (`shoreArt`), so a change to
+  either carries to the banks.
 - The walls stand above the floor: each casts a shadow (its cell shifted 3 px down, widened 1 px
   on each side) onto the floor, the gravel and the exit, never onto the water (shaded by its own
   banks) nor onto walls: 3 rows under a wall to the north, 1 column beside one to the west or

@@ -3,8 +3,8 @@
 // and shaded by its own banks, nor on other walls). On a cell, that is 3 rows along its top under
 // a wall to the north, 1 column under a wall to the west or east (from row 3 down: the shadow is
 // shifted), and 1 column of 3 rows at a top corner under a wall at that diagonal. Shaded as the
-// water's banks are (WATER_N, WATER_W): darker right under the wall, lighter row after row, and
-// lighter beside it.
+// water's banks are (shore.ts): darker right under the wall, lighter row after row, and lighter
+// beside it.
 // The shaded textures are made at start from the plain ones (BootScene), one per terrain and shadow.
 import type { Rgba } from './upscale';
 
