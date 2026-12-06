@@ -1,5 +1,5 @@
-// The records Worker: each level has a top 10 (the players' entries and the repository's saved
-// solution). GET /best gives every level's first and cutoff, GET /board one level's ranking, POST
+// The records Worker: each level has a top 10 (the players' entries and the repository's credited
+// solutions). GET /best gives every level's record and cutoff, GET /board one level's ranking, POST
 // /submit checks a solution, keeps it in D1 when it enters the top 10 and opens a GitHub issue when
 // it is a new record.
 import type { D1Database } from '@cloudflare/workers-types';
@@ -7,7 +7,7 @@ import { normalizeMoves, parseMoves } from '@puzzlecave/core';
 import { issueFor } from './issue';
 import type { LevelEntry } from './levels';
 import { levels } from './levelsData';
-import { cutoffOf, rankedRows, rankingFor } from './ranking';
+import { cutoffOf, rankedRows, rankingFor, recordTop } from './ranking';
 import { D1Store, type NewEntry, type RecordStore, type StoredEntry } from './store';
 import { checkSubmission, isSubmission, type Previous, type Reason } from './submit';
 
@@ -65,14 +65,18 @@ function levelOf(id: string | null): LevelEntry | undefined {
 }
 
 interface Best {
+  /** the record to beat (recordTop): the saved solution, listed or not, or a better listed row */
   top: { moves: number; by: string | null };
   /** the 10th's moves when the ranking is full (a run must be strictly below it), else null */
   cutoff: number | null;
+  /** the listed rows (an uncredited saved solution takes no place) */
   count: number;
   fp: string;
 }
 
-/** Every bundled level's first, cutoff and count, the baseline included (none: no entry). */
+/**
+ * Every ranked level's record to beat, cutoff and count (none: no saved solution and no entry).
+ */
 async function best(store: RecordStore) {
   const byLevel = new Map<string, StoredEntry[]>();
   for (const e of await store.all()) {
@@ -84,10 +88,10 @@ async function best(store: RecordStore) {
   for (const [id, entry] of Object.entries(levels)) {
     if (!entry.ranked) continue;
     const ranking = rankingFor(entry, byLevel.get(id) ?? []);
-    const top = ranking[0];
+    const top = recordTop(entry, ranking);
     if (top)
       out[id] = {
-        top: { moves: top.moves, by: top.by },
+        top,
         cutoff: cutoffOf(ranking),
         count: ranking.length,
         fp: entry.fp,

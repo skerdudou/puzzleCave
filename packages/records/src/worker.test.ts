@@ -78,14 +78,26 @@ describe('GET /best', () => {
       count: 2,
       fp: pc04.fp,
     });
+    // an uncredited saved solution: the record reference, but no listed row
     const pc07 = levels['pc-07']!;
+    expect(pc07.by).toBeUndefined();
     expect(body['pc-07']).toEqual({
-      top: { moves: pc07.best, by: pc07.by ?? null },
+      top: { moves: pc07.best, by: null },
       cutoff: null,
-      count: 1,
+      count: 0,
       fp: pc07.fp,
     });
     expect(body).not.toHaveProperty('pc-gone');
+  });
+
+  it("pc-44: PFO+'s 253 first, PFO's archived 263 listed too", async () => {
+    const body = await (await handle(get('/best'), env, { store: new MemoryStore() })).json();
+    expect(body['pc-44']).toEqual({
+      top: { moves: 253, by: 'PFO+' },
+      cutoff: null,
+      count: 2,
+      fp: levels['pc-44']!.fp,
+    });
   });
 
   it('leaves out the levels of a chapter without ranking', async () => {
@@ -115,7 +127,8 @@ describe('GET /board', () => {
     expect(await res.json()).toEqual({
       entries: [
         { rank: 1, moves: N, by: 'ABC', at: 7, mode: 'normal' },
-        { rank: 2, moves: N + 10, by: 'PFO', at: null, mode: 'normal' },
+        // the date of its `# by` line
+        { rank: 2, moves: N + 10, by: 'PFO', at: Date.UTC(2026, 10, 13), mode: 'normal' },
         { rank: 3, moves: N + 20, by: '???', at: 5, mode: 'normal' },
       ],
     });

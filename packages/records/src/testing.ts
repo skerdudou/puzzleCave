@@ -3,9 +3,9 @@
 import { fileURLToPath } from 'node:url';
 import { loadPack } from '@puzzlecave/tiled';
 import {
-  bestAuthors,
   bestKnownMoves,
   provenOptima,
+  readArchives,
   readSolutions,
 } from '../../game/src/server/solutions';
 import { levelEntries, type LevelEntry } from './levels';
@@ -24,7 +24,7 @@ export function packEntries(): {
     pack.levels,
     {
       best: bestKnownMoves(LEVELS_DIR),
-      authors: bestAuthors(LEVELS_DIR),
+      archives: readArchives(LEVELS_DIR),
       proven: provenOptima(LEVELS_DIR),
       solutions,
     },

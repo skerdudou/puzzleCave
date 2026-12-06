@@ -4,9 +4,9 @@ import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadPack } from '@puzzlecave/tiled';
 import {
-  bestAuthors,
   bestKnownMoves,
   provenOptima,
+  readArchives,
   readSolutions,
 } from '../../game/src/server/solutions';
 import { levelEntries, type LevelsFile } from '../src/levels';
@@ -24,7 +24,7 @@ const file: LevelsFile = {
     pack.levels,
     {
       best: bestKnownMoves(dir),
-      authors: bestAuthors(dir),
+      archives: readArchives(dir),
       proven: provenOptima(dir),
       solutions: readSolutions(dir),
     },

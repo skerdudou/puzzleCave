@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LevelData } from '@puzzlecave/core';
 import type { LevelEntry } from './levels';
-import { cutoffOf, rankingFor, TOP } from './ranking';
+import { cutoffOf, rankingFor, recordTop, TOP } from './ranking';
 import type { StoredEntry } from './store';
 
 const entry: LevelEntry = {
@@ -27,17 +27,88 @@ const stored = (moves: number, over: Partial<StoredEntry> = {}): StoredEntry => 
 });
 
 describe('rankingFor', () => {
-  it('lists the baseline alone when nothing is stored, with rank 1 and no date', () => {
+  it('lists a credited baseline alone when nothing is stored, with rank 1 and its date', () => {
     expect(rankingFor(entry, [])).toEqual([
       { rank: 1, moves: 50, by: 'PFO', at: null, mode: 'normal' },
     ]);
+    expect(rankingFor({ ...entry, bestAt: 86_400_000 }, [])[0]?.at).toBe(86_400_000);
   });
 
-  it('gives a baseline without an author a null author, and none without a baseline', () => {
+  it('does not list an uncredited baseline (no `# by` line), nor a missing one', () => {
     const { by: _by, ...anonymous } = entry;
-    expect(rankingFor(anonymous, [])[0]?.by).toBeNull();
+    expect(rankingFor(anonymous, [])).toEqual([]);
+    expect(rankingFor(anonymous, [stored(60)]).map((r) => [r.rank, r.moves])).toEqual([[1, 60]]);
     const { best: _best, by: _by2, ...bare } = entry;
     expect(rankingFor(bare, [])).toEqual([]);
+  });
+
+  it('orders a dated baseline by its date among equal moves', () => {
+    const dated: LevelEntry = { ...entry, bestAt: 5000 };
+    const ranking = rankingFor(dated, [
+      stored(50, { at: 9000, by: 'LAT' }),
+      stored(50, { at: 10, by: 'EAR' }),
+    ]);
+    expect(ranking.map((r) => r.by)).toEqual(['EAR', 'PFO', 'LAT']);
+    // same moves and date: the fixed row first
+    expect(rankingFor(dated, [stored(50, { at: 5000, by: 'SAM' })]).map((r) => r.by)).toEqual([
+      'PFO',
+      'SAM',
+    ]);
+  });
+
+  it('lists the credited archived solutions as fixed rows, uncredited baseline or not', () => {
+    const { by: _by, ...anonymous } = entry;
+    const withArchive: LevelEntry = {
+      ...anonymous,
+      best: 253,
+      archived: [
+        { moves: 263, by: 'PFO', at: 2000 },
+        { moves: 270, by: 'OLD', at: null },
+      ],
+    };
+    expect(rankingFor(withArchive, [stored(263, { at: 1000, by: 'EAR' })])).toEqual([
+      { rank: 1, moves: 263, by: 'EAR', at: 1000, mode: 'normal' },
+      { rank: 2, moves: 263, by: 'PFO', at: 2000, mode: 'normal' },
+      { rank: 3, moves: 270, by: 'OLD', at: null, mode: 'normal' },
+    ]);
+  });
+
+  it('pc-44: the optimized baseline, then the archived original', () => {
+    const pc44: LevelEntry = {
+      ...entry,
+      best: 253,
+      by: 'PFO+',
+      bestAt: 3000,
+      archived: [{ moves: 263, by: 'PFO', at: 3000 }],
+    };
+    expect(rankingFor(pc44, []).map((r) => [r.moves, r.by, r.at])).toEqual([
+      [253, 'PFO+', 3000],
+      [263, 'PFO', 3000],
+    ]);
+    // a player equals the 253: PFO+ makes way, PFO's original stays
+    expect(rankingFor(pc44, [stored(253)]).map((r) => [r.moves, r.by])).toEqual([
+      [253, 'ABC'],
+      [263, 'PFO'],
+    ]);
+  });
+
+  it('hides an optimized archived row once a stored entry equals or beats it; dedupes any fixed row', () => {
+    const e: LevelEntry = {
+      ...entry,
+      archived: [
+        { moves: 60, by: 'XYZ+', at: null },
+        { moves: 70, by: 'QRS', at: null },
+      ],
+    };
+    expect(rankingFor(e, [stored(60)]).map((r) => r.by)).toEqual(['PFO', 'ABC', 'QRS']);
+    expect(rankingFor(e, [stored(61)]).map((r) => r.by)).toEqual(['PFO', 'XYZ+', 'ABC', 'QRS']);
+    // the same author and moves as a fixed row: listed once, as the stored entry
+    const same = stored(70, { by: 'QRS', at: 9 });
+    expect(rankingFor(e, [same]).map((r) => [r.by, r.at])).toEqual([
+      ['PFO', null],
+      ['XYZ+', null],
+      ['QRS', 9],
+    ]);
   });
 
   it('orders by moves, then by date, keeping the baseline first among equal moves', () => {
@@ -88,16 +159,6 @@ describe('rankingFor', () => {
     expect(rankingFor(entry, [stored(49, { by: 'PFO' })])).toHaveLength(2);
   });
 
-  it('lists an anonymous entry brought into the repository (no `# by`) once', () => {
-    const { by: _by, ...anonymous } = entry;
-    const same = stored(50, { by: '???', at: 7 });
-    expect(rankingFor(anonymous, [same])).toEqual([
-      { rank: 1, moves: 50, by: '???', at: 7, mode: 'normal' },
-    ]);
-    // a signed entry of the same moves is another solution
-    expect(rankingFor(anonymous, [stored(50, { by: 'ABC' })])).toHaveLength(2);
-  });
-
   it('hides an optimized baseline once a stored entry equals or beats it', () => {
     const optimized: LevelEntry = { ...entry, best: 253, by: 'PFO+' };
     for (const moves of [253, 240]) {
@@ -108,11 +169,9 @@ describe('rankingFor', () => {
     expect(rankingFor(optimized, [stored(200, { fp: 'old' })]).map((r) => r.by)).toEqual(['PFO+']);
   });
 
-  it('keeps a plain or unknown baseline in place', () => {
+  it('keeps a plain baseline in place', () => {
     const plain: LevelEntry = { ...entry, best: 253 };
     expect(rankingFor(plain, [stored(240)]).map((r) => r.by)).toEqual(['ABC', 'PFO']);
-    const { by: _by, ...unknown } = plain;
-    expect(rankingFor(unknown, [stored(253)]).map((r) => r.by)).toEqual([null, 'ABC']);
   });
 });
 
@@ -121,5 +180,42 @@ describe('cutoffOf', () => {
     expect(cutoffOf(rankingFor(entry, []))).toBeNull();
     const nine = Array.from({ length: 9 }, (_, i) => stored(41 + i));
     expect(cutoffOf(rankingFor(entry, nine))).toBe(50);
+  });
+
+  it('counts the listed rows only: an uncredited baseline takes no place', () => {
+    const { by: _by, ...anonymous } = entry;
+    const nine = Array.from({ length: 9 }, (_, i) => stored(41 + i));
+    expect(cutoffOf(rankingFor(anonymous, nine))).toBeNull();
+    expect(cutoffOf(rankingFor(anonymous, [...nine, stored(60)]))).toBe(60);
+  });
+});
+
+describe('recordTop', () => {
+  const { by: _by, ...anonymous } = entry;
+
+  it('is the baseline while no listed row is below it, named only when credited', () => {
+    expect(recordTop(entry, rankingFor(entry, []))).toEqual({ moves: 50, by: 'PFO' });
+    expect(recordTop(anonymous, rankingFor(anonymous, []))).toEqual({ moves: 50, by: null });
+    expect(recordTop(anonymous, rankingFor(anonymous, [stored(60)]))).toEqual({
+      moves: 50,
+      by: null,
+    });
+  });
+
+  it('is the first listed row when it equals or beats the baseline', () => {
+    expect(recordTop(anonymous, rankingFor(anonymous, [stored(50, { by: 'EQU' })]))).toEqual({
+      moves: 50,
+      by: 'EQU',
+    });
+    expect(recordTop(entry, rankingFor(entry, [stored(40, { by: 'TOP' })]))).toEqual({
+      moves: 40,
+      by: 'TOP',
+    });
+  });
+
+  it('is the first listed row without a baseline, none without any', () => {
+    const { best: _best, by: _b, ...bare } = entry;
+    expect(recordTop(bare, rankingFor(bare, [stored(70)]))).toEqual({ moves: 70, by: 'ABC' });
+    expect(recordTop(bare, [])).toBeUndefined();
   });
 });

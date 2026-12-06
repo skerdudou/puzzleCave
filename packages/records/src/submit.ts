@@ -3,7 +3,7 @@
 // the ranking is full (before: by 3 × the baseline, or MAX_MOVES without one).
 import { isTrigramAllowed, parseMoves, replay, type Mode } from '@puzzlecave/core';
 import type { LevelEntry } from './levels';
-import { cutoffOf, rankingFor } from './ranking';
+import { cutoffOf, rankingFor, recordTop } from './ranking';
 import type { StoredEntry } from './store';
 
 export type Reason =
@@ -39,7 +39,7 @@ export interface Submission {
   fp: string;
 }
 
-/** The level's first before the submission (by null: the baseline's unknown author). */
+/** The record before the submission, recordTop (by null: an uncredited saved solution). */
 export type Previous = { moves: number; by: string | null } | undefined;
 
 export type CheckResult =
@@ -64,8 +64,8 @@ export function isSubmission(input: unknown): input is Submission {
 }
 
 /**
- * Whether a submission enters the level's top 10 (the baseline and the `stored` entries of the
- * level's layout), and whether it is a record: strictly below the current first.
+ * Whether a submission enters the level's top 10 (its listed rows: the fixed ones and the `stored`
+ * entries of the level's layout), and whether it is a record: strictly below recordTop.
  */
 export function checkSubmission(
   input: unknown,
@@ -92,7 +92,7 @@ export function checkSubmission(
   const end = replay(entry.level, parseMoves(input.moves), input.mode);
   if (end.status !== 'won') return { ok: false, reason: 'not-won' };
   if (cutoff !== null && end.moves >= cutoff) return { ok: false, reason: 'not-ranked', cutoff };
-  const first = ranking[0];
-  const previous: Previous = first && { moves: first.moves, by: first.by };
-  return { ok: true, moves: end.moves, record: !first || end.moves < first.moves, previous };
+  // the saved solution counts even when it is not listed (uncredited)
+  const previous: Previous = recordTop(entry, ranking);
+  return { ok: true, moves: end.moves, record: !previous || end.moves < previous.moves, previous };
 }

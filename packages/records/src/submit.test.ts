@@ -258,6 +258,32 @@ describe('checkSubmission', () => {
     });
   });
 
+  it('an unlisted (uncredited) baseline stays the record reference', () => {
+    const { by: _by, ...anonymous } = beatable;
+    // the only listed row is above the baseline: a run between them enters, no record
+    const above = [stored({ moves: best + 20, by: 'XYZ' })];
+    const won = replay(entry.level, parseSolution(solutions[ID]!), 'normal');
+    replaySpy.mockReturnValueOnce({ ...won, moves: best + 15 } as GameState);
+    expect(checkSubmission(input(), anonymous, above)).toEqual({
+      ok: true,
+      moves: best + 15,
+      record: false,
+      previous: { moves: best + 10, by: null },
+    });
+    // strictly below it: a record
+    expect(checkSubmission(input(), anonymous, above)).toEqual({
+      ok: true,
+      moves: best,
+      record: true,
+      previous: { moves: best + 10, by: null },
+    });
+    // it takes no place: nine listed rows leave room
+    expect(checkSubmission(input(), anonymous, range(best - 9, 9))).toMatchObject({
+      ok: true,
+      record: false,
+    });
+  });
+
   it('accepts the first record of a level without a baseline', () => {
     const { best: _b, by: _by, ...bare } = entry;
     expect(checkSubmission(input(), bare, [])).toEqual({
