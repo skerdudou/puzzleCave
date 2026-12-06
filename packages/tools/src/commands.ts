@@ -7,6 +7,7 @@ import {
   normalizeMoves,
   parseSolution,
   replay,
+  solutionAuthor,
   solve,
   type Dir,
   type LevelData,
@@ -178,6 +179,18 @@ export interface CommandResult {
   lines: string[];
 }
 
+/**
+ * The errors for the lines of a solution file that start with `# by ` but are no author line
+ * (`solutionAuthor` rejects them: a typo, an impossible date): such a credit would be silently
+ * lost (no name, the solution left out of the live ranking).
+ */
+function badAuthorLines(text: string, where: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith('# by ') && solutionAuthor(l) === undefined)
+    .map((l) => `${where}: "${l.trimEnd()}" (# by ABC [optimized] [YYYY-MM-DD], a real day)`);
+}
+
 export function validateCommand(dir: string): CommandResult {
   const pack = loadPack(dir);
   const lines = [...pack.errors];
@@ -189,6 +202,7 @@ export function validateCommand(dir: string): CommandResult {
     checked++;
     try {
       const text = readFileSync(file, 'utf8');
+      lines.push(...badAuthorLines(text, `${level.id}: unreadable "# by" line in the solution`));
       const end = replay(level, parseSolution(text));
       if (end.status !== 'won')
         lines.push(`${level.id}: the solution does not win (status ${end.status})`);
@@ -282,7 +296,11 @@ function validateArchive(dir: string, levels: readonly LevelData[], lines: strin
       const where = `${id}: archived solution ${name}`;
       const stated = /^(\d+)-/.exec(name)?.[1];
       try {
-        const end = replay(level, parseSolution(readFileSync(join(root, id, name), 'utf8')));
+        const text = readFileSync(join(root, id, name), 'utf8');
+        lines.push(
+          ...badAuthorLines(text, `${id}: unreadable "# by" line in archived solution ${name}`),
+        );
+        const end = replay(level, parseSolution(text));
         if (end.status !== 'won') lines.push(`${where} does not win (status ${end.status})`);
         else if (stated === undefined)
           lines.push(`${where}: the name must start with its moves ("${end.moves}-…")`);

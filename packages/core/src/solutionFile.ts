@@ -96,9 +96,15 @@ export function formatSolution(moves: readonly Dir[], header?: string): string {
  * either followed by the day the solution was found (`# by ABC 2026-11-13`, maybe approximate).
  */
 const AUTHOR_LINE = new RegExp(
-  `^# by (${TRIGRAM_SOURCE})( optimized)?(?: (\\d{4}-\\d{2}-\\d{2}))?[ \\t\\r]*$`,
+  `^# by (${TRIGRAM_SOURCE})( optimized)?(?: (\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])))?[ \\t\\r]*$`,
   'm',
 );
+
+/** A YYYY-MM-DD that is a real day (not 2026-02-30, which Date would roll into March). */
+function isRealDay(date: string): boolean {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10) === date;
+}
 
 /** The credit of a solution file's `# by` line. */
 export interface SolutionAuthor {
@@ -108,10 +114,13 @@ export interface SolutionAuthor {
   date?: string;
 }
 
-/** The credit of a solution file's `# by` line, or undefined when it has none. */
+/**
+ * The credit of a solution file's `# by` line, or undefined when it has none (a line with an
+ * impossible date is none: `npm run validate` reports it).
+ */
 export function solutionAuthor(text: string): SolutionAuthor | undefined {
   const m = AUTHOR_LINE.exec(text);
-  if (!m) return undefined;
+  if (!m || (m[3] !== undefined && !isRealDay(m[3]))) return undefined;
   return { by: m[1]!, optimized: m[2] !== undefined, ...(m[3] ? { date: m[3] } : {}) };
 }
 

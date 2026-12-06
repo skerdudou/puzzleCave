@@ -57,6 +57,27 @@ test('validate: archived solutions win in the moves their name starts with', () 
   );
 });
 
+test('validate: a "# by" line that is no valid author line is an error (saved and archived)', () => {
+  const dir = fixture();
+  mkdirSync(join(dir, 'solutions', 'archive', 'a'), { recursive: true });
+  writeFileSync(join(dir, 'solutions', 'a.sol'), '# best known\n# by PFO 2026-11-13\nRRR\n');
+  writeFileSync(join(dir, 'solutions', 'archive', 'a', '5-x.sol'), '# archived\n# by ABC\nRLRRR\n');
+  expect(validateCommand(dir).ok).toBe(true);
+  writeFileSync(join(dir, 'solutions', 'a.sol'), '# best known\n# by PFO 2026-02-30\nRRR\n');
+  writeFileSync(
+    join(dir, 'solutions', 'archive', 'a', '5-x.sol'),
+    '# archived\n# by ABC 2026-13-45\nRLRRR\n',
+  );
+  const bad = validateCommand(dir);
+  expect(bad.ok).toBe(false);
+  expect(bad.lines).toEqual(
+    expect.arrayContaining([
+      'a: unreadable "# by" line in the solution: "# by PFO 2026-02-30" (# by ABC [optimized] [YYYY-MM-DD], a real day)',
+      'a: unreadable "# by" line in archived solution 5-x.sol: "# by ABC 2026-13-45" (# by ABC [optimized] [YYYY-MM-DD], a real day)',
+    ]),
+  );
+});
+
 test('validate: starting on water is a warning, not an error', () => {
   const dir = fixture();
   const level = fromAscii(['@~.E'], { id: 'w' });

@@ -42,6 +42,8 @@ export interface ImproveCommandOptions extends SolveCommandOptions {
   global?: ExactEngine | undefined;
   /** solution search options (--from-scratch, --find-timeout, --find-memory, --key-closure) */
   find?: FindArgs | undefined;
+  /** the day written in `# by ABC optimized <day>`; now by default (the tests fix it) */
+  today?: Date | undefined;
 }
 
 /** pipeline options from the solution search options */
@@ -87,7 +89,10 @@ export function reportImprove(
   level: LevelData,
   r: ImproveResult,
   ms: number,
-  o: Pick<SolveCommandOptions, 'apply' | 'force'> & { find?: FindArgs | undefined },
+  o: Pick<SolveCommandOptions, 'apply' | 'force'> & {
+    find?: FindArgs | undefined;
+    today?: Date | undefined;
+  },
   notes: string[] = [],
 ): CommandResult & { outcome: ImproveOutcome; summary: string } {
   const id = level.id;
@@ -161,7 +166,7 @@ export function reportImprove(
       let text = carryAuthor(old, next);
       // a strictly shorter solution than the credited one: its author gets "optimized"
       if (text === next && old !== undefined && countMoves(old) > r.moves.length)
-        text = withOptimizedAuthor(old, next);
+        text = withOptimizedAuthor(old, next, o.today);
       const previous = keepSaved ? undefined : savedWinningMoves(dir, level);
       if (!existsSync(file) || readFileSync(file, 'utf8') !== text) {
         mkdirSync(join(dir, 'solutions'), { recursive: true });

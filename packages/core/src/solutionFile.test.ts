@@ -99,6 +99,13 @@ test('solutionAuthor reads the date after the initials', () => {
   expect(solutionAuthor('# 9 moves\n# by PFO 13/11/2026\nv1:AAAA\n')).toBeUndefined();
 });
 
+test('solutionAuthor rejects an impossible date: no author line', () => {
+  for (const date of ['2026-13-45', '2026-02-30', '2026-00-10', '2026-04-31'])
+    expect(solutionAuthor(`# 9 moves\n# by PFO ${date}\nv1:AAAA\n`)).toBeUndefined();
+  expect(solutionAuthor('# 9 moves\n# by PFO 2028-02-29\nv1:AAAA\n')?.date).toBe('2028-02-29');
+  expect(solutionAuthor('# 9 moves\n# by PFO\nv1:AAAA\n')).toEqual({ by: 'PFO', optimized: false });
+});
+
 test('withOptimizedAuthor: credits an improvement to the previous author, dated today', () => {
   const today = new Date(Date.UTC(2026, 11, 6, 15));
   const next = formatSolution(parseMoves('RRDD'), '# optimal (proven)');

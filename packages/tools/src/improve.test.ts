@@ -85,9 +85,9 @@ test('improve --apply: solution with its comment, platinumMoves lowered, goldMov
 
 test('improve --apply: a shorter solution is credited "# by ABC optimized <today>", the same moves keep the line', () => {
   const longer = fixture([level('k', 10)], { k: `# 10 moves\n# by ABC 2026-01-02\n${LONG}` });
-  improveCommand(longer, ['k'], { ...opts, apply: true });
-  const today = new Date().toISOString().slice(0, 10);
-  expect(solution(longer)).toBe(`# optimal (proven)\n# by ABC optimized ${today}\nRRRR\n`);
+  const today = new Date(Date.UTC(2026, 11, 6, 23, 59));
+  improveCommand(longer, ['k'], { ...opts, apply: true, today });
+  expect(solution(longer)).toBe('# optimal (proven)\n# by ABC optimized 2026-12-06\nRRRR\n');
   const unsigned = fixture([level('k', 10)], { k: `# 10 moves\n${LONG}` });
   improveCommand(unsigned, ['k'], { ...opts, apply: true });
   expect(solution(unsigned)).toBe('# optimal (proven)\nRRRR\n');
