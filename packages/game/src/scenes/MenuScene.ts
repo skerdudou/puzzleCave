@@ -78,8 +78,26 @@ export class MenuScene extends Phaser.Scene {
         ).setOrigin(1, 1),
         press: journal,
       });
+    // the preview's author mode only: the anonymous statistics page (stats.html, built only in
+    // the preview), in a new tab, behind a small icon left of the journal's
+    if (PREVIEW && app.author) {
+      const journalButton = items.find((i) => i.id === 'journal')!.button;
+      const stats = () => window.open('stats.html', '_blank', 'noopener');
+      items.push({
+        id: 'stats',
+        button: makeButton(
+          this,
+          journalButton.getBounds().left - px(12),
+          this.scale.height - px(12),
+          '📊',
+          stats,
+          14,
+        ).setOrigin(1, 1),
+        press: stats,
+      });
+    }
     // the cloud save (src/cloud; off unless the build and this device allow it), small, in the
-    // bottom right corner; on the preview, left of the journal's icon
+    // bottom right corner; on the preview, left of the journal's icon (and of the statistics')
     const c = cloud;
     let cloudMenu: MessageKey | null = null;
     if (c) {
@@ -96,9 +114,11 @@ export class MenuScene extends Phaser.Scene {
           : cloudMenu === 'menuCloudReconnect'
             ? () => void c.reconnect()
             : options;
-      const journalButton = items.find((i) => i.id === 'journal')?.button;
-      const right = journalButton
-        ? journalButton.getBounds().left - px(12)
+      const cornerButton = (
+        items.find((i) => i.id === 'stats') ?? items.find((i) => i.id === 'journal')
+      )?.button;
+      const right = cornerButton
+        ? cornerButton.getBounds().left - px(12)
         : this.scale.width - px(12);
       const rest =
         cloudMenu === 'menuCloudReconnect'
