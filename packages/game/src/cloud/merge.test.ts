@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { defaultSave, type SaveData, type SavedReplay } from '../save';
+import { SENT_MAX, defaultSave, type SaveData, type SavedReplay } from '../save';
 import { mergeSaves, sameCloudContent } from './merge';
 
 const save = (patch: Partial<SaveData> = {}): SaveData => ({ ...defaultSave(), ...patch });
@@ -170,4 +170,40 @@ test('sameCloudContent ignores the settings only', () => {
   b.settings.sound = false;
   expect(sameCloudContent(a, b)).toBe(true);
   expect(sameCloudContent(a, save())).toBe(false);
+});
+
+test('trigram: the local one when set, else the remote one', () => {
+  const both = mergeSaves(save({ trigram: 'ABC' }), save({ trigram: 'XYZ' }), 'sync');
+  expect(both.merged.trigram).toBe('ABC');
+  expect(mergeSaves(save(), save({ trigram: 'XYZ' }), 'first').merged.trigram).toBe('XYZ');
+  expect('trigram' in mergeSaves(save(), save(), 'sync').merged).toBe(false);
+});
+
+test('sent: union without duplicates on (level, at), the newest SENT_MAX kept', () => {
+  const m = mergeSaves(
+    save({
+      sent: [
+        { level: 'a', at: 10 },
+        { level: 'b', at: 30 },
+      ],
+    }),
+    save({
+      sent: [
+        { level: 'a', at: 10 },
+        { level: 'a', at: 20 },
+      ],
+    }),
+    'sync',
+  ).merged;
+  expect([...m.sent!].sort((x, y) => x.at - y.at)).toEqual([
+    { level: 'a', at: 10 },
+    { level: 'a', at: 20 },
+    { level: 'b', at: 30 },
+  ]);
+  const many = (from: number) =>
+    Array.from({ length: SENT_MAX }, (_, i) => ({ level: 'x', at: from + i }));
+  const big = mergeSaves(save({ sent: many(0) }), save({ sent: many(SENT_MAX) }), 'sync').merged;
+  expect(big.sent).toHaveLength(SENT_MAX);
+  expect(Math.min(...big.sent!.map((e) => e.at))).toBe(SENT_MAX);
+  expect('sent' in mergeSaves(save(), save(), 'sync').merged).toBe(false);
 });

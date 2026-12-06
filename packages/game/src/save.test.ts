@@ -704,6 +704,18 @@ test('exportCloud leaves the settings out', () => {
   // the settings change nothing in the text
   expect(exportCloud({ ...d, settings: { ...d.settings, sound: true } })).toBe(text);
 });
+test('the initials and the sent entries survive the export and the cloud file', () => {
+  const d = defaultSave();
+  d.trigram = 'J.P';
+  d.sent = [
+    { level: 'a', at: 10 },
+    { level: 'b', at: 20 },
+  ];
+  for (const back of [importSave(exportSave(d)), importSave(exportCloud(d))]) {
+    expect(back.trigram).toBe('J.P');
+    expect(back.sent).toEqual(d.sent);
+  }
+});
 test("preview keys are apart from the release's", () => {
   for (const k of ['save', 'corrupt', 'cloud', 'driveFile'] as const) {
     expect(PREVIEW_KEYS[k]).toBeTruthy();

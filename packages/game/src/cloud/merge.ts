@@ -1,5 +1,5 @@
 import { bestMasterMedal, bestMedal, type LevelRecord } from '@puzzlecave/core';
-import type { SaveData, SavedReplay } from '../save';
+import { SENT_MAX, type SaveData, type SavedReplay, type SentEntry } from '../save';
 
 /**
  * How two saves are merged (docs/superpowers/specs/2026-12-05-drive-cloud-save-design.md › Merge):
@@ -110,18 +110,34 @@ export function mergeSaves(local: SaveData, remote: SaveData, mode: SyncMode): M
     return { merged, conflicts: [] };
   }
   const { replays, replayDeletions, conflicts } = mergeReplays(local, remote, mode);
-  return {
-    merged: {
-      version: local.version,
-      settings: local.settings,
-      levels: mergeLevels(local.levels, remote.levels),
-      achievements: earliest(local.achievements, remote.achievements),
-      replays,
-      replayDeletions,
-      resetAt: Math.max(local.resetAt, remote.resetAt),
-    },
-    conflicts,
+  const merged: SaveData = {
+    version: local.version,
+    settings: local.settings,
+    levels: mergeLevels(local.levels, remote.levels),
+    achievements: earliest(local.achievements, remote.achievements),
+    replays,
+    replayDeletions,
+    resetAt: Math.max(local.resetAt, remote.resetAt),
   };
+  // the player's initials (the local ones when set) and their accepted ranking entries
+  const trigram = local.trigram ?? remote.trigram;
+  if (trigram !== undefined) merged.trigram = trigram;
+  const sent = mergeSent(local.sent ?? [], remote.sent ?? []);
+  if (sent.length > 0) merged.sent = sent;
+  return { merged, conflicts };
+}
+
+/** Union of two sent lists, deduplicated on (level, at); the newest SENT_MAX, oldest first. */
+function mergeSent(a: SentEntry[], b: SentEntry[]): SentEntry[] {
+  const seen = new Set<string>();
+  const all: SentEntry[] = [];
+  for (const e of [...a, ...b]) {
+    const k = `${e.at}|${e.level}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    all.push(e);
+  }
+  return all.sort((x, y) => x.at - y.at).slice(-SENT_MAX);
 }
 
 /** The JSON of a value with every object's keys sorted: equal content, equal text. */
