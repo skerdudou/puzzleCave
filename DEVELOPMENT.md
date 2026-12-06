@@ -245,7 +245,11 @@ One-time setup, from `packages/records`:
    the table `entries`).
 3. A fine-grained GitHub token limited to the repository, permission Issues: write, with an
    expiry (note the date: after it, issues can no longer be opened), then
-   `npx wrangler secret put GITHUB_TOKEN`.
+   `npx wrangler secret put GITHUB_TOKEN` (in a real terminal: run through a non-interactive
+   shell it stores an empty value). Check it with `GET /health`
+   (https://puzzlecave-records.puzzlecave.workers.dev/health): `{"github":"ok"}`, else
+   `unauthorized` (wrong or expired token), `forbidden` (no access to the repo's issues) or
+   `missing`. It reads one issue and creates nothing.
 4. The labels `record` and `check-solver` in the repository (Issues › Labels).
 
 `wrangler.toml` holds the other settings: `ALLOWED_ORIGINS` (comma-separated CORS origins: the

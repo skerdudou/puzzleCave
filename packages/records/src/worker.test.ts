@@ -143,6 +143,63 @@ describe('GET /board', () => {
   });
 });
 
+describe('GET /health', () => {
+  const answering = (status: number) => vi.fn(async () => new Response('[]', { status }));
+  const health = async (fetchImpl: ReturnType<typeof answering>, e: Env = env) => {
+    const res = await handle(get('/health'), e, { store: new MemoryStore(), fetchImpl });
+    return { res, body: (await res.json()) as { github: string; status?: number } };
+  };
+
+  it("reads the repo's issues with the token, creating nothing, and is not cached", async () => {
+    const fetchImpl = answering(200);
+    const { res, body } = await health(fetchImpl);
+    expect(res.status).toBe(200);
+    expect(body).toEqual({ github: 'ok' });
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(
+      'https://api.github.com/repos/skerdudou/puzzleCave/issues?per_page=1&state=all',
+    );
+    expect(init.method ?? 'GET').toBe('GET');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer secret-token');
+  });
+
+  it('says unauthorized when GitHub refuses the token (wrong or expired)', async () => {
+    expect((await health(answering(401))).body).toEqual({ github: 'unauthorized' });
+  });
+
+  it("says forbidden when the token has no access to the repo's issues", async () => {
+    expect((await health(answering(403))).body).toEqual({ github: 'forbidden' });
+    expect((await health(answering(404))).body).toEqual({ github: 'forbidden' });
+  });
+
+  it('gives the status of any other answer, and an error when GitHub cannot be reached', async () => {
+    expect((await health(answering(500))).body).toEqual({ github: 'error', status: 500 });
+    const failing = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    expect((await health(failing as never)).body).toEqual({ github: 'error' });
+  });
+
+  it('says missing without calling GitHub when there is no token', async () => {
+    const fetchImpl = answering(200);
+    const { body } = await health(fetchImpl, { ...env, GITHUB_TOKEN: '' });
+    expect(body).toEqual({ github: 'missing' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('never gives the token back', async () => {
+    for (const status of [200, 401, 403, 500]) {
+      const res = await handle(get('/health'), env, {
+        store: new MemoryStore(),
+        fetchImpl: answering(status),
+      });
+      expect(await res.text()).not.toContain('secret-token');
+    }
+  });
+});
+
 describe('POST /submit', () => {
   it("answers the stored entry's at", async () => {
     const store = new MemoryStore();

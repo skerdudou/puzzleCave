@@ -96,6 +96,16 @@ async function best(store: RecordStore) {
   return out;
 }
 
+/** The headers of a GitHub REST call made with the Worker's token. */
+function githubHeaders(env: Env): Record<string, string> {
+  return {
+    Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'puzzlecave-records',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+}
+
 async function openIssue(
   r: NewEntry,
   previous: Previous,
@@ -107,13 +117,7 @@ async function openIssue(
   try {
     const res = await fetchImpl(`https://api.github.com/repos/${env.REPO}/issues`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'puzzlecave-records',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'Content-Type': 'application/json',
-      },
+      headers: { ...githubHeaders(env), 'Content-Type': 'application/json' },
       body: JSON.stringify(issue),
     });
     if (!res.ok) throw new Error(`GitHub answered ${res.status}: ${await res.text()}`);
@@ -193,6 +197,28 @@ async function board(url: URL, store: RecordStore) {
   return { entries: rankingFor(entry, await store.list(id)) };
 }
 
+/**
+ * GET /health: whether GitHub accepts the Worker's token for the repo's issues, checked by reading
+ * one issue (nothing is created). The secret cannot be read back, so this is how its deployed value
+ * is checked, and how its expiry shows. The token itself is never given back.
+ */
+async function health(env: Env, fetchImpl: typeof fetch) {
+  if (!env.GITHUB_TOKEN) return { github: 'missing' } as const;
+  try {
+    const res = await fetchImpl(
+      `https://api.github.com/repos/${env.REPO}/issues?per_page=1&state=all`,
+      { method: 'GET', headers: githubHeaders(env) },
+    );
+    if (res.ok) return { github: 'ok' } as const;
+    if (res.status === 401) return { github: 'unauthorized' } as const;
+    // a fine-grained token without access to the repo gets 404 (the repo looks absent) or 403
+    if (res.status === 403 || res.status === 404) return { github: 'forbidden' } as const;
+    return { github: 'error', status: res.status } as const;
+  } catch {
+    return { github: 'error' } as const;
+  }
+}
+
 /** The router; the tests give it a store and a fetch of their own. */
 export async function handle(request: Request, env: Env, deps: Deps = {}): Promise<Response> {
   const cors = corsHeaders(request, env);
@@ -217,6 +243,8 @@ export async function handle(request: Request, env: Env, deps: Deps = {}): Promi
       if ('entries' in out) return json(out, cors, { 'Cache-Control': 'public, max-age=60' });
       return json({ ok: false, reason: out.reason satisfies Reason }, cors, {}, 404);
     }
+    if (pathname === '/health' && request.method === 'GET')
+      return json(await health(env, fetchImpl), cors, { 'Cache-Control': 'no-store' });
     if (pathname === '/submit' && request.method === 'POST')
       return json(await submit(request, env, store, fetchImpl), cors);
     return new Response('Not found', { status: 404, headers: cors });
