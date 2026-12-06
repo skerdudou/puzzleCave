@@ -3,6 +3,9 @@
 name = "puzzlecave-records"
 main = "src/worker.ts"
 compatibility_date = "2026-12-01"
+# served at https://puzzlecave-records.puzzlecave.workers.dev; no per-version preview URLs
+workers_dev = true
+preview_urls = false
 
 [vars]
 ALLOWED_ORIGINS = "https://skerdudou.github.io"
