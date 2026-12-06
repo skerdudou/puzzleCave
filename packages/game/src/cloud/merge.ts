@@ -1,5 +1,6 @@
 import { bestMasterMedal, bestMedal, type LevelRecord } from '@puzzlecave/core';
 import { SENT_MAX, type SaveData, type SavedReplay, type SentEntry } from '../save';
+import { mergeStats } from '../stats/identity';
 
 /**
  * How two saves are merged (docs/superpowers/specs/2026-12-05-drive-cloud-save-design.md › Merge):
@@ -124,6 +125,9 @@ export function mergeSaves(local: SaveData, remote: SaveData, mode: SyncMode): M
   if (trigram !== undefined) merged.trigram = trigram;
   const sent = mergeSent(local.sent ?? [], remote.sent ?? []);
   if (sent.length > 0) merged.sent = sent;
+  // the anonymous stats id: the latest change wins (an opt-out included)
+  const stats = mergeStats(local.stats, remote.stats);
+  if (stats !== undefined) merged.stats = stats;
   return { merged, conflicts };
 }
 

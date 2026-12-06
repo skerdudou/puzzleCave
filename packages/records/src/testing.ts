@@ -16,6 +16,7 @@ export const LEVELS_DIR = fileURLToPath(new URL('../../../levels', import.meta.u
 export function packEntries(): {
   entries: Record<string, LevelEntry>;
   solutions: Record<string, string>;
+  chapters: string[][];
 } {
   const pack = loadPack(LEVELS_DIR);
   if (pack.errors.length) throw new Error(pack.errors.join('\n'));
@@ -30,5 +31,5 @@ export function packEntries(): {
     },
     pack.chapters,
   );
-  return { entries, solutions };
+  return { entries, solutions, chapters: pack.chapters.map((c) => [...c.levels]) };
 }

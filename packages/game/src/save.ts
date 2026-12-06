@@ -19,6 +19,7 @@ import {
   type DragMode,
 } from './input/drag';
 import { isTouchControl, type TouchControl } from './input/tapZones';
+import { sanitiseStats, type StatsIdentity } from './stats/identity';
 import { cleanVolume } from './volume';
 
 export interface Settings {
@@ -87,6 +88,8 @@ export interface SaveData {
    * highlighted on the ranking screen; the newest SENT_MAX are kept
    */
   sent?: SentEntry[];
+  /** the anonymous id of the play statistics (src/stats); absent until first needed */
+  stats?: StatsIdentity;
 }
 export interface SentEntry {
   level: string;
@@ -261,6 +264,8 @@ export function parseSave(raw: string, ctx: SaveContext = NO_LEVELS): SaveData {
   if (typeof obj.trigram === 'string' && isTrigramAllowed(obj.trigram)) save.trigram = obj.trigram;
   const sent = sanitiseSent(obj.sent);
   if (sent.length > 0) save.sent = sent;
+  const stats = sanitiseStats(obj.stats);
+  if (stats) save.stats = stats;
   return save;
 }
 

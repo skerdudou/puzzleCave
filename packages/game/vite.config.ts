@@ -71,7 +71,8 @@ export default defineConfig(({ mode }) => {
           globPatterns: ['**/*.{js,css,html,png,mp3,woff2}'],
           // the presentation page (public/about.html, the OAuth consent screen's home page) is
           // for visitors, not the game: not downloaded with it
-          globIgnores: ['**/about.html', '**/about/**'],
+          // the preview's Stats page (stats.html) is not the game either
+          globIgnores: ['**/about.html', '**/about/**', '**/stats.html'],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           // the previous version's files are deleted once the new one takes over
           cleanupOutdatedCaches: true,
@@ -81,11 +82,18 @@ export default defineConfig(({ mode }) => {
           // nor the presentation page with the game's index.html (it is not precached, above)
           navigateFallbackDenylist: [
             /\/about\.html$/,
+            /\/stats\.html$/,
             ...(preview ? [] : [/\/preview-[^/]+(\/|$)/]),
           ],
         },
       }),
     ],
-    build: { target: 'es2022' },
+    build: {
+      target: 'es2022',
+      rollupOptions: {
+        // the Stats page is built in the preview only
+        input: { main: 'index.html', ...(preview && { stats: 'stats.html' }) },
+      },
+    },
   };
 });

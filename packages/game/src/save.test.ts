@@ -726,3 +726,22 @@ test("preview keys are apart from the release's", () => {
   expect(RELEASE_KEYS.cloud).toBe('puzzlecave.cloud.v1');
   expect(PREVIEW_KEYS.cloud).toBe('puzzlecave.preview.cloud.v1');
 });
+
+test('parseSave keeps a well-formed stats field and drops a malformed one', () => {
+  const stats = { id: 'A'.repeat(22), since: 5, changed: 6 };
+  expect(parseSave(JSON.stringify({ ...defaultSave(), stats })).stats).toEqual(stats);
+  const optedOut = { id: null, since: 5, changed: 9 };
+  expect(parseSave(JSON.stringify({ ...defaultSave(), stats: optedOut })).stats).toEqual(optedOut);
+  const bads = [
+    { id: 'short', since: 1, changed: 1 },
+    { id: null, since: 'x', changed: 1 },
+    { id: null },
+    'x',
+    7,
+    null,
+  ];
+  for (const bad of bads) {
+    expect('stats' in parseSave(JSON.stringify({ ...defaultSave(), stats: bad }))).toBe(false);
+  }
+  expect(importSave(exportCloud({ ...defaultSave(), stats })).stats).toEqual(stats);
+});

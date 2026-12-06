@@ -12,6 +12,7 @@ import { SaveStore, browserStorage, defaultSave, type SaveData } from './save';
 import { cloud, cloudConfig, initCloud } from './cloud';
 import { confirmCloudConflicts } from './cloudPages';
 import { playSfx } from './sfx';
+import { startStats } from './stats';
 
 export const app = {
   store: new SaveStore(browserStorage(), saveContext, SAVE_KEYS),
@@ -44,6 +45,11 @@ export const app = {
     this.checkRecords(true);
     // the live records, in the background: the game never waits for them (nor reports a failure)
     void refreshLiveRecords().then(() => flushPending());
+    // the anonymous play statistics (src/stats): counted from here, sent in the background
+    startStats(
+      () => this.data,
+      () => void this.persist(),
+    );
     this.initCloud();
   },
   /** The cloud save (src/cloud), when the build and this device allow it; a first sync if connected. */

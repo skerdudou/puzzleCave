@@ -7,3 +7,6 @@ import type { LevelEntry, LevelsFile } from './levels';
 
 /** The bundled levels, by id. */
 export const levels: Record<string, LevelEntry> = (data as LevelsFile).levels;
+
+/** The level ids of each chapter, in order. */
+export const chapters: string[][] = (data as LevelsFile).chapters;

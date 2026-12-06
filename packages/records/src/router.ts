@@ -7,6 +7,8 @@ import { normalizeMoves, parseMoves } from '@puzzlecave/core';
 import { issueFor } from './issue';
 import type { LevelEntry } from './levels';
 import { levels } from './levelsData';
+import { forgetStats, getStats, keyMatches, postStats } from './stats';
+import { D1StatsStore, type StatsStore } from './statsStore';
 import { cutoffOf, rankedRows, rankingFor, recordTop } from './ranking';
 import { D1Store, type NewEntry, type RecordStore, type StoredEntry } from './store';
 import { checkSubmission, isSubmission, type Previous, type Reason } from './submit';
@@ -19,11 +21,14 @@ export interface Env {
   REPO: string;
   /** a secret: fine-grained token, this repository only, Issues: write */
   GITHUB_TOKEN: string;
+  /** a secret: the bearer key of GET /stats (unset: the route answers 503) */
+  STATS_KEY?: string;
 }
 
 export interface Deps {
   store?: RecordStore;
   fetchImpl?: typeof fetch;
+  stats?: StatsStore;
 }
 
 /**
@@ -232,7 +237,7 @@ export async function handle(request: Request, env: Env, deps: Deps = {}): Promi
       headers: {
         ...cors,
         'Access-Control-Allow-Methods': 'GET, POST',
-        'Access-Control-Allow-Headers': 'content-type',
+        'Access-Control-Allow-Headers': 'content-type, authorization',
       },
     });
   try {
@@ -249,6 +254,28 @@ export async function handle(request: Request, env: Env, deps: Deps = {}): Promi
     }
     if (pathname === '/health' && request.method === 'GET')
       return json(await health(env, fetchImpl), cors, { 'Cache-Control': 'no-store' });
+    if (pathname === '/stats' || pathname === '/stats/forget') {
+      const stats = deps.stats ?? new D1StatsStore(env.DB);
+      if (request.method === 'POST') {
+        const origin = request.headers.get('origin');
+        if (origin === null || !originAllowed(origin, env.ALLOWED_ORIGINS))
+          return json({ ok: false, reason: 'origin' }, cors, {}, 403);
+      }
+      if (pathname === '/stats' && request.method === 'POST') {
+        const out = await postStats(request, stats);
+        return json(out, cors, {}, out.ok ? 200 : out.reason === 'busy' ? 503 : 400);
+      }
+      if (pathname === '/stats/forget' && request.method === 'POST') {
+        const out = await forgetStats(request, stats);
+        return json(out, cors, {}, out.ok ? 200 : 400);
+      }
+      if (pathname === '/stats' && request.method === 'GET') {
+        if (!env.STATS_KEY) return json({ ok: false, reason: 'unavailable' }, cors, {}, 503);
+        if (!keyMatches(request, env.STATS_KEY))
+          return json({ ok: false, reason: 'unauthorized' }, cors, {}, 401);
+        return json(await getStats(stats), cors, { 'Cache-Control': 'no-store' });
+      }
+    }
     if (pathname === '/submit' && request.method === 'POST')
       return json(await submit(request, env, store, fetchImpl), cors);
     return new Response('Not found', { status: 404, headers: cors });

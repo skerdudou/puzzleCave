@@ -46,6 +46,8 @@ jobs:
           # these repository variables are unset
           VITE_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           VITE_TOKEN_WORKER_URL: ${{ vars.TOKEN_WORKER_URL }}
+          # the preview's Stats page key (the release never gets it: build-site.sh blanks it)
+          VITE_STATS_KEY: ${{ secrets.VITE_STATS_KEY }}
           # 1: the release offers it too (once Google has verified the app); else the preview only
           CLOUD_IN_RELEASE: ${{ vars.CLOUD_IN_RELEASE }}
         run: bash .github/scripts/build-site.sh site

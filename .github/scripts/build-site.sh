@@ -56,13 +56,22 @@ echo "Release $release at the root"
 # variables are set; in the release only once CLOUD_IN_RELEASE is 1 (until Google has verified the
 # app, its sign-in is not offered to every player)
 if [ "${CLOUD_IN_RELEASE:-}" = 1 ]; then
-  build "$release" "$site"
+  build "$release" "$site" VITE_STATS_KEY=
 else
-  build "$release" "$site" VITE_GOOGLE_CLIENT_ID= VITE_TOKEN_WORKER_URL=
+  build "$release" "$site" VITE_GOOGLE_CLIENT_ID= VITE_TOKEN_WORKER_URL= VITE_STATS_KEY=
   if [ -n "${VITE_TOKEN_WORKER_URL:-}" ] && grep -rqF "$VITE_TOKEN_WORKER_URL" "$site/assets"; then
     echo "::error::the release bundles the cloud save while CLOUD_IN_RELEASE is not 1"
     exit 1
   fi
+fi
+# the preview's Stats page: neither its page nor its key in the release
+if [ -e "$site/stats.html" ]; then
+  echo "::error::the release has a stats.html"
+  exit 1
+fi
+if [ -n "${VITE_STATS_KEY:-}" ] && grep -rqF "$VITE_STATS_KEY" "$site/assets"; then
+  echo "::error::the release bundles the stats key"
+  exit 1
 fi
 
 if [ -z "$preview_dir" ]; then
@@ -73,7 +82,7 @@ else
   sha=$(git rev-parse --short=7 "$preview_ref")
   echo "Preview of main ($sha) in its folder"
   out=$site/preview-$preview_dir
-  build "$preview_ref" "$out" VITE_PREVIEW=1 "VITE_PREVIEW_SHA=$sha"
+  build "$preview_ref" "$out" VITE_PREVIEW=1 "VITE_PREVIEW_SHA=$sha" "VITE_STATS_KEY=${VITE_STATS_KEY:-}"
   # what keeps the preview apart from the release: checked before anything is published
   fail() {
     echo "::error::$1"
@@ -85,6 +94,11 @@ else
     fail "the preview's manifest is not named puzzleCave (preview)"
   grep -rqF 'puzzlecave.preview.save.v1' "$out/assets" ||
     fail "the preview does not save under its own key"
+  if [ -n "${VITE_STATS_KEY:-}" ]; then
+    [ -f "$out/stats.html" ] || fail "the preview has no stats.html"
+  else
+    echo "::warning::The VITE_STATS_KEY secret is not set: the preview's Stats page cannot read the statistics."
+  fi
   if grep -q 'name="robots"' "$site/index.html"; then fail "the release's index.html is marked noindex"; fi
   # the saved solutions: bundled in the preview (its author mode replays them), never in the release
   grep -rqF '# optimal (proven)' "$out/assets" ||

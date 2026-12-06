@@ -1,0 +1,210 @@
+import { resolveThresholds, type Chapter, type LevelData } from '@puzzlecave/core';
+
+/** A histogram: [value, count] pairs, value ascending. */
+export type Histogram = [number, number][];
+
+/** The body of GET /stats, mirrored from packages/records/src/statsStore.ts. */
+export interface StatsAggregates {
+  players: { active7: number; active30: number; total: number };
+  /** over the players active in 30 days */
+  medianLaunches: number | null;
+  medianPlayMs: number | null;
+  levels: Record<
+    string,
+    {
+      players: number;
+      completed: number;
+      firstWinMedian: number | null;
+      grandMasters: number;
+      moves: Histogram;
+      /** the best times in tenths of a second (truncated) */
+      timeDs: Histogram;
+      masterMoves: Histogram;
+      firstWin: Histogram;
+    }
+  >;
+  chapters: { first: string; any: number; all: number }[];
+}
+
+export interface LevelRow {
+  id: string;
+  title: string;
+  finished: number;
+  firstWinMedian: number | null;
+  movesMedian: number | null;
+  goldMovesShare: number | null;
+  timeMedianS: number | null;
+  goldTimeShare: number | null;
+  platinumShare: number | null;
+  grandMasterShare: number | null;
+  warnMoves: boolean;
+  warnTime: boolean;
+  fewData: boolean;
+}
+
+/** Below this share of finishers with gold, a level is flagged as perhaps too hard. */
+export const WARN_SHARE = 0.15;
+/** Below this many finishers, a level's figures are flagged as few data. */
+export const FEW_DATA = 10;
+
+const total = (h: Histogram): number => h.reduce((s, [, c]) => s + c, 0);
+
+/**
+ * The value at index floor(count × q) of the values a histogram counts (the last for q = 1), or
+ * null if empty.
+ */
+export function quantile(h: Histogram, q: number): number | null {
+  const n = total(h);
+  if (n === 0) return null;
+  let index = Math.min(n - 1, Math.floor(n * q));
+  for (const [v, c] of h) {
+    if (index < c) return v;
+    index -= c;
+  }
+  return null;
+}
+
+/** The median of the values a histogram counts (the one at index count/2), or null if empty. */
+export function median(h: Histogram): number | null {
+  return quantile(h, 0.5);
+}
+
+/**
+ * The last `timeDs` bucket (tenths of a second, truncated) wholly within a gold time in seconds:
+ * 16.6 s counts the bucket 165 (16.5 to 16.599 s), not 166.
+ */
+export function goldTimeLimitDs(goldS: number): number {
+  return Math.round(goldS * 10) - 1;
+}
+
+/** The values lo to hi (both included) of a histogram, grouped. */
+export interface Bin {
+  lo: number;
+  hi: number;
+  count: number;
+}
+
+export interface Binned {
+  /** the width of every bin, in the histogram's unit */
+  step: number;
+  /** contiguous, empty ones included */
+  bins: Bin[];
+  /** the values past the last bin (past the cap), counted together */
+  over: { from: number; count: number } | null;
+}
+
+export interface BinOptions {
+  /** at most this many bins */
+  maxBins: number;
+  /** the smallest step (5 for tenths of a second: half seconds) */
+  minStep?: number;
+  /** a bin edge falls on anchor + k × step (default 0) */
+  anchor?: number;
+  /** values the bins cover even without data (the thresholds) */
+  extent?: [number, number];
+  /** the values past the bin holding the cap go to the overflow bin */
+  cap?: number;
+}
+
+/** The steps 1, 2, 5, 10, 20, 50… from `min` up. */
+function* niceSteps(min: number): Generator<number> {
+  for (let p = 1; ; p *= 10) {
+    for (const m of [1, 2, 5]) if (m * p >= min) yield m * p;
+  }
+}
+
+/**
+ * Groups a histogram of integer values into contiguous bins of a 1-2-5 step (the smallest that
+ * fits in maxBins), their edges on anchor + k × step. Every count lands in one bin or in the
+ * overflow.
+ */
+export function binHistogram(h: Histogram, o: BinOptions): Binned {
+  if (h.length === 0) return { step: o.minStep ?? 1, bins: [], over: null };
+  const anchor = o.anchor ?? 0;
+  let lo = h[0]![0];
+  let hi = h.at(-1)![0];
+  if (o.extent) {
+    lo = Math.min(lo, o.extent[0]);
+    hi = Math.max(hi, o.extent[1]);
+  }
+  if (o.cap !== undefined) hi = Math.min(hi, Math.max(o.cap, lo));
+  const index = (v: number, step: number) => Math.floor((v - anchor) / step);
+  let step = 1;
+  for (step of niceSteps(o.minStep ?? 1)) {
+    if (index(hi, step) - index(lo, step) + 1 <= Math.max(1, o.maxBins)) break;
+  }
+  const first = index(lo, step);
+  const bins: Bin[] = [];
+  for (let k = first; k <= index(hi, step); k++) {
+    const start = anchor + k * step;
+    bins.push({ lo: start, hi: start + step - 1, count: 0 });
+  }
+  const end = bins.at(-1)!.hi;
+  let past = 0;
+  for (const [v, c] of h) {
+    if (v > end) past += c;
+    else bins[index(v, step) - first]!.count += c;
+  }
+  return { step, bins, over: past > 0 ? { from: end + 1, count: past } : null };
+}
+
+/**
+ * Where a chart's scale ends when the histogram has a long tail (a player who left the level
+ * running): 1.5 × the 90th percentile, or the extent (the highest threshold) if higher. Undefined
+ * when the values do not reach far past it.
+ */
+export function displayCap(h: Histogram, extentHi: number): number | undefined {
+  const q = quantile(h, 0.9);
+  if (q === null) return undefined;
+  const cap = Math.max(extentHi, Math.ceil(q * 1.5));
+  return h.at(-1)![0] > cap * 1.25 ? cap : undefined;
+}
+
+/** The share of the histogram's total whose value is at most `limit`, or null if it is empty. */
+export function shareAtMost(h: Histogram, limit: number): number | null {
+  const n = total(h);
+  if (n === 0) return null;
+  return h.reduce((s, [v, c]) => (v <= limit ? s + c : s), 0) / n;
+}
+
+/**
+ * The rows of a chapter's table, against the thresholds of the bundle that serves the page (the
+ * current ones: the histograms hold raw scores, not the medals of their day). The time thresholds
+ * are in seconds, while the histogram's `timeDs` buckets are tenths of a second (truncated): a
+ * bucket counts as gold only when all of it is within the gold time, so a gold time of 16.6 s
+ * counts the bucket 165 (16.5 to 16.599 s) but not 166. The share may be up to 0.1 s short, never
+ * over.
+ */
+export function levelRows(
+  agg: StatsAggregates,
+  chapter: Chapter,
+  levelOf: (id: string) => LevelData,
+): LevelRow[] {
+  return chapter.levels.map((id) => {
+    const level = levelOf(id);
+    const th = resolveThresholds(level.thresholds);
+    const s = agg.levels[id];
+    const finished = s?.completed ?? 0;
+    const goldMovesShare = s && th.moves ? shareAtMost(s.moves, th.moves.gold) : null;
+    // a bucket of tenths counts as gold only when all of it is within the gold time
+    const goldTimeShare =
+      s && th.time ? shareAtMost(s.timeDs, goldTimeLimitDs(th.time.gold)) : null;
+    const timeMedianDs = s ? median(s.timeDs) : null;
+    return {
+      id,
+      title: `${level.name} (${id})`,
+      finished,
+      firstWinMedian: s?.firstWinMedian ?? null,
+      movesMedian: s ? median(s.moves) : null,
+      goldMovesShare,
+      timeMedianS: timeMedianDs === null ? null : timeMedianDs / 10,
+      goldTimeShare,
+      platinumShare:
+        s && th.grandMasterMoves !== undefined ? shareAtMost(s.moves, th.grandMasterMoves) : null,
+      grandMasterShare: s && finished > 0 ? s.grandMasters / finished : null,
+      warnMoves: goldMovesShare !== null && goldMovesShare < WARN_SHARE,
+      warnTime: goldTimeShare !== null && goldTimeShare < WARN_SHARE,
+      fewData: finished < FEW_DATA,
+    };
+  });
+}

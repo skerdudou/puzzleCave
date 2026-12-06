@@ -51,6 +51,8 @@ export interface LevelEntry {
 /** The content of levels.gen.json. */
 export interface LevelsFile {
   levels: Record<string, LevelEntry>;
+  /** the level ids of each chapter, in order */
+  chapters: string[][];
 }
 
 /** What the saved solutions say, by level id (from packages/game/src/server/solutions.ts). */

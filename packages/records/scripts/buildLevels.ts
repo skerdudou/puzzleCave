@@ -30,6 +30,7 @@ const file: LevelsFile = {
     },
     pack.chapters,
   ),
+  chapters: pack.chapters.map((c) => [...c.levels]),
 };
 writeFileSync(out, JSON.stringify(file));
 console.log(`${out}: ${pack.levels.length} levels`);

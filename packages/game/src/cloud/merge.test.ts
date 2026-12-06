@@ -207,3 +207,28 @@ test('sent: union without duplicates on (level, at), the newest SENT_MAX kept', 
   expect(Math.min(...big.sent!.map((e) => e.at))).toBe(SENT_MAX);
   expect('sent' in mergeSaves(save(), save(), 'sync').merged).toBe(false);
 });
+
+test('mergeSaves takes the stats field with the newer changed', () => {
+  const a = { id: 'A'.repeat(22), since: 1, changed: 10 };
+  const b = { id: null, since: 1, changed: 20 };
+  expect(mergeSaves(save({ stats: a }), save({ stats: b }), 'sync').merged.stats).toEqual(b);
+  expect(mergeSaves(save({ stats: b }), save({ stats: a }), 'first').merged.stats).toEqual(b);
+  expect(mergeSaves(save(), save({ stats: a }), 'sync').merged.stats).toEqual(a);
+  expect('stats' in mergeSaves(save(), save(), 'sync').merged).toBe(false);
+});
+
+test('mergeSaves settles two ids drawn at boot the same way on both devices', () => {
+  const a = { id: 'A'.repeat(22), since: 1, changed: 0 };
+  const c = { id: 'C'.repeat(22), since: 9, changed: 0 };
+  expect(mergeSaves(save({ stats: a }), save({ stats: c }), 'sync').merged.stats).toEqual(a);
+  expect(mergeSaves(save({ stats: c }), save({ stats: a }), 'sync').merged.stats).toEqual(a);
+});
+
+test("a reset merge carries the newer save's stats field", () => {
+  const a = { id: 'A'.repeat(22), since: 1, changed: 10 };
+  const b = { id: 'B'.repeat(22), since: 30, changed: 30 };
+  const remote = mergeSaves(save({ stats: a }), save({ stats: b, resetAt: 500 }), 'sync').merged;
+  expect(remote.stats).toEqual(b);
+  const local = mergeSaves(save({ stats: a, resetAt: 800 }), save({ stats: b }), 'sync').merged;
+  expect(local.stats).toEqual(a);
+});

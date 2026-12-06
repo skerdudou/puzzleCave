@@ -321,6 +321,54 @@ Cleaning the ranking by hand (a test entry, an unwanted one): list the ids, then
 
 (without `--remote`, the local database). The ranking then fills from the next arrivals.
 
+## Play statistics (anonymous)
+
+The same Worker (`packages/records`) receives anonymous play statistics: per level, whether it was
+completed, the best scores and medals, the number of attempts and the attempt of the first win; per
+player, the launches and the play time. Nothing else (no initials, no solutions). The game sends a
+batch (`POST /stats`, text/plain JSON) at launch and when the page is hidden (at most every
+15 minutes); the Options screen has the switch, and switching off has the Worker delete the player's
+rows. The POST routes (`/stats`, `/stats/forget`) take the allowed origins only; `GET /stats` (the aggregates) needs the key. What is sent, how it is counted
+and the privacy rules: `docs/superpowers/specs/2026-12-06-analytics-design.md`. The e2e builds send
+nothing unless the page sets the storage flag `puzzlecave.e2e.stats` to `1`
+(`e2e/stats.spec.ts` mocks `http://records.test/stats`).
+
+Secrets (the key is a shared secret between the Worker and the preview's Stats page):
+
+- On the Worker, from `packages/records`: `npx wrangler secret put STATS_KEY` (in a real terminal:
+  a non-interactive shell stores an empty value).
+- On GitHub (Settings › Secrets and variables › Actions): `VITE_STATS_KEY`, **the same value**. The
+  preview is built with it (the Stats page reads the aggregates with it); the release is built
+  without it, and `build-site.sh` fails if it finds it in the release.
+- Local development: `STATS_KEY=...` in `packages/records/.dev.vars`, and
+  `VITE_STATS_KEY=...` in `packages/game/.env.development.local` (git-ignored by `*.local`).
+
+Going live: the remote migration **before** the deploy, from `packages/records`:
+
+    npx wrangler d1 migrations apply puzzlecave-records --remote
+    npm run deploy
+
+(`0002_stats.sql` creates `players`, `player_levels`, `stats_devices`, `stats_budget` and
+`stats_cache`; the deploy
+also registers the cron.) Deploying first would make the new routes fail on missing tables.
+
+- **Cron**: `17 3 * * *` (daily, UTC) deletes the players unseen for 760 days and the old budget
+  days.
+- **Budget**: the statistics may write at most 60,000 D1 rows a day (`STATS_DAILY_ROWS`), the rest
+  of the free quota being left to the rankings. Past it the Worker answers busy and the games keep
+  their batches and send them again later; nothing is lost.
+- **Aggregates cache**: `GET /stats` keeps its result 10 minutes in the D1 row `stats_cache`
+  (the Cache API does nothing on `*.workers.dev`), so a page load scans the tables at most once
+  per 10 minutes; each refresh writes that row and counts it in the budget.
+- **Stats page**: `stats.html` exists only in the preview of `main`, at
+  `preview-<dir>/stats.html` (see "Preview of `main`"); the release does not contain it.
+- **Deleting one player's rows by hand** (an id the player gave you, or a test), from
+  `packages/records`:
+
+      npx wrangler d1 execute puzzlecave-records --remote --command "DELETE FROM player_levels WHERE player = 'ID'"
+      npx wrangler d1 execute puzzlecave-records --remote --command "DELETE FROM stats_devices WHERE player = 'ID'"
+      npx wrangler d1 execute puzzlecave-records --remote --command "DELETE FROM players WHERE id = 'ID'"
+
 ## Creating levels with Tiled
 
 1. Create an orthogonal map, 16×16 tiles, tile layer data format **CSV**.

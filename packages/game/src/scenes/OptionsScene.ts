@@ -11,6 +11,8 @@ import { FocusList, focusKey } from '../input/focusList';
 import { saveContext } from '../levels';
 import { showNotice } from '../notice';
 import { exportSave, importSave } from '../save';
+import { setStatsEnabled } from '../stats';
+import { ensureStats, renewOnErase } from '../stats/identity';
 import { playSfx, setSfxVolume } from '../sfx';
 import { VOLUME_NOTCHES, channelOfNotch, notchOfVolume, type Channel } from '../volume';
 import { onSceneKeyDown } from '../input/sceneKeys';
@@ -325,10 +327,17 @@ export class OptionsScene extends Phaser.Scene {
 
     // The on/off switches ("Dust: On"): one a line, all as wide as the longest of their words
     // either way, so that a switch pressed changes neither its width nor the lines.
-    type Switch = 'torchlight' | 'dust' | 'vignette' | 'smoothing' | 'floatingBlocks';
+    type Switch = 'torchlight' | 'dust' | 'vignette' | 'smoothing' | 'floatingBlocks' | 'stats';
     const onOff = (key: Switch, on: boolean) =>
       t('labelValue', { label: t(key), value: on ? t('on') : t('off') });
-    const SWITCHES: Switch[] = ['torchlight', 'dust', 'vignette', 'smoothing', 'floatingBlocks'];
+    const SWITCHES: Switch[] = [
+      'torchlight',
+      'dust',
+      'vignette',
+      'smoothing',
+      'floatingBlocks',
+      'stats',
+    ];
     const switchW = Math.max(
       ...SWITCHES.flatMap((k) =>
         [true, false].map((on) => {
@@ -340,6 +349,7 @@ export class OptionsScene extends Phaser.Scene {
       ),
     );
     const switches = (items: [id: string, key: Switch, on: boolean, fn: () => void][]) => {
+      const made: Phaser.GameObjects.Text[] = [];
       items.forEach(([id, key, on, fn], i) => {
         if (i) y += lineStep;
         const b = button(id, cx, y, onOff(key, on), fn);
@@ -348,8 +358,10 @@ export class OptionsScene extends Phaser.Scene {
         const p = b.padding;
         const left = Math.floor(extra / 2);
         b.setPadding(p.left! + left, p.top!, p.right! + extra - left, p.bottom!);
+        made.push(b);
       });
       y += rowStep;
+      return made;
     };
 
     // the volumes: a gauge each, from off to 100 % by tens; off keeps the volume, for the game's
@@ -443,7 +455,7 @@ export class OptionsScene extends Phaser.Scene {
 
     // graphics: the cave ambience and the smoothing, one switch each, like music and effects
     label(t('graphics'));
-    const graphic = (key: Switch): [string, Switch, boolean, () => void] => [
+    const graphic = (key: Exclude<Switch, 'stats'>): [string, Switch, boolean, () => void] => [
       key,
       key,
       s[key],
@@ -542,6 +554,17 @@ export class OptionsScene extends Phaser.Scene {
         }),
       );
     }
+
+    // the anonymous play statistics (src/stats): a derived switch, not a setting. On while the
+    // save holds an id; off drops the id and has the server forget its rows; on draws a new id.
+    lastRow = switches([
+      [
+        'stats',
+        'stats',
+        app.data.stats?.id !== null,
+        () => change(() => setStatsEnabled(app.data.stats?.id === null)),
+      ],
+    ]);
     this.contentH = Math.max(...lastRow.map((b) => b.getBounds().bottom)) + px(24);
 
     // the band at the top, fixed: back to the menu (last in the keyboard's order), its left side
@@ -798,6 +821,8 @@ export class OptionsScene extends Phaser.Scene {
       showNotice(t('importFailed'), '#ff8080');
       return;
     }
+    // a file from before the statistics has no id yet: one is drawn (never an opt-out)
+    ensureStats(data, Date.now());
     app.data = data;
     setLang(data.settings.lang ?? detectLang(navigator.languages ?? []));
     app.persist();
@@ -815,6 +840,7 @@ export class OptionsScene extends Phaser.Scene {
     app.data.achievements = {};
     app.data.replays = {};
     app.data.replayDeletions = {};
+    renewOnErase(app.data, Date.now());
     app.persist();
     showNotice(t('progressReset'));
     this.rebuild();

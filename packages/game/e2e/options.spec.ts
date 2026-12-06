@@ -102,3 +102,21 @@ test('graphics toggles persist', async ({ page }) => {
   });
   expect(await settings()).toMatchObject({ torchlight: false, dust: false, vignette: false });
 });
+
+test('the anonymous statistics switch: off drops the id, on draws a new one', async ({ page }) => {
+  await page.goto('/');
+  await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
+  await page.mouse.click(640, 360 + 56);
+  await expect.poll(async () => (await debug(page)).scene).toBe('Options');
+  const id = async () => (await storedSave(page))?.stats?.id;
+  const first = await id();
+  expect(first).toMatch(/^[A-Za-z0-9_-]{22}$/);
+
+  await clickScrolled(page, 'stats');
+  await expect.poll(id).toBeNull();
+  await expect.poll(async () => (await debug(page)).scene).toBe('Options');
+
+  await clickScrolled(page, 'stats');
+  await expect.poll(id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  expect(await id()).not.toBe(first);
+});

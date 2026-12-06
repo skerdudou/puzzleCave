@@ -1,0 +1,305 @@
+import { describe, expect, it } from 'vitest';
+import type { Chapter, LevelData } from '@puzzlecave/core';
+import {
+  FEW_DATA,
+  binHistogram,
+  displayCap,
+  goldTimeLimitDs,
+  levelRows,
+  median,
+  quantile,
+  shareAtMost,
+  type Binned,
+  type Histogram,
+  type StatsAggregates,
+} from './compute';
+
+type Level = StatsAggregates['levels'][string];
+
+const level = (over: Partial<Level>): Level => ({
+  players: 0,
+  completed: 0,
+  firstWinMedian: null,
+  grandMasters: 0,
+  moves: [],
+  timeDs: [],
+  masterMoves: [],
+  firstWin: [],
+  ...over,
+});
+
+const agg = (levels: StatsAggregates['levels']): StatsAggregates => ({
+  players: { active7: 0, active30: 0, total: 0 },
+  medianLaunches: null,
+  medianPlayMs: null,
+  levels,
+  chapters: [],
+});
+
+const data = (id: string, thresholds: LevelData['thresholds']): LevelData =>
+  ({ id, name: `Level ${id}`, thresholds }) as LevelData;
+
+const chapter = { id: 'c', name: { en: 'C', fr: 'C' }, unlockAfter: 0, levels: ['a'] } as Chapter;
+
+describe('median', () => {
+  it('median of a histogram', () => {
+    expect(median([])).toBeNull();
+    expect(median([[5, 3]])).toBe(5);
+    // values 1, 2, 2, 9: the one at index count/2 = 2
+    expect(
+      median([
+        [1, 1],
+        [2, 2],
+        [9, 1],
+      ]),
+    ).toBe(2);
+  });
+});
+
+describe('shareAtMost', () => {
+  it('counts values ≤ limit', () => {
+    const h: [number, number][] = [
+      [10, 1],
+      [12, 2],
+      [20, 1],
+    ];
+    expect(shareAtMost(h, 12)).toBe(0.75);
+    expect(shareAtMost(h, 9)).toBe(0);
+    expect(shareAtMost(h, 99)).toBe(1);
+    expect(shareAtMost([], 5)).toBeNull();
+  });
+});
+
+describe('levelRows', () => {
+  it('flags warnMoves under 15 % gold and fewData under 10 finishers', () => {
+    // gold at 10 moves: 1 of 20 finishers (5 %)
+    const rows = levelRows(
+      agg({
+        a: level({
+          completed: 20,
+          moves: [
+            [10, 1],
+            [15, 19],
+          ],
+        }),
+      }),
+      chapter,
+      () => data('a', { goldMoves: 10 }),
+    );
+    expect(rows[0]!.warnMoves).toBe(true);
+    expect(rows[0]!.fewData).toBe(false);
+    expect(rows[0]!.warnTime).toBe(false);
+
+    const few = levelRows(
+      agg({ a: level({ completed: FEW_DATA - 1, moves: [[10, 9]] }) }),
+      chapter,
+      () => data('a', { goldMoves: 10 }),
+    );
+    expect(few[0]!.fewData).toBe(true);
+    expect(few[0]!.warnMoves).toBe(false);
+  });
+
+  it('uses the current thresholds, not stored medals', () => {
+    const l = level({
+      completed: 10,
+      moves: [
+        [10, 5],
+        [14, 5],
+      ],
+      timeDs: [
+        [300, 4],
+        [600, 6],
+      ],
+    });
+    const tight = levelRows(agg({ a: l }), chapter, () =>
+      data('a', { goldMoves: 10, platinumMoves: 9, goldTime: 40 }),
+    )[0]!;
+    expect(tight.goldMovesShare).toBe(0.5);
+    expect(tight.platinumShare).toBe(0);
+    expect(tight.goldTimeShare).toBe(0.4);
+    const loose = levelRows(agg({ a: l }), chapter, () =>
+      data('a', { goldMoves: 14, goldTime: 61 }),
+    )[0]!;
+    expect(loose.goldMovesShare).toBe(1);
+    expect(loose.platinumShare).toBe(1);
+    expect(loose.goldTimeShare).toBe(1);
+  });
+
+  it('never counts a time bucket as gold unless all of it is', () => {
+    // the bucket 165 holds 16.5 to 16.599 s, 166 holds 16.6 to 16.699 s: only 165 is within 16.6
+    const l = level({
+      completed: 3,
+      timeDs: [
+        [165, 1],
+        [166, 1],
+        [167, 1],
+      ],
+    });
+    const row = levelRows(agg({ a: l }), chapter, () => data('a', { goldTime: 16.6 }))[0]!;
+    expect(row.goldTimeShare).toBeCloseTo(1 / 3);
+    expect(row.timeMedianS).toBe(16.6);
+  });
+});
+
+describe('quantile', () => {
+  it('the value at index floor(count × q)', () => {
+    const h: Histogram = [
+      [1, 1],
+      [2, 2],
+      [9, 1],
+    ];
+    expect(quantile([], 0.5)).toBeNull();
+    expect(quantile(h, 0)).toBe(1);
+    expect(quantile(h, 0.5)).toBe(median(h));
+    expect(quantile(h, 0.9)).toBe(9);
+    expect(quantile(h, 1)).toBe(9);
+  });
+});
+
+describe('goldTimeLimitDs', () => {
+  it('the last tenth bucket wholly within the gold time', () => {
+    expect(goldTimeLimitDs(16.6)).toBe(165);
+    expect(goldTimeLimitDs(20)).toBe(199);
+  });
+});
+
+const sum = (b: Binned) => b.bins.reduce((s, x) => s + x.count, 0) + (b.over?.count ?? 0);
+
+/** The bins are contiguous, step wide, their edges on anchor + k × step. */
+function expectWellFormed(b: Binned, anchor = 0) {
+  b.bins.forEach((x, i) => {
+    expect(Number.isInteger(x.lo)).toBe(true);
+    expect(x.hi - x.lo + 1).toBe(b.step);
+    expect((((x.lo - anchor) % b.step) + b.step) % b.step).toBe(0);
+    if (i > 0) expect(x.lo).toBe(b.bins[i - 1]!.hi + 1);
+  });
+  if (b.over) expect(b.over.from).toBe(b.bins.at(-1)!.hi + 1);
+}
+
+describe('binHistogram', () => {
+  it('keeps one bin per value when they fit, empty values included', () => {
+    const b = binHistogram(
+      [
+        [10, 3],
+        [12, 1],
+      ],
+      { maxBins: 10 },
+    );
+    expect(b.step).toBe(1);
+    expect(b.bins).toEqual([
+      { lo: 10, hi: 10, count: 3 },
+      { lo: 11, hi: 11, count: 0 },
+      { lo: 12, hi: 12, count: 1 },
+    ]);
+    expect(b.over).toBeNull();
+  });
+
+  it('is empty for an empty histogram', () => {
+    expect(binHistogram([], { maxBins: 10 }).bins).toEqual([]);
+  });
+
+  it('groups a wide range into 1-2-5 steps, counts preserved', () => {
+    const h: Histogram = Array.from({ length: 80 }, (_, i) => [20 + i * 3, 1 + (i % 4)]);
+    const b = binHistogram(h, { maxBins: 30 });
+    expect(b.bins.length).toBeLessThanOrEqual(30);
+    expect(b.step).toBe(10);
+    expect(sum(b)).toBe(h.reduce((s, [, c]) => s + c, 0));
+    expectWellFormed(b);
+    expect(b.bins[0]!.lo).toBe(20);
+  });
+
+  it('aligns the edges on the anchor (a bin ends at the gold limit)', () => {
+    const h: Histogram = Array.from({ length: 40 }, (_, i) => [30 + i, 1]);
+    // gold at 37: a bin starts at 38
+    const b = binHistogram(h, { maxBins: 10, anchor: 38 });
+    expect(b.step).toBe(5);
+    expectWellFormed(b, 38);
+    expect(b.bins.some((x) => x.hi === 37)).toBe(true);
+    expect(sum(b)).toBe(40);
+  });
+
+  it('bins tenths of a second in half or whole seconds at least', () => {
+    const fine = binHistogram(
+      [
+        [161, 1],
+        [168, 2],
+      ],
+      { maxBins: 40, minStep: 5 },
+    );
+    expect(fine.step).toBe(5);
+    expect(fine.bins).toEqual([
+      { lo: 160, hi: 164, count: 1 },
+      { lo: 165, hi: 169, count: 2 },
+    ]);
+    const wide = binHistogram(
+      [
+        [95, 4],
+        [400, 1],
+        [1200, 2],
+      ],
+      { maxBins: 30, minStep: 5 },
+    );
+    expect(wide.step).toBe(50);
+    expect(sum(wide)).toBe(7);
+    expectWellFormed(wide);
+  });
+
+  it('ends a time bin at the gold time when anchored on its tenth', () => {
+    // gold at 16.6 s: a bin starts at the bucket 166, the last one within gold is 165
+    const h: Histogram = [
+      [158, 2],
+      [165, 1],
+      [166, 3],
+      [181, 1],
+    ];
+    const b = binHistogram(h, { maxBins: 40, minStep: 5, anchor: 166 });
+    expect(b.step).toBe(5);
+    expectWellFormed(b, 166);
+    expect(b.bins.some((x) => x.hi === 165)).toBe(true);
+    expect(b.bins.find((x) => x.lo === 166)!.count).toBe(3);
+    expect(sum(b)).toBe(7);
+  });
+
+  it('stretches over the extent, so that every threshold is on the scale', () => {
+    const b = binHistogram([[15, 2]], { maxBins: 20, extent: [12, 19] });
+    expect(b.bins[0]!.lo).toBe(12);
+    expect(b.bins.at(-1)!.hi).toBe(19);
+    expect(sum(b)).toBe(2);
+  });
+
+  it('puts the values past the cap in one overflow bin', () => {
+    const h: Histogram = [
+      [10, 5],
+      [14, 3],
+      [20, 1],
+      [300, 2],
+    ];
+    const b = binHistogram(h, { maxBins: 30, cap: 20 });
+    expect(b.step).toBe(1);
+    expect(b.bins.at(-1)!.hi).toBe(20);
+    expect(b.over).toEqual({ from: 21, count: 2 });
+    expect(sum(b)).toBe(11);
+    expectWellFormed(b);
+  });
+});
+
+describe('displayCap', () => {
+  it('cuts a long tail only, never below the extent', () => {
+    // 90 % of the values at most 12: the cap is 12 × 1.5, or the extent if higher
+    const tail: Histogram = [
+      [10, 50],
+      [12, 45],
+      [600, 5],
+    ];
+    expect(displayCap(tail, 15)).toBe(18);
+    expect(displayCap(tail, 30)).toBe(30);
+    // no long tail: no cap
+    const tight: Histogram = [
+      [10, 50],
+      [14, 45],
+      [16, 5],
+    ];
+    expect(displayCap(tight, 12)).toBeUndefined();
+    expect(displayCap([], 12)).toBeUndefined();
+  });
+});

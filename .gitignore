@@ -11,3 +11,4 @@ playwright-report/
 packages/records/src/levels.gen.json
 .wrangler/
 .dev.vars
+*.local

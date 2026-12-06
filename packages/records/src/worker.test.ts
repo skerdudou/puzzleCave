@@ -10,9 +10,9 @@ import worker from './worker';
 // saved solution beats it
 vi.mock('./levelsData', async () => {
   const { packEntries } = await import('./testing');
-  const { entries } = packEntries();
+  const { entries, chapters } = packEntries();
   const pc04 = entries['pc-04']!;
-  return { levels: { ...entries, 'pc-04': { ...pc04, best: pc04.best! + 10 } } };
+  return { levels: { ...entries, 'pc-04': { ...pc04, best: pc04.best! + 10 } }, chapters };
 });
 
 const letters = (dirs: readonly Dir[]) => dirs.map((d) => d[0]!.toUpperCase()).join('');
@@ -564,7 +564,7 @@ describe('CORS', () => {
       expect((await best(origin)).headers.get('access-control-allow-origin')).toBeNull();
   });
 
-  it('answers a preflight with 204', async () => {
+  it('preflight allows the authorization header and answers 204', async () => {
     const res = await handle(
       new Request('https://records.example/submit', {
         method: 'OPTIONS',
@@ -576,7 +576,7 @@ describe('CORS', () => {
     expect(res.status).toBe(204);
     expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
     expect(res.headers.get('access-control-allow-methods')).toBe('GET, POST');
-    expect(res.headers.get('access-control-allow-headers')).toBe('content-type');
+    expect(res.headers.get('access-control-allow-headers')).toBe('content-type, authorization');
   });
 });
 

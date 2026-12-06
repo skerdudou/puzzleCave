@@ -36,6 +36,8 @@ import { boundsOf, centreOf, zoneArea, zoneAt, zonePolygon, type Box } from '../
 import { DEEP_THOUGHT, Stillness } from '../achievements';
 import { COUNTDOWN_WARN_MS, RunClock, countdown } from '../runClock';
 import { showNotice } from '../notice';
+import { statsAttempt, statsFinished, statsLeft } from '../stats';
+import { recordChanged } from '../stats/tracker';
 import { playSfx, sfxFor, type Sfx } from '../sfx';
 import { BumpGate } from '../input/bumpGate';
 import {
@@ -195,6 +197,8 @@ export class GameScene extends Phaser.Scene {
     this.events.once('shutdown', () => this.undoHold.stop());
     this.awake = null;
     this.events.once('shutdown', () => this.keepScreenOn(false));
+    // leaving the level ends its run (the statistics hold its attempt back until then)
+    this.events.once('shutdown', () => statsLeft());
     this.buildHud();
     // over the board (it can be closed): the board keeps the zoom it has without it
     this.showBanner();
@@ -1037,6 +1041,9 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     const now = performance.now();
+    // A run's first move is an attempt. A restart undone by Undo brings back its run's started
+    // clock: that run goes on, and is not counted again.
+    if (!this.clock.started) statsAttempt(this.level.id);
     this.clock.begin(now);
     this.stillness.act(this.clock.elapsed(now));
     this.board.apply(after, events, this.anim.next(now));
@@ -1281,7 +1288,9 @@ export class GameScene extends Phaser.Scene {
     };
     const medals = award(this.level, result, hasMaster(this.level.id));
     const previous = app.data.levels[this.level.id];
-    app.data.levels[this.level.id] = recordRun(previous, result, medals);
+    const record = recordRun(previous, result, medals);
+    app.data.levels[this.level.id] = record;
+    statsFinished(this.level.id, previous?.completed === true, recordChanged(previous, record));
     app.persist();
     app.checkRecords();
     setDebug({ lastResult: result, lastAward: medals });
