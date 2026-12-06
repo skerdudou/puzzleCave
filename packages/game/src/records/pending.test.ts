@@ -30,6 +30,28 @@ test('two adds for one level keep the shorter', () => {
   expect(p.take().map((s) => s.moves)).toEqual(['UU']);
 });
 
+test('malformed stored entries are dropped at load', () => {
+  const kv = memory();
+  const good = sub('UDLR');
+  kv.setItem(
+    'k',
+    JSON.stringify([
+      good,
+      null,
+      'x',
+      { ...good, level: 5 },
+      { ...good, mode: 'fast' },
+      { ...good, moves: 'UDX' },
+      { ...good, moves: '' },
+      { ...good, by: null },
+      { ...good, fp: undefined },
+    ]),
+  );
+  expect(makePending(kv, 'k', fpOf).take()).toEqual([good]);
+  kv.setItem('k', JSON.stringify({ not: 'a list' }));
+  expect(makePending(kv, 'k', fpOf).take()).toEqual([]);
+});
+
 test.each([
   ['version', 1],
   ['network', 1],

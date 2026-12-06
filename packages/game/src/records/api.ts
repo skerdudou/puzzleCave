@@ -89,9 +89,18 @@ export function sanitiseTable(raw: unknown): LiveTable {
   return out;
 }
 
-/** No fetch in the e2e tests unless they mock a records URL (the config sets VITE_RECORDS_URL). */
-const disabled = () =>
-  import.meta.env.VITE_E2E === '1' && import.meta.env.VITE_RECORDS_URL === undefined;
+/**
+ * No fetch in the e2e builds unless the page opted in (records.spec.ts, which mocks the Worker,
+ * sets this storage flag): the other specs would log the unreachable URL's failed requests.
+ */
+const disabled = (): boolean => {
+  if (import.meta.env.VITE_E2E !== '1') return false;
+  try {
+    return localStorage.getItem('puzzlecave.e2e.records') !== '1';
+  } catch {
+    return true;
+  }
+};
 
 /** fetch with a timeout; every failure (network, timeout, aborted) rejects. */
 async function timed(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {

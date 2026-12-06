@@ -55,7 +55,8 @@ export default defineConfig({
     env: {
       VITE_E2E_FPS: String(E2E_FPS),
       VITE_E2E: '1',
-      // the records Worker: unreachable unless a spec mocks it (page.route); failures are swallowed
+      // the records Worker: fetched only by a page that opts in (localStorage puzzlecave.e2e.records
+      // = '1', records.spec.ts), which mocks it (page.route)
       VITE_RECORDS_URL: 'http://records.test',
     },
   },

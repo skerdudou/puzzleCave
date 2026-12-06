@@ -97,6 +97,10 @@ test('grand master line: a record without an author does not name one', () => {
   expect(thresholdRows(th, true, undefined, { moves: 170 })[2]!.tiers[1]!.text).toBe(
     '≤ 196 moves (doable in 170)',
   );
+  // an anonymous live first ('???') is not named either
+  expect(thresholdRows(th, true, undefined, { moves: 170, by: '???' })[2]!.tiers[1]!.text).toBe(
+    '≤ 196 moves (doable in 170)',
+  );
 });
 
 test('master row in French: the moves word is translated', () => {

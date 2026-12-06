@@ -37,9 +37,9 @@ export function makeEffectiveRecord(
 /**
  * Whether a won run of `moves` enters the level's ranking, built from injected tables; undefined
  * when it does not (the level is not ranked, or the ranking is full and the run is not below its
- * 10th). `record`: strictly below the first. Without live data for the level (none, or another
- * layout), the ranking is the built-in record alone (one entry, never full): any run enters, and
- * `record` compares with the built-in record. The rank is not estimated: the Worker answers it.
+ * 10th). `record`: strictly below the first. Without usable live data for the level (none, or
+ * another layout), only a run strictly below the built-in record is offered (as a record): the
+ * ranking's state is unknown. The rank is not estimated: the Worker answers it.
  */
 export function makeEntersRanking(
   builtIn: Record<string, number>,
@@ -54,8 +54,9 @@ export function makeEntersRanking(
       if (l.cutoff !== null && moves >= l.cutoff) return undefined;
       return { record: moves < l.top.moves };
     }
+    // nothing known of the ranking: offered only for a run below the built-in record
     const b = builtIn[id];
-    return { record: b !== undefined && moves < b };
+    return b !== undefined && moves < b ? { record: true } : undefined;
   };
 }
 

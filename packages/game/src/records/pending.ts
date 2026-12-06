@@ -17,11 +17,25 @@ type Send = (s: Submission) => Promise<SubmitAnswer | 'network'>;
 const RETRY = new Set(['network', 'version', 'unknown-level', 'server']);
 // (not-ranked, no-ranking, bad-request, bad-trigram, not-won: dropped without a message)
 
+/** A stored submission of the right shape (the storage may hold anything). */
+function isSubmission(v: unknown): v is Submission {
+  if (typeof v !== 'object' || v === null) return false;
+  const s = v as Record<string, unknown>;
+  return (
+    typeof s.level === 'string' &&
+    (s.mode === 'normal' || s.mode === 'master') &&
+    typeof s.moves === 'string' &&
+    /^[UDLR]+$/.test(s.moves) &&
+    typeof s.by === 'string' &&
+    typeof s.fp === 'string'
+  );
+}
+
 function load(storage: KV | null, key: string): Submission[] {
   try {
     const raw = storage?.getItem(key);
     const v: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(v) ? (v as Submission[]) : [];
+    return Array.isArray(v) ? v.filter(isSubmission) : [];
   } catch {
     return [];
   }
@@ -101,5 +115,4 @@ const pending = makePending(
 );
 
 export const addPending = pending.add;
-export const takePending = pending.take;
 export const flushPending = (send: Send = submitRecord): Promise<void> => pending.flush(send);

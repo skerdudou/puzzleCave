@@ -49,7 +49,7 @@ function row(
  * the two are equal (no platinumMoves) only grand master is shown: such a finish earns it. A
  * move limit equal to the level's proven optimum (`optimum`: nobody does fewer) reads "=": the
  * gold of an easy level ("= 26"), its grand master ("= 401 moves"). `bestKnown` (the best known
- * solution (moves and author), given once the player holds grand master): where it beats the
+ * solution (moves and author; no author or `???`: not named), given once the player holds grand master): where it beats the
  * grand master limit, it follows it, "≤ 196 moves (doable in 170 by ABC)".
  */
 export function thresholdRows(
@@ -72,7 +72,7 @@ export function thresholdRows(
       medal: 'grandMaster',
       text:
         bestKnown !== undefined && bestKnown.moves < gm
-          ? bestKnown.by === undefined
+          ? bestKnown.by === undefined || bestKnown.by === '???'
             ? t('grandMasterBeatenAnon', { moves: gm, best: bestKnown.moves })
             : t('grandMasterBeaten', { moves: gm, best: bestKnown.moves, who: bestKnown.by })
           : text(gm),

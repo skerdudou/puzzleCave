@@ -38,16 +38,18 @@ test('entersRanking: a level without ranking is undefined', () => {
   expect(enters({}, { plain: 20 })('plain', 5)).toBeUndefined();
 });
 
-test('entersRanking: without live data, the built-in record alone (never full)', () => {
+test('entersRanking: without live data, only a run below the built-in record', () => {
   const e = enters({});
   expect(e('a', 19)).toEqual({ record: true });
-  expect(e('a', 20)).toEqual({ record: false });
-  expect(e('a', 99)).toEqual({ record: false });
-  expect(enters({}, {})('a', 5)).toEqual({ record: false });
+  expect(e('a', 20)).toBeUndefined();
+  expect(e('a', 99)).toBeUndefined();
+  expect(enters({}, {})('a', 5)).toBeUndefined();
 });
 
 test('entersRanking: a live entry with another fp is as no live data', () => {
-  expect(enters({ a: live(10, 'X', 'old', 12) })('a', 25)).toEqual({ record: false });
+  const e = enters({ a: live(10, 'X', 'old', 12) });
+  expect(e('a', 25)).toBeUndefined();
+  expect(e('a', 19)).toEqual({ record: true });
 });
 
 test('entersRanking: below the cutoff enters, at or above does not; record is below top', () => {

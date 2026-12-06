@@ -75,6 +75,8 @@ async function mockWorker(page: Page, init: Partial<Worker> = {}): Promise<Worke
     submitted: [],
     ...init,
   };
+  // the e2e builds fetch the records only for a page that opts in (src/records/api.ts)
+  await page.addInitScript(() => localStorage.setItem('puzzlecave.e2e.records', '1'));
   await page.route('http://records.test/**', async (route: Route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
@@ -315,6 +317,33 @@ test('the ranking from the result: nothing sent, the offer again, sent once on l
   await page.keyboard.press('Escape');
   await waitScene(page, 'Result');
   expect(worker.submitted).toEqual([]);
+  await expect
+    .poll(() => field(page, 'recordOffer'))
+    .toEqual({ kind: 'optimum', from: null, to: N });
+  expect(worker.submitted).toEqual([]);
+
+  // left without an answer: sent anonymously, once
+  await page.keyboard.press('Escape');
+  await waitScene(page, 'Select');
+  await expect.poll(() => worker.submitted.length).toBe(1);
+  expect(worker.submitted[0]!.by).toBe('???');
+  await toast(page, 'Sent: rank 3!');
+  expect(worker.submitted).toHaveLength(1);
+});
+
+test('Watch replay from the result: nothing sent, the offer again, sent once on leaving', async ({
+  page,
+}) => {
+  const worker = await mockWorker(page);
+  await toLevel(page, ID);
+  await playToOffer(page);
+  await clickText(page, 'Watch replay', () => waitScene(page, 'Replay'));
+  // a while in the replay player: still nothing sent
+  await expect.poll(() => field(page, 'replayTotal')).toBe(N);
+  await page.waitForTimeout(300);
+  expect(worker.submitted).toEqual([]);
+  await page.keyboard.press('Escape');
+  await waitScene(page, 'Result');
   await expect
     .poll(() => field(page, 'recordOffer'))
     .toEqual({ kind: 'optimum', from: null, to: N });

@@ -276,8 +276,12 @@ export class ResultScene extends Phaser.Scene {
       mode !== 'master' &&
       masterState(levelId, app.data.levels[levelId], app.masterOpen) === 'open';
     const playMaster = () => this.scene.start('Game', { levelId, mode: 'master' });
+    // a visit to the ranking or to the replay player is not leaving: the run is not sent, its offer
+    // shows again on return (the back data carries the run's offerState)
+    let roundTrip = false;
     // the run just played, in the replay player (with Save and Export); Escape comes back here
-    const watch = () =>
+    const watch = () => {
+      roundTrip = true;
       this.scene.start('Replay', {
         levelId,
         moves: moveLog,
@@ -288,6 +292,7 @@ export class ResultScene extends Phaser.Scene {
         // author mode: the run's tools (its Tiled properties, saved as the level's solution)
         ...(app.author && { authorRun: { timeMs: result.timeMs } }),
       });
+    };
     setDebug({ resultMasterButton: masterBtn });
     // the buttons in reading order: Replay, Master (when open), Watch, then Menu, Next (when there is
     // one); all of one size and one width. The keyboard goes from one to the next (arrows, Tab)
@@ -303,11 +308,9 @@ export class ResultScene extends Phaser.Scene {
     first.push({ id: 'watch', label: t('watchReplay'), press: watch, key: 'resultKeyWatch' });
     // the level's top 10 (a ranked level); Escape there comes back here
     const ranked = isRanked(levelId);
-    // a visit to the ranking is not leaving: the run is not sent, its offer shows again on return
-    let toRanking = false;
     const ranking = () => {
       if (!ranked) return;
-      toRanking = true;
+      roundTrip = true;
       this.scene.start('Ranking', {
         levelId,
         back: 'Result',
@@ -416,9 +419,9 @@ export class ResultScene extends Phaser.Scene {
     this.scale.on('resize', onResize);
     this.events.once('shutdown', () => {
       this.scale.off('resize', onResize);
-      // to the ranking: it comes back here with the same run, still unanswered
-      if (!offer || toRanking) return;
-      // left any other way (Next, Menu, Replay, Watch, Master, Escape) without an answer: sent
+      // to the ranking or the replay player: it comes back here with the same run, still unanswered
+      if (!offer || roundTrip) return;
+      // left any other way (Next, Menu, Replay, Master, Escape) without an answer: sent
       // anonymously. A re-layout (a resize, maybe several queued) starts this screen again with
       // the same run in the same step: once it has, nothing is sent
       setTimeout(() => {

@@ -22,7 +22,6 @@ export const BLOCKED_TRIGRAMS: ReadonlySet<string> = new Set(
     'PUT',
     'CUL',
     'PDS',
-    'SS1',
     'FCK',
     'FUC',
     'CUM',
@@ -41,7 +40,7 @@ export const BLOCKED_TRIGRAMS: ReadonlySet<string> = new Set(
     'NZI',
     // separated forms, kept only where they still read as the word (reviewed by hand, not
     // generated: J.P-like abbreviations of the others read as nothing)
-    'S.S', // SS (SS1)
+    'S.S', // SS
     'S-S',
     'SS.',
     'SS-',
