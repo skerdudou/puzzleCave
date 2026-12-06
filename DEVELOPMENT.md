@@ -215,8 +215,9 @@ is strictly better than the first place it also opens a GitHub issue (label `rec
 it into the repository. Routes: `GET /best` (first place and cutoff of each level, read by the game
 at launch), `GET /board?level=<id>` (the ranking screen), `POST /submit`. The game reads them from
 `VITE_RECORDS_URL` (`packages/game/.env.development`: `http://localhost:8787`; release default
-`https://puzzlecave-records.puzzlecave.workers.dev`; the e2e tests mock `http://records.test`).
-Design (revisions 2 to 4 win over the first sections):
+`https://puzzlecave-records.puzzlecave.workers.dev`; the e2e builds fetch nothing unless the page
+sets the storage flag `puzzlecave.e2e.records` to `1`, as `e2e/records.spec.ts` does, which mocks
+`http://records.test`). Design (revisions 2 to 5 win over the first sections):
 `docs/superpowers/specs/2026-12-05-live-records-design.md`.
 
 The ranking:
