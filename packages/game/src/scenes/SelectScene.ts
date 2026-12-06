@@ -440,7 +440,7 @@ export class SelectScene extends Phaser.Scene {
       th,
       master !== 'none',
       provenOptimum(level.id),
-      bestKnownFor(level.id, rec),
+      bestKnownFor(level.id),
     );
     const tg = this.add.graphics();
     for (const r of rows) {

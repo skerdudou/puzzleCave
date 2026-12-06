@@ -6,7 +6,7 @@ export interface BoardRow {
   moves: number;
   /** the initials (`ABC+` optimized), `???` anonymous or without a known author */
   label: string;
-  /** a short date in the game language, `—` for the baseline */
+  /** a short date in the game language, `—` for an undated solution of the repository */
   date: string;
   /** sent from this device */
   mine: boolean;
@@ -14,10 +14,18 @@ export interface BoardRow {
 
 export const entryLabel = (by: string | null): string => by ?? '???';
 
+const DAY_MS = 86_400_000;
+
+/**
+ * A short date in `lang`, `—` without one. A UTC midnight is a day of a `# by` line (a solution of
+ * the repository): shown as that day in every time zone (a player's entry at that exact
+ * millisecond would be shown in UTC too: no harm).
+ */
 export function shortDate(at: number | null, lang: string): string {
   if (at === null) return '—';
   try {
-    return new Intl.DateTimeFormat(lang, { dateStyle: 'short' }).format(at);
+    const day = at % DAY_MS === 0 ? { timeZone: 'UTC' } : {};
+    return new Intl.DateTimeFormat(lang, { dateStyle: 'short', ...day }).format(at);
   } catch {
     return new Date(at).toISOString().slice(0, 10);
   }

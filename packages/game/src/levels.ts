@@ -38,14 +38,11 @@ export const provenOptimum = (id: string): number | undefined => optima[id];
 
 /**
  * The best known solution (moves and author: the built-in or the live record), for the grand
- * master line, once the player holds grand master on the level (`rec`); else undefined (the line
- * names it only where it beats the limit).
+ * master line, held or not (the ranking shows it to everyone); the line names it only where it
+ * beats the limit.
  */
-export function bestKnownFor(
-  id: string,
-  rec: LevelRecord | undefined,
-): { moves: number; by?: string } | undefined {
-  return rec?.medals.master === 'grandMaster' ? effectiveRecord(id) : undefined;
+export function bestKnownFor(id: string): { moves: number; by?: string } | undefined {
+  return effectiveRecord(id);
 }
 
 /** master mode (and its medals) exists on this level: its chapter does not disable it */

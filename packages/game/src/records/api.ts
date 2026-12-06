@@ -5,11 +5,14 @@ export const RECORDS_URL: string =
   import.meta.env.VITE_RECORDS_URL ?? 'https://puzzlecave-records.puzzlecave.workers.dev';
 
 export interface LiveEntry {
-  /** the first of the ranking */
+  /**
+   * the record to beat: the saved solution (listed or not; by null when uncredited), or a ranked
+   * entry that equals or beats it
+   */
   top: { moves: number; by: string | null };
   /** the 10th's moves when the ranking is full (a run enters below it), else null */
   cutoff: number | null;
-  /** entries in the ranking (at most 10) */
+  /** entries listed in the ranking (at most 10; an uncredited saved solution is not one) */
   count: number;
   fp: string;
 }
@@ -22,7 +25,7 @@ export interface RankedEntry {
   moves: number;
   /** null: no known author; '???': anonymous */
   by: string | null;
-  /** when it was sent (ms since 1970); null for the baseline */
+  /** when it was sent (ms since 1970); a repository solution's day (UTC midnight), null undated */
   at: number | null;
   mode: Mode;
 }
@@ -76,7 +79,7 @@ export function sanitiseTable(raw: unknown): LiveTable {
       (v.cutoff === null || isCount(v.cutoff)) &&
       typeof v.count === 'number' &&
       Number.isInteger(v.count) &&
-      v.count >= 1 &&
+      v.count >= 0 && // 0: an uncredited saved solution is the record, nothing listed
       typeof v.fp === 'string'
     )
       out[id] = {

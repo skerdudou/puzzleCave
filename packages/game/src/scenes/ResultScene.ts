@@ -119,13 +119,7 @@ export class ResultScene extends Phaser.Scene {
     const g = this.add.graphics();
     const th = resolveThresholds(level.thresholds);
     const master = hasMaster(levelId);
-    // (the run is saved already: a grand master won now names the best known solution too)
-    const rows = thresholdRows(
-      th,
-      master,
-      provenOptimum(levelId),
-      bestKnownFor(levelId, app.data.levels[levelId]),
-    );
+    const rows = thresholdRows(th, master, provenOptimum(levelId), bestKnownFor(levelId));
     // each row's best medal held: this run's, or the saved one when the run did worse
     const plan = planReveal({
       award,

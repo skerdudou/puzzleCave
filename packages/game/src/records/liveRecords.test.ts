@@ -118,15 +118,18 @@ test('malformed live entries are dropped: from a cached table and from fetchBest
     e: null,
     g: { top: { moves: 5, by: 'ABC' }, cutoff: 'x', count: 1, fp: 'fp-g' },
     h: { moves: 5, by: 'ABC', at: 1, fp: 'fp-h' },
+    i: { top: { moves: 5, by: 'ABC' }, cutoff: null, count: -1, fp: 'fp-i' },
     f: { top: { moves: 5, by: null }, cutoff: 8, count: 10, fp: 'fp-f' },
+    // an uncredited saved solution: the record, no listed row
+    z: { top: { moves: 5, by: null }, cutoff: null, count: 0, fp: 'fp-z' },
   };
   const st = memory();
   st.setItem('k', JSON.stringify(bad));
   const lr = makeLiveRecords(st, 'k');
-  expect(Object.keys(lr.table())).toEqual(['f']);
+  expect(Object.keys(lr.table())).toEqual(['f', 'z']);
   const eff = makeEffectiveRecord({ a: 20 }, {}, fpOf, lr.table);
   expect(eff('a')).toEqual({ moves: 20, by: undefined });
   const { fetchBest } = await import('./api');
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => bad }));
-  expect(Object.keys((await fetchBest(50))!)).toEqual(['f']);
+  expect(Object.keys((await fetchBest(50))!)).toEqual(['f', 'z']);
 });

@@ -27,6 +27,12 @@ test('a short date in the game language, — without one', () => {
   expect(shortDate(null, 'fr')).toBe('—');
 });
 
+test("a fixed row's day (UTC midnight) is that day in any time zone", () => {
+  const day = Date.UTC(2026, 10, 13);
+  expect(shortDate(day, 'fr')).toBe('13/11/2026');
+  expect(shortDate(day, 'en-US')).toBe('11/13/26');
+});
+
 test('rows: rank, moves, label, date, and the player own entries', () => {
   const { rows, optimized } = boardRows(
     [e(1, null, null), e(2, '???', AT), e(3, 'ABC', AT + 1)],
