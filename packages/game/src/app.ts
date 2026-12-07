@@ -5,8 +5,10 @@ import { detectLang, setLang, t } from './i18n';
 import { showNotice, showToast } from './notice';
 import { achievements, saveContext } from './levels';
 import { PREVIEW, SAVE_KEYS, previewDevMode } from './preview';
+import { bindRankingSave } from './records/identity';
 import { refreshLiveRecords } from './records/liveRecords';
 import { flushPending } from './records/pending';
+import { followRankingId } from './records/rankingSync';
 import { bindSent } from './records/sent';
 import { SaveStore, browserStorage, defaultSave, type SaveData } from './save';
 import { cloud, cloudConfig, initCloud } from './cloud';
@@ -34,6 +36,7 @@ export const app = {
       () => this.data,
       () => void this.persist(),
     );
+    bindRankingSave(() => this.data);
     // the development server; the preview of main by ?dev (remembered, ?dev=0 to leave it); the
     // release never opens author mode (no switch, PREVIEW is the constant false there)
     this.author =
@@ -45,6 +48,10 @@ export const app = {
     this.checkRecords(true);
     // the live records, in the background: the game never waits for them (nor reports a failure)
     void refreshLiveRecords().then(() => flushPending());
+    // the calls on the player's ranking identity still to make, with what the save's ranking id
+    // became since the last launch (an id taken from another device: its entries adopted);
+    // following the id flushes the queue (flushRankingSync)
+    followRankingId(this.data);
     // the anonymous play statistics (src/stats): counted from here, sent in the background
     startStats(
       () => this.data,
@@ -72,6 +79,8 @@ export const app = {
         this.data = d;
         this.store.save(d);
         this.checkRecords(true);
+        // the merge may have taken another device's ranking id (or its leaving the ranking)
+        followRankingId(d);
       },
       storage,
       keys: SAVE_KEYS,

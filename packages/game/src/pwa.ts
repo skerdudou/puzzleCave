@@ -5,6 +5,8 @@ import { app } from './app';
 import { setDebug } from './debug';
 import { hideUpdating, showUpdating } from './notice';
 import { PREVIEW } from './preview';
+import { browserStorage } from './save';
+import { needsWelcome, startScreenFor } from './welcome';
 import { RESUME_SCENES, UpdateGate, checkDue, checkInterval } from './updateGate';
 import { logScene, logUpdate } from './updateLog';
 
@@ -58,9 +60,13 @@ export function showResumeBox(): void {
   if (resume) showUpdating();
 }
 
-/** Where the game starts: the screen it was on before an update, else the main menu. */
+/**
+ * Where the game starts: the welcome screen until it has been completed once (even after an
+ * update's reload), else the screen it was on before an update, else the main menu.
+ */
 export function startScreen(): { scene: string; data: object } {
-  const r = resume ?? { scene: 'Menu', data: {} };
+  const welcome = needsWelcome(app.data, import.meta.env.VITE_E2E === '1', browserStorage());
+  const r = startScreenFor(welcome, resume);
   resume = null;
   return r;
 }

@@ -4,9 +4,11 @@
 /** What Back does on a screen: the one-screen-back of Escape, or leave the game (the menu). */
 export type BackAction = 'escape' | 'leave';
 
-/** The menu (and the loading screen) are the game's first screen: Back leaves from there. */
+/** The menu (and the loading and welcome screens) are the game's first screen: Back leaves there. */
 export function backAction(scene: string | undefined): BackAction {
-  return scene === undefined || scene === 'Menu' || scene === 'Boot' ? 'leave' : 'escape';
+  return scene === undefined || scene === 'Menu' || scene === 'Boot' || scene === 'Welcome'
+    ? 'leave'
+    : 'escape';
 }
 
 /**

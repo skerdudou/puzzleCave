@@ -6,9 +6,11 @@ import { SENT_MAX, sanitiseSent, type SaveData } from '../save';
  */
 export function makeSent(data: () => SaveData, persist: () => void) {
   return {
+    /** The player's entry on `level` now: it replaces their earlier one (one place per level). */
     markSent(level: string, at: number): void {
       const d = data();
-      d.sent = sanitiseSent([...(d.sent ?? []), { level, at }]).slice(-SENT_MAX);
+      const others = (d.sent ?? []).filter((e) => e.level !== level);
+      d.sent = sanitiseSent([...others, { level, at }]).slice(-SENT_MAX);
       persist();
     },
     sentByMe: (level: string, at: number): boolean =>

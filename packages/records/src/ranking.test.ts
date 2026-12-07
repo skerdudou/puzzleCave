@@ -23,6 +23,7 @@ const stored = (moves: number, over: Partial<StoredEntry> = {}): StoredEntry => 
   at: 1000,
   solution: 'U',
   fp: 'f1',
+  owner: `owner-${nextId}`,
   ...over,
 });
 

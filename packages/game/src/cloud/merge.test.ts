@@ -224,6 +224,51 @@ test('mergeSaves settles two ids drawn at boot the same way on both devices', ()
   expect(mergeSaves(save({ stats: c }), save({ stats: a }), 'sync').merged.stats).toEqual(a);
 });
 
+test('mergeSaves takes the ranking field with the newer changed; a tie the same on both sides', () => {
+  const a = { choice: 'anonymous', id: 'A'.repeat(22), changed: 10 } as const;
+  const b = { choice: 'initials', id: 'B'.repeat(22), changed: 20 } as const;
+  const off = { choice: 'off', id: null, changed: 10 } as const;
+  expect(mergeSaves(save({ ranking: a }), save({ ranking: b }), 'sync').merged.ranking).toEqual(b);
+  expect(mergeSaves(save({ ranking: b }), save({ ranking: a }), 'first').merged.ranking).toEqual(b);
+  expect(mergeSaves(save(), save({ ranking: a }), 'sync').merged.ranking).toEqual(a);
+  expect(mergeSaves(save({ ranking: a }), save({ ranking: off }), 'sync').merged.ranking).toEqual(
+    off,
+  );
+  expect(mergeSaves(save({ ranking: off }), save({ ranking: a }), 'sync').merged.ranking).toEqual(
+    off,
+  );
+  expect('ranking' in mergeSaves(save(), save(), 'sync').merged).toBe(false);
+});
+
+test('mergeSaves keeps the earliest welcomed date', () => {
+  expect(mergeSaves(save({ welcomed: 50 }), save({ welcomed: 20 }), 'sync').merged.welcomed).toBe(
+    20,
+  );
+  expect(mergeSaves(save({ welcomed: 20 }), save({ welcomed: 50 }), 'sync').merged.welcomed).toBe(
+    20,
+  );
+  expect(mergeSaves(save(), save({ welcomed: 50 }), 'first').merged.welcomed).toBe(50);
+  expect(mergeSaves(save({ welcomed: 50 }), save(), 'sync').merged.welcomed).toBe(50);
+  expect('welcomed' in mergeSaves(save(), save(), 'sync').merged).toBe(false);
+});
+
+test('a reset merge keeps the ranking identity and the welcome date of both sides', () => {
+  const a = { choice: 'anonymous', id: 'A'.repeat(22), changed: 10 } as const;
+  // the newer save comes from a file without them: they stay
+  const remote = mergeSaves(save({ ranking: a, welcomed: 4 }), save({ resetAt: 500 }), 'sync');
+  expect([remote.merged.resetAt, remote.merged.ranking, remote.merged.welcomed]).toEqual([
+    500,
+    a,
+    4,
+  ]);
+  const local = mergeSaves(save({ resetAt: 800 }), save({ ranking: a, welcomed: 4 }), 'sync');
+  expect([local.merged.resetAt, local.merged.ranking, local.merged.welcomed]).toEqual([800, a, 4]);
+  // both have one: merged as usual
+  const off = { choice: 'off', id: null, changed: 20 } as const;
+  const both = mergeSaves(save({ ranking: off }), save({ ranking: a, resetAt: 500 }), 'sync');
+  expect(both.merged.ranking).toEqual(off);
+});
+
 test("a reset merge carries the newer save's stats field", () => {
   const a = { id: 'A'.repeat(22), since: 1, changed: 10 };
   const b = { id: 'B'.repeat(22), since: 30, changed: 30 };

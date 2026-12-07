@@ -214,7 +214,8 @@ replays a submitted solution against the level; when it enters the top 10 it sto
 is strictly better than the first place it also opens a GitHub issue (label `record`, plus
 `check-solver` when the solution is shorter than the proven lower bound) for the designer to bring
 it into the repository. Routes: `GET /best` (first place and cutoff of each level, read by the game
-at launch), `GET /board?level=<id>` (the ranking screen), `POST /submit`. The game reads them from
+at launch), `GET /board?level=<id>` (the ranking screen), `POST /submit`, and since v1.1.2
+`POST /rename`, `POST /forget-ranking`, `POST /adopt-ranking` (below). The game reads them from
 `VITE_RECORDS_URL` (`packages/game/.env.development`: `http://localhost:8787`; release default
 `https://puzzlecave-records.puzzlecave.workers.dev`; the e2e builds fetch nothing unless the page
 sets the storage flag `puzzlecave.e2e.records` to `1`, as `e2e/records.spec.ts` does, which mocks
@@ -251,6 +252,34 @@ The ranking:
 - The game's "doable in N (by ABC)" after the grand master limit shows whenever the record (the
   built-in one or `/best`'s) beats that limit, **grand master held or not** (the ranking shows the
   record to everyone anyway).
+
+Players and sending (since v1.1.2, design `docs/superpowers/specs/2026-12-07-ranking-id-design.md`):
+
+- The player chooses on the one-time welcome screen (and in Options) to take part with initials,
+  anonymously (`???`), or not at all. A participant has a random **ranking id** in the save (22
+  characters, separate from the statistics id and never sent with it); runs that enter a top 10
+  are sent **automatically** with it. The Worker keeps only its SHA-256 (column `entries.owner`,
+  never published).
+- **One place per player and level**: a worse or equal run answers `not-better`; a better one
+  replaces the player's entry. `POST /rename {id, by}` renames all of a player's entries,
+  `POST /forget-ranking {id}` deletes them (leaving the ranking), `POST /adopt-ranking {from, to}`
+  moves one id's entries to another, keeping the better per level (two devices joined by Drive).
+  These POSTs, and `/submit`, need an allowed origin. The game sends them in order
+  (`records/rankingSync.ts`): one that keeps failing with a server error (or no answer) blocks the
+  calls queued behind it until the Worker answers again.
+- A run **without an id** (a non-participant, or a v1.1.1 game) only counts as a record: if it is
+  strictly better than the best known and than the best id-less run already sent (the table
+  `anon_records`, so that the same record opens one issue), the Worker opens the issue (no `# by`
+  line) and stores nothing in `entries`; otherwise `not-ranked`. When the issue cannot be opened,
+  it answers `server` and remembers nothing: the game keeps the run and sends it again at a later
+  launch. The game sends such a run, and a pending one, without initials, and drops a pending one
+  no longer strictly below the best known.
+- The save is **version 4** since v1.1.2 (the migration from 3 changes nothing): a v1.1.1 game
+  syncing through Drive then finds a newer save and asks for its update (`updateNeeded`) instead
+  of writing it back without the fields it does not know (`ranking`, `welcomed`).
+- Migration `0003_owner.sql` **empties `entries`** (the switch to owned entries, agreed on
+  2026-12-07). Apply it remotely, then deploy at once (a v1.1.1 Worker would insert rows without an
+  owner).
 
 One-time setup, from `packages/records`:
 
@@ -295,7 +324,8 @@ default URL). Rules of thumb:
   Otherwise the release's runs on that level are refused as another version and stay pending until
   the release ships. The level's ranking entries are dropped (they belong to the old puzzle).
 - **The preview plays for real**: runs sent from the preview enter the real ranking, and a real
-  record opens a real issue. Sign `Anonymous` when testing, or accept your initials in the ranking.
+  record opens a real issue. Choose anonymous or not taking part when testing, or accept your
+  initials in the ranking.
 - A forgotten deploy breaks nothing: runs on unknown or changed levels stay pending on the player's
   side until the Worker knows them.
 
@@ -459,7 +489,8 @@ also registers the cron.) Deploying first would make the new routes fail on miss
   into grand master and also awards, from the level's current thresholds (`SaveContext`, from
   `levels.ts`), the medal that `masterBestMoves` qualified for under the rules of that version
   (`migratedMasterMedal`: master within gold, grand master within platinum only on a level
-  without `goldTime`, since the time of that run is unknown).
+  without `goldTime`, since the time of that run is unknown). Version 3 dated the replays (cloud
+  sync); version 4 changes nothing but the number (see Players and sending, v1.1.2).
 - Chapters: `"masterMode": false` in `levels/chapters.json` removes master mode and its medals from
   a chapter's levels (the Easy chapter); absent means true. The loader rejects a non-boolean.
 

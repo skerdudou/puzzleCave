@@ -10,6 +10,7 @@ const record: NewEntry = {
   at: Date.UTC(2026, 11, 5, 10, 30),
   solution: 'RRDDLU',
   fp: '1234abcd',
+  owner: '',
 };
 
 describe('issueFor', () => {

@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initialState, parseMoves, parseSolution, step, type Dir } from '@puzzlecave/core';
 import { levels } from './levelsData';
-import { MemoryStore, type NewEntry, type StoredEntry } from './store';
+import { sqliteD1 } from './sqliteD1';
+import { D1Store, MemoryStore, type NewEntry, type StoredEntry } from './store';
 import { packEntries } from './testing';
 import { handle, type Env } from './router';
 import worker from './worker';
@@ -28,17 +30,24 @@ const env = {
   GITHUB_TOKEN: 'secret-token',
 } as Env;
 
-const submit = (body: unknown, origin = ORIGIN) =>
-  new Request('https://records.example/submit', {
+const post = (path: string, body: unknown, origin: string | null = ORIGIN) =>
+  new Request(`https://records.example${path}`, {
     method: 'POST',
-    headers: { origin, 'content-type': 'application/json' },
+    headers: { ...(origin !== null ? { origin } : {}), 'content-type': 'application/json' },
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
+const submit = (body: unknown, origin: string | null = ORIGIN) => post('/submit', body, origin);
 
 const get = (path: string) =>
   new Request(`https://records.example${path}`, { headers: { origin: ORIGIN } });
 
-const run = { level: 'pc-04', mode: 'normal', moves: saved, by: 'ABC', fp: pc04.fp };
+const ID = 'aZ09_-aZ09_-aZ09_-aZ09';
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+const run = { level: 'pc-04', mode: 'normal', moves: saved, id: ID, by: 'ABC', fp: pc04.fp };
+/** The same run without a ranking id: a non-participant's. */
+const { id: _id, by: _by, ...idless } = run;
+
+let nextOwner = 1;
 
 const row = (moves: number, over: Partial<NewEntry> = {}): NewEntry => ({
   level: 'pc-04',
@@ -48,6 +57,7 @@ const row = (moves: number, over: Partial<NewEntry> = {}): NewEntry => ({
   at: 1000,
   solution: 'U',
   fp: pc04.fp,
+  owner: `owner-${nextOwner++}`,
   ...over,
 });
 
@@ -237,6 +247,7 @@ describe('POST /submit', () => {
         by: 'ABC',
         solution: saved,
         fp: pc04.fp,
+        owner: sha256(ID),
       }),
     ]);
 
@@ -393,6 +404,245 @@ describe('POST /submit', () => {
       const res = await handle(submit({ ...run, level }), env, { store: new MemoryStore() });
       expect(await res.json()).toEqual({ ok: false, reason: 'unknown-level' });
     }
+  });
+});
+
+describe('POST /submit with a ranking id: one place per player', () => {
+  it('with id: enters and stores owner = sha256(id), never the id', async () => {
+    const store = new MemoryStore();
+    const res = await handle(submit(run), env, { store, fetchImpl: github() });
+    expect(await res.json()).toMatchObject({ ok: true, rank: 1 });
+    const rows = await store.list('pc-04');
+    expect(rows).toEqual([expect.objectContaining({ owner: sha256(ID), by: 'ABC' })]);
+    expect(JSON.stringify(rows)).not.toContain(ID);
+  });
+
+  it('same owner, equal or worse: not-better, the entry unchanged', async () => {
+    for (const moves of [N, N - 1]) {
+      const store = await storeWith([row(moves, { owner: sha256(ID), by: 'OLD' })]);
+      const before = await store.list('pc-04');
+      const fetchImpl = github();
+      const res = await handle(submit(run), env, { store, fetchImpl });
+      expect(await res.json()).toEqual({ ok: false, reason: 'not-better' });
+      expect(await store.list('pc-04')).toEqual(before);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
+  it('same owner, better: replaces, one row for the owner', async () => {
+    const store = await storeWith([
+      row(N + 5, { owner: sha256(ID), by: 'OLD' }),
+      row(N + 3, { by: 'XYZ' }),
+    ]);
+    const res = await handle(submit(run), env, { store, fetchImpl: github() });
+    expect(await res.json()).toMatchObject({ ok: true, moves: N, rank: 1, record: true });
+    const mine = (await store.list('pc-04')).filter((e) => e.owner === sha256(ID));
+    expect(mine).toEqual([expect.objectContaining({ moves: N, by: 'ABC' })]);
+    expect((await store.list('pc-04')).map((e) => e.by).sort()).toEqual(['ABC', 'XYZ']);
+  });
+
+  it('same owner, an entry of an older layout: replaced, whatever its moves', async () => {
+    const store = await storeWith([row(1, { owner: sha256(ID), fp: 'deadbeef' })]);
+    const res = await handle(submit(run), env, { store, fetchImpl: github() });
+    expect(await res.json()).toMatchObject({ ok: true, moves: N });
+    expect(await store.list('pc-04')).toEqual([expect.objectContaining({ moves: N, fp: pc04.fp })]);
+  });
+
+  it('refuses an id without a signature', async () => {
+    const { by: _b, ...unsigned } = run;
+    const res = await handle(submit(unsigned), env, { store: new MemoryStore() });
+    expect(await res.json()).toEqual({ ok: false, reason: 'bad-request' });
+  });
+
+  it('board and best never contain the owner', async () => {
+    const store = new MemoryStore();
+    await handle(submit(run), env, { store, fetchImpl: github() });
+    for (const path of ['/board?level=pc-04', '/best']) {
+      const text = await (await handle(get(path), env, { store })).text();
+      expect(text).not.toContain(sha256(ID));
+      expect(text).not.toContain('owner');
+      expect(text).not.toContain(ID);
+    }
+  });
+});
+
+describe('POST /submit without a ranking id: records only', () => {
+  it('a record: ok, rank null, an issue without a signature, nothing stored', async () => {
+    const store = new MemoryStore();
+    const fetchImpl = github();
+    const res = await handle(submit(idless), env, { store, fetchImpl });
+    expect(await res.json()).toEqual({
+      ok: true,
+      moves: N,
+      rank: null,
+      record: true,
+      at: expect.any(Number),
+    });
+    expect(await store.all()).toEqual([]);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const issue = JSON.parse(
+      (fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
+    );
+    expect(issue.title).toBe(`pc-04: ${N} moves, anonymous (record was ${N + 10})`);
+    expect(issue.body).not.toContain('# by');
+  });
+
+  it('not a record: not-ranked, nothing stored, no issue', async () => {
+    const store = await storeWith([row(N - 1)]);
+    const fetchImpl = github();
+    const res = await handle(submit(idless), env, { store, fetchImpl });
+    expect(await res.json()).toEqual({ ok: false, reason: 'not-ranked' });
+    expect(await store.list('pc-04')).toHaveLength(1);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("v1.1.1's shape (by, no id): treated as without id", async () => {
+    for (const by of ['ABC', '???']) {
+      const store = new MemoryStore();
+      const fetchImpl = github();
+      const res = await handle(submit({ ...idless, by }), env, { store, fetchImpl });
+      expect(await res.json()).toMatchObject({ ok: true, rank: null, record: true });
+      expect(await store.all()).toEqual([]);
+      const issue = JSON.parse(
+        (fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
+      );
+      expect(issue.title).toContain('anonymous');
+    }
+    // not a record: refused as without id, not entered
+    const store = await storeWith([row(N - 1)]);
+    const res = await handle(submit({ ...idless, by: 'ABC' }), env, { store, fetchImpl: github() });
+    expect(await res.json()).toEqual({ ok: false, reason: 'not-ranked' });
+  });
+
+  it('the same id-less record twice: the second is not-ranked, no second issue (anon_records)', async () => {
+    const store = new MemoryStore();
+    const fetchImpl = github();
+    await handle(submit(idless), env, { store, fetchImpl });
+    const res = await handle(submit(idless), env, { store, fetchImpl });
+    expect(await res.json()).toEqual({ ok: false, reason: 'not-ranked' });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(await store.anonBest('pc-04')).toBe(N);
+  });
+
+  it('an id-less run equal to or worse than the best id-less one: not-ranked, no issue', async () => {
+    for (const seen of [N, N - 1]) {
+      const store = new MemoryStore();
+      await store.setAnonBest('pc-04', seen, 1);
+      const fetchImpl = github();
+      const res = await handle(submit(idless), env, { store, fetchImpl });
+      expect(await res.json()).toEqual({ ok: false, reason: 'not-ranked' });
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(await store.anonBest('pc-04')).toBe(seen);
+    }
+  });
+});
+
+describe('issues once per record', () => {
+  const issueOf = (fetchImpl: ReturnType<typeof github>) =>
+    JSON.parse((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+
+  it("a participant's record no better than an id-less one: record, but no second issue", async () => {
+    for (const seen of [N, N - 1]) {
+      const store = new MemoryStore();
+      await store.setAnonBest('pc-04', seen, 1);
+      const fetchImpl = github();
+      const res = await handle(submit(run), env, { store, fetchImpl });
+      expect(await res.json()).toMatchObject({ ok: true, rank: 1, record: true });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a participant's record below the id-less one opens its issue", async () => {
+    const store = new MemoryStore();
+    await store.setAnonBest('pc-04', N + 1, 1);
+    const fetchImpl = github();
+    await handle(submit(run), env, { store, fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it('an id-less record whose issue fails: a server error, nothing kept, a resend tries again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const store = new MemoryStore();
+    const failing = vi.fn(async () => new Response('nope', { status: 500 }));
+    const res = await handle(submit(idless), env, { store, fetchImpl: failing });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: false, reason: 'server' });
+    expect(await store.all()).toEqual([]);
+    expect(await store.anonBest('pc-04')).toBeNull();
+    const fetchImpl = github();
+    await handle(submit(idless), env, { store, fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(await store.anonBest('pc-04')).toBe(N);
+  });
+
+  it("an id-less record's issue gives the better of the ranking's and the id-less record", async () => {
+    const store = new MemoryStore();
+    await store.setAnonBest('pc-04', N + 5, 1);
+    const fetchImpl = github();
+    await handle(submit(idless), env, { store, fetchImpl });
+    const issue = issueOf(fetchImpl);
+    expect(issue.title).toBe(`pc-04: ${N} moves, anonymous (record was ${N + 5})`);
+    expect(issue.body).toContain(`Previous record: ${N + 5}\n`);
+    // the ranking's record when it is the better one
+    const other = new MemoryStore();
+    await other.setAnonBest('pc-04', N + 20, 1);
+    const again = github();
+    await handle(submit(idless), env, { store: other, fetchImpl: again });
+    expect(issueOf(again).title).toBe(`pc-04: ${N} moves, anonymous (record was ${N + 10})`);
+  });
+});
+
+describe("the player's other submission stored meanwhile", () => {
+  // the player's entry was not there when read, but is when written: the unique index refuses it
+  class Unseen extends MemoryStore {
+    override async ownEntry() {
+      return null;
+    }
+  }
+
+  it('answers not-better, not a server error, the entry unchanged', async () => {
+    for (const store of [
+      await storeWith([row(N + 5, { owner: sha256(ID), by: 'OLD' })], new Unseen()),
+      await (async () => {
+        const d1 = new (class extends D1Store {
+          override async ownEntry() {
+            return null;
+          }
+        })(sqliteD1());
+        await d1.insert(row(N + 5, { owner: sha256(ID), by: 'OLD' }));
+        return d1;
+      })(),
+    ]) {
+      const fetchImpl = github();
+      const res = await handle(submit(run), env, { store, fetchImpl });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: false, reason: 'not-better' });
+      expect((await store.list('pc-04')).map((e) => e.by)).toEqual(['OLD']);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('the origin of the POSTs', () => {
+  const bodies: [string, unknown][] = [
+    ['/submit', run],
+    ['/rename', { id: ID, by: 'DEF' }],
+    ['/forget-ranking', { id: ID }],
+    ['/adopt-ranking', { from: ID, to: 'B'.repeat(22) }],
+  ];
+
+  it('answers 403 origin without an allowed origin, changing nothing', async () => {
+    for (const [path, body] of bodies)
+      for (const origin of [null, 'https://evil.example']) {
+        const store = await storeWith([row(N + 5, { owner: sha256(ID) })]);
+        const before = await store.all();
+        const fetchImpl = github();
+        const res = await handle(post(path, body, origin), env, { store, fetchImpl });
+        expect(res.status).toBe(403);
+        expect(await res.json()).toEqual({ ok: false, reason: 'origin' });
+        expect(await store.all()).toEqual(before);
+        expect(fetchImpl).not.toHaveBeenCalled();
+      }
   });
 });
 

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { clickScrolled } from './options';
-import type { Settings } from '../src/save';
-import { storedSave } from './storedSave';
+import { defaultSave, type Settings } from '../src/save';
+import { encodedSave, storedSave } from './storedSave';
 
 const debug = (page: Page) =>
   page.evaluate(() => (window as unknown as { __pc?: Record<string, unknown> }).__pc ?? {});
@@ -119,4 +119,60 @@ test('the anonymous statistics switch: off drops the id, on draws a new one', as
   await clickScrolled(page, 'stats');
   await expect.poll(id).toMatch(/^[A-Za-z0-9_-]{22}$/);
   expect(await id()).not.toBe(first);
+});
+
+test('the ranking: taking part draws an id, "do not take part" drops it', async ({ page }) => {
+  await page.goto('/');
+  await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
+  await page.mouse.click(640, 360 + 56);
+  await expect.poll(async () => (await debug(page)).scene).toBe('Options');
+  const ranking = async () => (await storedSave(page))?.ranking;
+
+  await clickScrolled(page, 'rankAnonymous');
+  await expect.poll(async () => (await ranking())?.choice).toBe('anonymous');
+  expect((await ranking())?.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+
+  await expect.poll(async () => (await debug(page)).scene).toBe('Options');
+  // leaving deletes the player's entries: a first press asks, the second one leaves
+  await clickScrolled(page, 'rankOff');
+  await expect.poll(async () => (await debug(page)).armed).toBe('rankOff');
+  expect((await ranking())?.choice).toBe('anonymous');
+  await clickScrolled(page, 'rankOff');
+  await expect.poll(async () => (await ranking())?.choice).toBe('off');
+  expect((await ranking())?.id).toBeNull();
+});
+
+test('the ranking: "my initials" always asks for them, a cancel keeps the choice', async ({
+  page,
+}) => {
+  // initials left in the save from before: anonymous now
+  await page.addInitScript(
+    (encoded) => {
+      if (!localStorage.getItem('puzzlecave.save.v1'))
+        localStorage.setItem('puzzlecave.save.v1', encoded);
+    },
+    encodedSave({
+      ...defaultSave(),
+      trigram: 'OLD',
+      ranking: { choice: 'anonymous', id: 'A'.repeat(22), changed: 1 },
+    }),
+  );
+  await page.goto('/');
+  await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
+  await page.mouse.click(640, 360 + 56);
+  await expect.poll(async () => (await debug(page)).scene).toBe('Options');
+  const ranking = async () => (await storedSave(page))?.ranking;
+
+  await clickScrolled(page, 'rankInitials');
+  await expect.poll(async () => (await debug(page)).trigramOpen).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await debug(page)).trigramOpen).toBe(false);
+  expect((await ranking())?.choice).toBe('anonymous');
+
+  await clickScrolled(page, 'rankInitials');
+  await expect.poll(async () => (await debug(page)).trigramOpen).toBe(true);
+  for (const k of ['n', 'e', 'w']) await page.keyboard.press(k);
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await ranking())?.choice).toBe('initials');
+  expect((await storedSave(page))?.trigram).toBe('NEW');
 });

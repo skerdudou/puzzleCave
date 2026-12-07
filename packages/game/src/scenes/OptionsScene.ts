@@ -12,6 +12,9 @@ import { saveContext } from '../levels';
 import { showNotice } from '../notice';
 import { exportSave, importSave } from '../save';
 import { setStatsEnabled } from '../stats';
+import { RANKING_CHOICES, keepRankingOnImport } from '../records/identity';
+import { chooseRanking } from '../records/rankingSync';
+import { TrigramEntry } from '../render/TrigramEntry';
 import { ensureStats, renewOnErase } from '../stats/identity';
 import { playSfx, setSfxVolume } from '../sfx';
 import { VOLUME_NOTCHES, channelOfNotch, notchOfVolume, type Channel } from '../volume';
@@ -38,6 +41,8 @@ import {
   hex,
   makeButton,
   px,
+  radio,
+  setButtonSelected,
   textStyle,
   type Focusable,
 } from '../ui';
@@ -68,6 +73,8 @@ export class OptionsScene extends Phaser.Scene {
   /** buttons fixed on the screen (the band at the top): device px, not moved by the scroll */
   private fixedButtons: Record<string, [number, number]> = {};
   private langMenu: Phaser.GameObjects.GameObject[] = [];
+  /** the initials' entry, open over the screen */
+  private trigram: TrigramEntry | null = null;
   /** scroll offset, device px */
   private scroll = 0;
   private contentH = 0;
@@ -137,6 +144,7 @@ export class OptionsScene extends Phaser.Scene {
     this.buttons = {};
     this.menuButtons = {};
     this.langMenu = [];
+    this.trigram = null;
     this.langItems = [];
     this.focusables = [];
     // (the buttons are new: none asks; the last screen's question stops, its expiry with it)
@@ -555,6 +563,46 @@ export class OptionsScene extends Phaser.Scene {
       );
     }
 
+    // the rankings (docs/superpowers/specs/2026-12-07-ranking-id-design.md): the player's initials,
+    // anonymously, or not at all; side by side where they fit (as on the welcome screen, the
+    // initials on their button once chosen, which then changes them). Each change renames the
+    // player's entries on the server, or has it forget them (chooseRanking).
+    label(t('rankingJoin'));
+    const rankingNow = app.data.ranking?.choice;
+    // no choice saved yet (a save from before the welcome screen): shown as its default,
+    // anonymous, which a press then saves
+    const shown = rankingNow ?? 'anonymous';
+    const radios = row(
+      RANKING_CHOICES.map(([id, choice, key], i) => {
+        const signed = choice === 'initials' && rankingNow === 'initials' && app.data.trigram;
+        const words = signed ? t('labelValue', { label: t(key), value: signed }) : t(key);
+        const text = radio(shown === choice, words);
+        const pick = () => {
+          // the initials always asked (to change them, or to confirm ones left in the save): the
+          // choice is made once they are confirmed, a cancel keeps the current one
+          if (choice === 'initials') return this.openTrigram();
+          if (rankingNow === choice) return;
+          // leaving deletes the player's entries on the server: a first press asks
+          if (choice === 'off' && !this.confirmed(id, radios[i]!, text)) return;
+          change(() => chooseRanking(app.data, choice, undefined, Date.now()));
+        };
+        return [id, text, pick];
+      }),
+      [14, 13, 12],
+    );
+    // the choice made in the accent colour
+    radios.forEach((b, i) => setButtonSelected(b, RANKING_CHOICES[i]![1] === shown));
+    // one a line (a narrow screen): one width, the words on the left, like the welcome screen
+    if (new Set(radios.map((b) => b.y)).size === radios.length) {
+      const widest = Math.max(...radios.map((b) => b.width));
+      for (const b of radios) {
+        const p = b.padding;
+        b.setPadding(p.left!, p.top!, p.right! + widest - b.width, p.bottom!);
+      }
+    }
+    // the statistics: a section of their own (a switch without a label), a little apart
+    y += px(12);
+
     // the anonymous play statistics (src/stats): a derived switch, not a setting. On while the
     // save holds an id; off drops the id and has the server forget its rows; on draws a new id.
     lastRow = switches([
@@ -638,7 +686,8 @@ export class OptionsScene extends Phaser.Scene {
       this.dragged = false;
       this.velocity = 0;
       // a finger on the sensitivity gauge moves its knob, not the page
-      if (this.langMenu.length || !this.scrollable() || p.id === this.gaugePointer) return;
+      if (this.langMenu.length || this.trigram || !this.scrollable() || p.id === this.gaugePointer)
+        return;
       this.drag = {
         id: p.id,
         x: p.x,
@@ -667,13 +716,18 @@ export class OptionsScene extends Phaser.Scene {
     this.input.on('pointerup', release);
     this.input.on('pointerupoutside', release);
     this.input.on('wheel', (_p: unknown, _over: unknown, _dx: number, dy: number) => {
-      if (this.langMenu.length) return;
+      if (this.langMenu.length || this.trigram) return;
       this.velocity = 0;
       this.setScroll(this.scroll + dy * dpr());
     });
   }
 
   private onKey(e: KeyboardEvent): void {
+    // the initials' entry open: every key is for it
+    if (this.trigram) {
+      this.trigram.key(e);
+      return;
+    }
     if (e.key === 'Escape') {
       if (this.langMenu.length) this.closeLangMenu();
       else this.scene.start('Menu');
@@ -749,7 +803,7 @@ export class OptionsScene extends Phaser.Scene {
     setDebug({ exported: a.download });
   }
 
-  /** Import, Erase: a first press asks ("Sure?", twoPress.ts), true on the second one. */
+  /** Import, Erase, leaving the ranking: a first press asks ("Sure?", twoPress.ts), true on the second one. */
   private confirmed(id: string, button: Phaser.GameObjects.Text, label: string): boolean {
     return this.confirm.arm(id, button, label);
   }
@@ -823,6 +877,8 @@ export class OptionsScene extends Phaser.Scene {
     }
     // a file from before the statistics has no id yet: one is drawn (never an opt-out)
     ensureStats(data, Date.now());
+    // a file from before the ranking identity: the current one stays (never a leaving)
+    keepRankingOnImport(data, app.data);
     app.data = data;
     setLang(data.settings.lang ?? detectLang(navigator.languages ?? []));
     app.persist();
@@ -934,6 +990,49 @@ export class OptionsScene extends Phaser.Scene {
         setDebug({ langMenuOpen: true });
       }),
     );
+  }
+
+  /**
+   * The initials' entry over the screen (it does not scroll); confirmed, the ranking is signed
+   * with them (the player's entries renamed).
+   */
+  private openTrigram(): void {
+    this.velocity = 0;
+    const objects: Phaser.GameObjects.GameObject[] = [];
+    const backdrop = this.add
+      .rectangle(0, 0, this.scale.width, this.scale.height, COLORS.bg, 0.94)
+      .setOrigin(0)
+      .setScrollFactor(0)
+      .setDepth(20)
+      .setInteractive();
+    objects.push(backdrop);
+    const close = () => {
+      for (const o of objects) o.destroy();
+      this.trigram?.destroy();
+      this.trigram = null;
+      setDebug({ trigramOpen: false });
+    };
+    const entry = new TrigramEntry(
+      this,
+      this.scale.width / 2,
+      0,
+      app.data.trigram ?? 'AAA',
+      22,
+      (trigram) => {
+        close();
+        chooseRanking(app.data, 'initials', trigram, Date.now());
+        app.persist();
+        this.rebuild();
+      },
+      close,
+    );
+    const offset = Math.max(px(8), Math.round((this.scale.height - entry.height) / 2));
+    for (const o of entry.objects) {
+      const text = o as Phaser.GameObjects.Text;
+      text.setScrollFactor(0).setY(text.y + offset);
+    }
+    this.trigram = entry;
+    setDebug({ trigramOpen: true });
   }
 
   private closeLangMenu(): void {

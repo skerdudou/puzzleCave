@@ -34,6 +34,7 @@ const input = (over: Record<string, unknown> = {}) => ({
   level: ID,
   mode: 'normal',
   moves: saved,
+  id: 'AAAAAAAAAAAAAAAAAAAAAA',
   by: 'ABC',
   fp: entry.fp,
   ...over,
@@ -49,6 +50,7 @@ const stored = (over: Partial<StoredEntry>): StoredEntry => ({
   at: 0,
   solution: 'U',
   fp: entry.fp,
+  owner: `owner-${nextId}`,
   ...over,
 });
 /** `n` stored entries of from, from + 1, ... moves (on the level's layout unless `over` says). */
@@ -81,7 +83,11 @@ describe('checkSubmission', () => {
       input({ moves: 'udlr' }),
       input({ moves: 'U'.repeat(MAX_MOVES + 1) }),
       input({ by: undefined }),
+      input({ by: 7 }),
       input({ fp: 7 }),
+      input({ id: 'short' }),
+      input({ id: `${'A'.repeat(21)}=` }),
+      input({ id: 7 }),
     ])
       expect(checkSubmission(bad, beatable, [])).toEqual({ ok: false, reason: 'bad-request' });
   });
@@ -304,7 +310,7 @@ describe('checkSubmission', () => {
       proven: false,
       ranked: true,
     };
-    const run = { level: 'trap', moves: 'RDRRU', by: 'ABC', fp: trap.fp };
+    const run = { level: 'trap', moves: 'RDRRU', id: 'A'.repeat(22), by: 'ABC', fp: trap.fp };
     expect(checkSubmission({ ...run, mode: 'normal' }, trap, [])).toEqual({
       ok: true,
       moves: 4,
@@ -312,6 +318,83 @@ describe('checkSubmission', () => {
       previous: { moves: 100, by: 'XYZ' },
     });
     expect(checkSubmission({ ...run, mode: 'master' }, trap, [])).toEqual({
+      ok: false,
+      reason: 'not-won',
+    });
+  });
+});
+
+describe('one place per player', () => {
+  it("not-better: the player's entry on this layout is equal or better, after the replay", () => {
+    for (const moves of [best, best - 1]) {
+      const own = stored({ moves, owner: 'me' });
+      expect(checkSubmission(input(), beatable, [own], own)).toEqual({
+        ok: false,
+        reason: 'not-better',
+      });
+    }
+  });
+
+  it("a better run than the player's entry passes, a record when below the first", () => {
+    const own = stored({ moves: best + 5, owner: 'me' });
+    expect(checkSubmission(input(), beatable, [own], own)).toEqual({
+      ok: true,
+      moves: best,
+      record: true,
+      previous: { moves: best + 5, by: 'XYZ' },
+    });
+  });
+
+  it("the player's entry of an older layout does not count", () => {
+    const own = stored({ moves: 1, owner: 'me', fp: 'deadbeef' });
+    expect(checkSubmission(input(), beatable, [own], own)).toMatchObject({ ok: true });
+  });
+});
+
+describe('without an id (a non-participant, or a game still on v1.1.1): records only', () => {
+  const { id: _id, by: _by, ...bare } = input();
+
+  it('a run strictly below the record is accepted as a record', () => {
+    expect(checkSubmission(bare, beatable, [])).toEqual({
+      ok: true,
+      moves: best,
+      record: true,
+      previous: { moves: best + 10, by: 'PFO' },
+    });
+  });
+
+  it('a run equal to the record, or merely entering the top 10, is not-ranked', () => {
+    expect(checkSubmission(bare, entry, [])).toEqual({ ok: false, reason: 'not-ranked' });
+    expect(replaySpy).not.toHaveBeenCalled(); // its letters are not below the record
+    // it would enter at rank 4
+    expect(checkSubmission(bare, beatable, range(best - 3, 3))).toEqual({
+      ok: false,
+      reason: 'not-ranked',
+    });
+  });
+
+  it('not-ranked after the replay: its moves are not below the record', () => {
+    const won = replay(entry.level, parseSolution(solutions[ID]!), 'normal');
+    replaySpy.mockClear();
+    replaySpy.mockReturnValueOnce({ ...won, moves: best + 10 } as GameState);
+    expect(checkSubmission(bare, beatable, [])).toEqual({ ok: false, reason: 'not-ranked' });
+    expect(replaySpy).toHaveBeenCalledOnce();
+  });
+
+  it("v1.1.1's shape (by, no id): the signature is ignored, even a malformed one", () => {
+    for (const by of ['ABC', '???', 'A1C'])
+      expect(checkSubmission({ ...bare, by }, beatable, [])).toMatchObject({
+        ok: true,
+        record: true,
+      });
+  });
+
+  it('still checks the layout and the replay', () => {
+    expect(checkSubmission({ ...bare, fp: '00000000' }, beatable, [])).toEqual({
+      ok: false,
+      reason: 'version',
+    });
+    expect(checkSubmission({ ...bare, moves: 'U' }, beatable, [])).toEqual({
       ok: false,
       reason: 'not-won',
     });

@@ -1,7 +1,9 @@
 // The records Worker: each level has a top 10 (the players' entries and the repository's credited
 // solutions). GET /best gives every level's record and cutoff, GET /board one level's ranking, POST
-// /submit checks a solution, keeps it in D1 when it enters the top 10 and opens a GitHub issue when
-// it is a new record.
+// /submit checks a solution, keeps it in D1 when it enters the top 10 (one place per player, known
+// by the SHA-256 of their ranking id) and opens a GitHub issue when it is a new record; sent
+// without an id, a solution counts as a record only and is never kept. POST /rename,
+// /forget-ranking and /adopt-ranking manage a player's entries (rankingRoutes.ts).
 import type { D1Database } from '@cloudflare/workers-types';
 import { normalizeMoves, parseMoves } from '@puzzlecave/core';
 import { issueFor } from './issue';
@@ -11,7 +13,9 @@ import { forgetStats, getStats, keyMatches, postStats } from './stats';
 import { D1StatsStore, type StatsStore } from './statsStore';
 import { cutoffOf, rankedRows, rankingFor, recordTop } from './ranking';
 import { D1Store, type NewEntry, type RecordStore, type StoredEntry } from './store';
-import { checkSubmission, isSubmission, type Previous, type Reason } from './submit';
+import { ownerOf } from './owner';
+import { adoptRanking, forgetRanking, renameRanking, type RouteAnswer } from './rankingRoutes';
+import { ANONYMOUS, checkSubmission, isSubmission, type Previous, type Reason } from './submit';
 
 export interface Env {
   DB: D1Database;
@@ -115,12 +119,13 @@ function githubHeaders(env: Env): Record<string, string> {
   };
 }
 
+/** Opens the issue announcing the record `r`; whether GitHub created it (a failure is logged). */
 async function openIssue(
   r: NewEntry,
   previous: Previous,
   env: Env,
   fetchImpl: typeof fetch,
-): Promise<void> {
+): Promise<boolean> {
   const entry = levels[r.level]!;
   const issue = issueFor(r, previous, entry.level.name, entry.lowerBound);
   try {
@@ -130,13 +135,23 @@ async function openIssue(
       body: JSON.stringify(issue),
     });
     if (!res.ok) throw new Error(`GitHub answered ${res.status}: ${await res.text()}`);
+    return true;
   } catch (err) {
     // the record is kept: it matters more than the alert
     console.error(`issue for ${r.level} (${r.moves} moves by ${r.by}) not created:`, err);
+    return false;
   }
 }
 
-/** The largest body POST /submit reads (a real one, at most MAX_MOVES letters, is far below). */
+/** Whether `err` is a UNIQUE constraint failure (D1's, SQLite's and MemoryStore's message). */
+function isUniqueViolation(err: unknown): boolean {
+  return err instanceof Error && err.message.includes('UNIQUE constraint failed');
+}
+
+/**
+ * The largest body POST /submit and the ranking routes read (a real submission, at most MAX_MOVES
+ * letters, is far below).
+ */
 export const MAX_BODY = 16 * 1024;
 
 /** The body's JSON, or undefined when it is too large or not JSON. */
@@ -159,7 +174,9 @@ async function submit(request: Request, env: Env, store: RecordStore, fetchImpl:
   const s = isSubmission(input) ? input : undefined;
   const entry = s ? levelOf(s.level) : undefined;
   const stored = s && entry ? await store.list(s.level) : [];
-  const result = checkSubmission(input, entry, stored);
+  const owner = s?.id !== undefined ? await ownerOf(s.id) : undefined;
+  const own = s && owner !== undefined ? await store.ownEntry(s.level, owner) : null;
+  const result = checkSubmission(input, entry, stored, own);
   if (!result.ok || !s || !entry) return result;
   // the moves that count only (a refused one, into a wall, is left out): stored, and the issue's .sol
   const solution = normalizeMoves(entry.level, parseMoves(s.moves), s.mode)
@@ -169,12 +186,40 @@ async function submit(request: Request, env: Env, store: RecordStore, fetchImpl:
     level: s.level,
     moves: result.moves,
     mode: s.mode,
-    by: s.by,
+    // without an id: an anonymous record, whatever `by` a v1.1.1 game sent
+    by: owner !== undefined ? s.by! : ANONYMOUS,
     at: Date.now(),
     solution,
     fp: entry.fp,
+    owner: owner ?? '',
   };
-  const id = await store.insert(added);
+  if (owner === undefined) {
+    // a record sent without an id is never listed; a record only when strictly below the best one
+    // already sent without an id too, so that a resend opens no second issue
+    const seen = await store.anonBest(s.level);
+    if (seen !== null && added.moves >= seen) return { ok: false, reason: 'not-ranked' } as const;
+    // the record it beats: the ranking's, or a better one sent without an id
+    const previous: Previous =
+      seen !== null && (!result.previous || seen < result.previous.moves)
+        ? { moves: seen, by: null }
+        : result.previous;
+    // kept only once its issue is open; else a server error, so that the game keeps the run and
+    // sends it again at a later launch
+    if (!(await openIssue(added, previous, env, fetchImpl)))
+      return { ok: false, reason: 'server' } as const;
+    await store.setAnonBest(s.level, added.moves, added.at);
+    return { ok: true, moves: result.moves, rank: null, record: true, at: added.at } as const;
+  }
+  // one place per player: the new entry takes the place of the player's older one, at once
+  let id: number;
+  try {
+    id = await store.replace(added, own?.id ?? null);
+  } catch (err) {
+    // the player's other submission on the level stored its entry meanwhile (the unique index):
+    // this one is no longer the player's better run to keep
+    if (isUniqueViolation(err)) return { ok: false, reason: 'not-better' } as const;
+    throw err;
+  }
   // the ranking as it is now (other entries may have arrived since the read): only its stored
   // entries stay, which drops the ones pushed out and those of an older layout; an entry inserted
   // after this read (above the last id read) is left to its own submission
@@ -190,7 +235,12 @@ async function submit(request: Request, env: Env, store: RecordStore, fetchImpl:
   }
   // a record only when still first: a better or equal run may have been stored meanwhile
   const record = result.record && rank === 1;
-  if (record) await openIssue(added, result.previous, env, fetchImpl);
+  // an issue once per record: none when a record sent without an id is already as good
+  if (record) {
+    const seen = await store.anonBest(s.level);
+    if (seen === null || added.moves < seen)
+      await openIssue(added, result.previous, env, fetchImpl);
+  }
   return { ok: true, moves: result.moves, rank, record, at: added.at } as const;
 }
 
@@ -228,6 +278,23 @@ async function health(env: Env, fetchImpl: typeof fetch) {
   }
 }
 
+/**
+ * Whether a POST comes from an allowed origin: the game's pages only (CORS alone would not stop a
+ * script calling from elsewhere, nor a request without an origin).
+ */
+function postAllowed(request: Request, env: Env): boolean {
+  const origin = request.headers.get('origin');
+  return origin !== null && originAllowed(origin, env.ALLOWED_ORIGINS);
+}
+
+/** The ranking identity's POST routes, each handling the body's JSON. */
+const RANKING_ROUTES: Record<string, (input: unknown, store: RecordStore) => Promise<RouteAnswer>> =
+  {
+    '/rename': renameRanking,
+    '/forget-ranking': forgetRanking,
+    '/adopt-ranking': adoptRanking,
+  };
+
 /** The router; the tests give it a store and a fetch of their own. */
 export async function handle(request: Request, env: Env, deps: Deps = {}): Promise<Response> {
   const cors = corsHeaders(request, env);
@@ -256,11 +323,8 @@ export async function handle(request: Request, env: Env, deps: Deps = {}): Promi
       return json(await health(env, fetchImpl), cors, { 'Cache-Control': 'no-store' });
     if (pathname === '/stats' || pathname === '/stats/forget') {
       const stats = deps.stats ?? new D1StatsStore(env.DB);
-      if (request.method === 'POST') {
-        const origin = request.headers.get('origin');
-        if (origin === null || !originAllowed(origin, env.ALLOWED_ORIGINS))
-          return json({ ok: false, reason: 'origin' }, cors, {}, 403);
-      }
+      if (request.method === 'POST' && !postAllowed(request, env))
+        return json({ ok: false, reason: 'origin' }, cors, {}, 403);
       if (pathname === '/stats' && request.method === 'POST') {
         const out = await postStats(request, stats);
         return json(out, cors, {}, out.ok ? 200 : out.reason === 'busy' ? 503 : 400);
@@ -276,8 +340,15 @@ export async function handle(request: Request, env: Env, deps: Deps = {}): Promi
         return json(await getStats(stats), cors, { 'Cache-Control': 'no-store' });
       }
     }
-    if (pathname === '/submit' && request.method === 'POST')
-      return json(await submit(request, env, store, fetchImpl), cors);
+    const route = Object.hasOwn(RANKING_ROUTES, pathname) ? RANKING_ROUTES[pathname] : undefined;
+    if (request.method === 'POST' && (pathname === '/submit' || route)) {
+      if (!postAllowed(request, env)) return json({ ok: false, reason: 'origin' }, cors, {}, 403);
+      if (!route) return json(await submit(request, env, store, fetchImpl), cors);
+      const body = await readBody(request);
+      if (!body) return json({ ok: false, reason: 'bad-request' }, cors, {}, 400);
+      const out = await route(body.input, store);
+      return json(out.body, cors, {}, out.status);
+    }
     return new Response('Not found', { status: 404, headers: cors });
   } catch (err) {
     // the error only: never the request's headers or the token

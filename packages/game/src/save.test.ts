@@ -417,7 +417,7 @@ test('a plain JSON save is refused: only an exported file imports', () => {
   expect(() => importSave(JSON.stringify(exported(), null, 2))).toThrow();
 });
 
-test.each(['', 'null', '[]', '{"version":1}', '{"version":4,"levels":{}}'])(
+test.each(['', 'null', '[]', '{"version":1}', '{"version":5,"levels":{}}'])(
   'an unusable file is refused: %s',
   (raw) => {
     expect(() => parseSave(raw)).toThrow();
@@ -671,7 +671,7 @@ test('migrates a version 2 save: replays dated, no deletions, resetAt 0', () => 
       replays: { x: { mode: 'normal', moves: 'UD' } },
     }),
   );
-  expect(d.version).toBe(3);
+  expect(d.version).toBe(SAVE_VERSION);
   expect(d.replays.x!.savedAt).toBeGreaterThanOrEqual(start);
   expect(d.replayDeletions).toEqual({});
   expect(d.resetAt).toBe(0);
@@ -744,4 +744,40 @@ test('parseSave keeps a well-formed stats field and drops a malformed one', () =
     expect('stats' in parseSave(JSON.stringify({ ...defaultSave(), stats: bad }))).toBe(false);
   }
   expect(importSave(exportCloud({ ...defaultSave(), stats })).stats).toEqual(stats);
+});
+
+test('parseSave keeps well-formed ranking and welcomed fields and drops malformed ones', () => {
+  const ranking = { choice: 'initials', id: 'A'.repeat(22), changed: 6 } as const;
+  const parsed = parseSave(JSON.stringify({ ...defaultSave(), ranking, welcomed: 123 }));
+  expect(parsed.ranking).toEqual(ranking);
+  expect(parsed.welcomed).toBe(123);
+  const off = { choice: 'off', id: null, changed: 9 } as const;
+  expect(parseSave(JSON.stringify({ ...defaultSave(), ranking: off })).ranking).toEqual(off);
+  for (const bad of [{ choice: 'off', id: 'A'.repeat(22), changed: 1 }, { choice: 'x' }, 'x', 7]) {
+    expect('ranking' in parseSave(JSON.stringify({ ...defaultSave(), ranking: bad }))).toBe(false);
+  }
+  for (const bad of ['x', null, Number.NaN, -1]) {
+    expect('welcomed' in parseSave(JSON.stringify({ ...defaultSave(), welcomed: bad }))).toBe(
+      false,
+    );
+  }
+  const both = { ...defaultSave(), ranking, welcomed: 5 };
+  const back = importSave(exportCloud(both));
+  expect([back.ranking, back.welcomed]).toEqual([ranking, 5]);
+});
+
+test('migrates a version 3 save to 4 unchanged (version 4: the ranking and welcome fields, which a v1.1.1 game would drop)', () => {
+  expect(SAVE_VERSION).toBe(4);
+  const v3 = { ...defaultSave(), version: 3, trigram: 'ABC' };
+  v3.levels = { a: { completed: true, bestMoves: 9, medals: {} } };
+  expect(migrate(structuredClone(v3) as unknown as Record<string, unknown>)).toEqual({
+    ...v3,
+    version: 4,
+  });
+  const d = parseSave(JSON.stringify(v3));
+  expect(d.version).toBe(4);
+  expect(d.levels).toEqual(v3.levels);
+  expect(d.trigram).toBe('ABC');
+  // a newer save than this game's is refused, never read as this version
+  expect(() => parseSave(JSON.stringify({ ...defaultSave(), version: 5 }))).toThrow('version');
 });

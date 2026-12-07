@@ -26,8 +26,8 @@
   <body>
     <h1>puzzleCave — privacy</h1>
     <p>
-      puzzleCave keeps your progress in your browser. If you connect your Google account (title
-      screen or Options › Google Drive), it also keeps a copy on your Google Drive, so that your
+      puzzleCave keeps your progress in your browser. If you connect your Google account (welcome
+      screen, title screen or Options › Google Drive), it also keeps a copy on your Google Drive, so that your
       progress follows you on your other devices.
     </p>
     <h2>What is stored, and where</h2>
@@ -49,16 +49,39 @@
     </ul>
     <h2>Rankings</h2>
     <p>
-      The levels of the Hard and Expert chapters have a public top 10. When one of your runs enters
-      it, the game sends it to a service of ours: the level, your moves, the mode, and the initials
-      you choose (or <em>???</em> if you stay anonymous). The ranking shows the initials, the number
-      of moves and the date to everyone. When a run beats the best known solution, it is also
-      published as an issue in the game's public GitHub repository, with the solution and the
-      initials.
+      The levels of the Hard and Expert chapters have a public top 10. Whether you take part is your
+      choice, made on the welcome screen and changed at any time in Options: with your initials,
+      anonymously (<em>???</em>), or not at all.
+    </p>
+    <p>
+      If you take part, each of your runs that enters a top 10 is sent automatically to a service of
+      ours: a random ranking id, the level, your moves, the mode, and your initials or
+      <em>???</em>. The service keeps only a fingerprint of the id (its SHA-256), never the id
+      itself, and never shows it: it only proves that two runs are from the same player, who holds
+      one place per level (a better run replaces the earlier one). The ranking shows the initials,
+      the number of moves and the date to everyone.
+    </p>
+    <p>
+      Changing your initials, or switching between initials and anonymous, renames all your entries.
+      Leaving the ranking (Options › <em>Do not take part</em>) deletes all your entries from the
+      service, and the game drops the id.
+    </p>
+    <p>
+      If you do not take part, nothing is sent, except a run that beats the best known solution of a
+      level: it is sent with no id and no initials, checked, and may be published as below, but not listed
+      in the ranking.
+    </p>
+    <p>
+      A run that beats the best known solution may be published as an issue in the game's public GitHub
+      repository, with the solution and the initials it was sent with (none for a run sent without
+      any). A solution published there, and later added to the game, stays as published: renaming
+      or leaving the ranking does not change it, so initials in a published record stay public.
     </p>
     <p>
       Nothing else is sent or stored: no account, no email address, and the service does not keep
-      your IP address. To have an entry removed, open an issue on
+      your IP address. The ranking id and the statistics id below are never sent together, and
+      nothing links one to the other. To have an entry removed, leave the ranking, or open an issue
+      on
       <a href="https://github.com/skerdudou/puzzleCave/issues">github.com/skerdudou/puzzleCave</a>.
     </p>
     <h2>Anonymous statistics</h2>
@@ -95,7 +118,7 @@
     <div lang="fr">
       <p>
         puzzleCave garde ta progression dans ton navigateur. Si tu connectes ton compte Google
-        (écran d'accueil ou Options › Google Drive), il en garde aussi une copie sur ton Google
+        (écran de bienvenue, écran d'accueil ou Options › Google Drive), il en garde aussi une copie sur ton Google
         Drive, pour que ta progression te suive sur tes autres appareils.
       </p>
       <h2>Ce qui est stocké, et où</h2>
@@ -118,16 +141,41 @@
       </ul>
       <h2>Classements</h2>
       <p>
-        Les niveaux des chapitres Difficile et Expert ont un top 10 public. Quand une de tes parties
-        y entre, le jeu l'envoie à un service à nous : le niveau, tes coups, le mode, et les
-        initiales que tu choisis (ou <em>???</em> si tu restes anonyme). Le classement montre à tous
-        les initiales, le nombre de coups et la date. Quand une partie bat la meilleure solution
-        connue, elle est aussi publiée comme issue sur le dépôt GitHub public du jeu, avec la
-        solution et les initiales.
+        Les niveaux des chapitres Difficile et Expert ont un top 10 public. Y participer est ton
+        choix, fait sur l'écran de bienvenue et modifiable à tout moment dans les options : avec
+        tes initiales, anonymement (<em>???</em>), ou pas du tout.
+      </p>
+      <p>
+        Si tu participes, chacune de tes parties qui entre dans un top 10 est envoyée
+        automatiquement à un service à nous : un identifiant de classement tiré au hasard, le
+        niveau, tes coups, le mode, et tes initiales ou <em>???</em>. Le service ne garde qu'une
+        empreinte de l'identifiant (son SHA-256), jamais l'identifiant lui-même, et ne la montre
+        jamais : elle sert seulement à savoir que deux parties viennent du même joueur, qui a une
+        place par niveau (une meilleure partie remplace la précédente). Le classement montre à tous
+        les initiales, le nombre de coups et la date.
+      </p>
+      <p>
+        Changer tes initiales, ou passer des initiales à l'anonymat ou l'inverse, renomme toutes
+        tes entrées. Quitter le classement (Options › <em>Ne pas participer</em>) supprime toutes
+        tes entrées du service, et le jeu oublie l'identifiant.
+      </p>
+      <p>
+        Si tu ne participes pas, rien n'est envoyé, sauf une partie qui bat la meilleure solution
+        connue d'un niveau : elle est envoyée sans identifiant ni initiales, vérifiée, et peut être publiée
+        comme ci-dessous, mais n'apparaît pas dans le classement.
+      </p>
+      <p>
+        Une partie qui bat la meilleure solution connue peut être publiée comme issue sur le dépôt GitHub
+        public du jeu, avec la solution et les initiales avec lesquelles elle a été envoyée (aucune
+        pour une partie envoyée sans). Une solution publiée là, puis ajoutée au jeu, reste telle
+        qu'elle a été publiée : renommer ou quitter le classement ne la change pas, donc les
+        initiales d'un record publié restent publiques.
       </p>
       <p>
         Rien d'autre n'est envoyé ni stocké : ni compte, ni adresse e-mail, et le service ne garde
-        pas ton adresse IP. Pour faire retirer une entrée, ouvre une issue sur
+        pas ton adresse IP. L'identifiant de classement et celui des statistiques ci-dessous ne sont
+        jamais envoyés ensemble, et rien ne relie l'un à l'autre. Pour faire retirer une entrée,
+        quitte le classement, ou ouvre une issue sur
         <a href="https://github.com/skerdudou/puzzleCave/issues">github.com/skerdudou/puzzleCave</a>.
       </p>
       <h2>Statistiques anonymes</h2>

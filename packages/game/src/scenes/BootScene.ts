@@ -104,7 +104,8 @@ export class BootScene extends Phaser.Scene {
       return;
     }
     // a new version found at start-up is applied before any screen shows (the page reloads);
-    // else the screen the game was on before an update, or the main menu
+    // else the screen the game was on before an update, the welcome screen (once per player), or
+    // the main menu (pwa.ts startScreen)
     void afterStartCheck().then((applying) => {
       if (applying) return;
       const { scene, data } = startScreen();

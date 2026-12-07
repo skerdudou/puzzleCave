@@ -142,12 +142,29 @@ test('markSent keeps the newest 200', () => {
     () => d,
     () => {},
   );
-  for (let i = 0; i < SENT_MAX + 5; i++) s.markSent('a', i + 1);
+  for (let i = 0; i < SENT_MAX + 5; i++) s.markSent(`l${i}`, i + 1);
   expect(d.sent).toHaveLength(SENT_MAX);
+  expect(s.sentByMe('l0', 1)).toBe(false);
+  expect(s.sentByMe('l4', 5)).toBe(false);
+  expect(s.sentByMe('l5', 6)).toBe(true);
+  expect(s.sentByMe(`l${SENT_MAX + 4}`, SENT_MAX + 5)).toBe(true);
+});
+
+test('markSent keeps one entry per level: the new one replaces the earlier', () => {
+  const d: SaveData = defaultSave();
+  const s = makeSent(
+    () => d,
+    () => {},
+  );
+  s.markSent('a', 1);
+  s.markSent('b', 2);
+  s.markSent('a', 3);
+  expect(d.sent).toEqual([
+    { level: 'b', at: 2 },
+    { level: 'a', at: 3 },
+  ]);
   expect(s.sentByMe('a', 1)).toBe(false);
-  expect(s.sentByMe('a', 5)).toBe(false);
-  expect(s.sentByMe('a', 6)).toBe(true);
-  expect(s.sentByMe('a', SENT_MAX + 5)).toBe(true);
+  expect(s.sentByMe('a', 3)).toBe(true);
 });
 
 test('save: sent is sanitised (malformed dropped, capped, absent when empty)', () => {

@@ -1,5 +1,6 @@
 import { bestMasterMedal, bestMedal, type LevelRecord } from '@puzzlecave/core';
 import { SENT_MAX, type SaveData, type SavedReplay, type SentEntry } from '../save';
+import { mergeRanking } from '../records/identity';
 import { mergeStats } from '../stats/identity';
 
 /**
@@ -108,7 +109,7 @@ export function mergeSaves(local: SaveData, remote: SaveData, mode: SyncMode): M
   if (mode === 'sync' && remote.resetAt !== local.resetAt) {
     // a reset (Erase or Import while connected) wins over any merge: the newer save as it is
     const merged = remote.resetAt > local.resetAt ? { ...remote, settings: local.settings } : local;
-    return { merged, conflicts: [] };
+    return { merged: withIdentity(merged, local, remote), conflicts: [] };
   }
   const { replays, replayDeletions, conflicts } = mergeReplays(local, remote, mode);
   const merged: SaveData = {
@@ -128,7 +129,23 @@ export function mergeSaves(local: SaveData, remote: SaveData, mode: SyncMode): M
   // the anonymous stats id: the latest change wins (an opt-out included)
   const stats = mergeStats(local.stats, remote.stats);
   if (stats !== undefined) merged.stats = stats;
-  return { merged, conflicts };
+  return { merged: withIdentity(merged, local, remote), conflicts };
+}
+
+/**
+ * `merged` with the ranking identity of both sides merged (the latest change wins, leaving
+ * included) and the earliest welcome date (done once on any device is done). A reset too carries
+ * them: a save reset from a file without them never leaves the ranking.
+ */
+function withIdentity(merged: SaveData, local: SaveData, remote: SaveData): SaveData {
+  const out = { ...merged };
+  delete out.ranking;
+  delete out.welcomed;
+  const ranking = mergeRanking(local.ranking, remote.ranking);
+  if (ranking !== undefined) out.ranking = ranking;
+  const welcomed = lower(local.welcomed, remote.welcomed);
+  if (welcomed !== undefined) out.welcomed = welcomed;
+  return out;
 }
 
 /** Union of two sent lists, deduplicated on (level, at); the newest SENT_MAX, oldest first. */

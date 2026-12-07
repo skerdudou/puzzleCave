@@ -33,9 +33,9 @@ import {
   type ThresholdRow,
 } from '../medalInfo';
 import { planReveal, prefersReducedMotion, type RevealSlot } from '../medalReveal';
-import { recordOffer, type RecordOfferInfo } from '../records/offer';
+import { showToast } from '../notice';
+import { runSubmission, sendRun, type SendOutcome } from '../records/autoSend';
 import { MedalReveal, type MedalSpot } from '../render/MedalReveal';
-import { ANONYMOUS, RecordOffer, sendOnce } from '../render/RecordOffer';
 import {
   COLORS,
   drawMedal,
@@ -51,8 +51,29 @@ import {
   textStyle,
 } from '../ui';
 
-/** The height the record offer's tallest panel (the initials, on a touch screen) needs, base px. */
-const OFFER_ROOM = 250;
+/** Where a run sent to the ranking stands: being sent, or what became of it. */
+type SendState = SendOutcome | 'sending';
+
+/** The result screen's line for a run sent to the ranking (null: nothing was sent). */
+function outcomeText(o: SendState): string | null {
+  if (o === 'sending') return t('recordSending');
+  switch (o.kind) {
+    case 'ranked':
+      return o.record ? t('recordNew') : t('recordRanked', { rank: o.rank });
+    case 'record':
+      return t('recordNewSent');
+    case 'not-better':
+      return t('recordNotBetter');
+    case 'not-ranked':
+      return o.recordOnly ? t('recordBeaten') : t('recordNotRanked');
+    case 'pending':
+      return t('recordPending');
+    case 'refused':
+      return t('recordRefused');
+    case 'none':
+      return null;
+  }
+}
 
 export interface ResultSceneData {
   levelId: string;
@@ -64,18 +85,18 @@ export interface ResultSceneData {
   /** laid out again (a resize): the medals shown at once, not revealed a second time */
   instant?: boolean;
   /**
-   * the run was sent to the ranking (signed, or anonymously as the screen was left): not offered
-   * again. One object for the run, kept by reference through the re-layouts, the replay player
-   * and a visit to the ranking. `offer`: the run's offer, worked out once (null: none), so that a
-   * live table refreshed between two layouts cannot change it
+   * the run's sending to the ranking, once the medals are shown: `outcome` absent until it starts.
+   * One object for the run, kept by reference through the re-layouts, the replay player and a
+   * visit to the ranking, so that the run is sent once
    */
-  offerState?: { sent: boolean; offer?: RecordOfferInfo | null };
+  sendState?: { outcome?: SendState };
 }
 
 export class ResultScene extends Phaser.Scene {
   private info!: ResultSceneData;
   private reveal?: MedalReveal;
-  private offer?: RecordOffer;
+  /** shows where the run's sending stands, on this layout */
+  private showOutcome?: (o: SendState, fresh?: boolean) => void;
   constructor() {
     super('Result');
   }
@@ -113,8 +134,6 @@ export class ResultScene extends Phaser.Scene {
       this.add.text(cx, y + gap(22), t('masterModeName'), textStyle(12, '#9be7ff')).setOrigin(0.5);
     // (a low screen: a little closer, master mode's box below has its medals on one line)
     y += low ? gap(42) : px(48);
-    // the top of the records' rows: the offer to send a record goes over them
-    const rowsTop = y - px(20);
 
     const g = this.add.graphics();
     const th = resolveThresholds(level.thresholds);
@@ -260,6 +279,8 @@ export class ResultScene extends Phaser.Scene {
       setDebug({ resultMasterLine: text });
     }
 
+    // the bottom of the records' column (a low screen: the outcome line goes under it)
+    const contentBottom = y;
     const next = this.nextLevel(levelId);
     const replay = () => this.scene.start('Game', { levelId, mode });
     const goNext = () => next && this.scene.start('Game', { levelId: next, mode: 'normal' });
@@ -270,12 +291,9 @@ export class ResultScene extends Phaser.Scene {
       mode !== 'master' &&
       masterState(levelId, app.data.levels[levelId], app.masterOpen) === 'open';
     const playMaster = () => this.scene.start('Game', { levelId, mode: 'master' });
-    // a visit to the ranking or to the replay player is not leaving: the run is not sent, its offer
-    // shows again on return (the back data carries the run's offerState)
-    let roundTrip = false;
     // the run just played, in the replay player (with Save and Export); Escape comes back here
+    // (the back data carries the run's sendState: it is not sent again)
     const watch = () => {
-      roundTrip = true;
       this.scene.start('Replay', {
         levelId,
         moves: moveLog,
@@ -304,7 +322,6 @@ export class ResultScene extends Phaser.Scene {
     const ranked = isRanked(levelId);
     const ranking = () => {
       if (!ranked) return;
-      roundTrip = true;
       this.scene.start('Ranking', {
         levelId,
         back: 'Result',
@@ -315,9 +332,6 @@ export class ResultScene extends Phaser.Scene {
       first.push({ id: 'ranking', label: t('ranking'), press: ranking, key: 'resultKeyRanking' });
     const items = [...first, ...second];
     const made = new Map<string, Phaser.GameObjects.Text>();
-    // the bottom of the area the offer may cover: above the buttons (a low screen: they are on
-    // the right, the whole column is free)
-    let rowsBottom = this.scale.height - px(8);
     const make = (item: Item, x: number, by: number) =>
       made.set(item.id, makeButton(this, x, by, item.label, item.press));
     if (low) {
@@ -339,7 +353,6 @@ export class ResultScene extends Phaser.Scene {
       const step = Math.max(px(160), buttonW + px(8));
       const perRow = Math.max(1, Math.floor((this.scale.width - px(16) - buttonW) / step) + 1);
       y += px(16);
-      rowsBottom = y - made.get('replay')!.height / 2 - px(8);
       for (const rowItems of [first, second]) {
         for (let from = 0; from < rowItems.length; from += perRow) {
           const row = rowItems.slice(from, from + perRow);
@@ -356,48 +369,71 @@ export class ResultScene extends Phaser.Scene {
       items.map((item) => ({ id: item.id, button: made.get(item.id)!, press: item.press })),
     );
     // the keys, under everything (not on a touch screen)
-    if (!isTouchDevice())
-      this.add
-        .text(cx, this.scale.height - px(14), items.map((item) => t(item.key)).join(' · '), {
-          ...textStyle(11, COLORS.dim),
-          align: 'center',
-          wordWrap: { width: this.scale.width - px(32) },
-        })
-        .setOrigin(0.5, 1);
+    const help = isTouchDevice()
+      ? undefined
+      : this.add
+          .text(cx, this.scale.height - px(14), items.map((item) => t(item.key)).join(' · '), {
+            ...textStyle(11, COLORS.dim),
+            align: 'center',
+            wordWrap: { width: this.scale.width - px(32) },
+          })
+          .setOrigin(0.5, 1);
+
+    // the run's sending to the ranking, on one line: under the buttons (a low screen: at the
+    // bottom of the records' column); where there is no room for it, a toast
+    const bottomLimit = (help ? help.getBounds().top : this.scale.height) - px(6);
+    const outcomeTop = low ? contentBottom - px(12) : y + made.get('replay')!.height / 2 + px(12);
+    let outcomeLine: Phaser.GameObjects.Text | undefined;
+    this.showOutcome = (o, fresh = false) => {
+      const text = outcomeText(o);
+      setDebug({ recordOutcome: o === 'sending' ? o : o.kind, recordOutcomeText: text });
+      if (text === null) {
+        outcomeLine?.setVisible(false);
+        return;
+      }
+      outcomeLine ??= this.add
+        .text(cx, outcomeTop, text, textStyle(13, COLORS.accent))
+        .setOrigin(0.5, 0);
+      outcomeLine.setText(text);
+      shrinkToFit(outcomeLine, 13, lineWidth, 9);
+      const fits = outcomeLine.y + outcomeLine.height <= bottomLimit;
+      outcomeLine.setVisible(fits);
+      // (a toast once, as the answer comes: not again at each re-layout)
+      if (!fits && fresh && o !== 'sending') showToast(text);
+    };
+    setDebug({ recordOutcome: null, recordOutcomeText: null });
 
     setDebug({
       resultAnimDone: false,
       resultReveal: plan.steps.map((s) => `${s.slot}:${s.medal}:${s.emphasis}`),
     });
     const animate = !prefersReducedMotion() && !this.info.instant;
-    // a run that enters the level's ranking: sent once, signed from the offer (shown once the
-    // medals are), or anonymously when the screen is left without an answer (a resize lays it
-    // out again, the offer still open)
-    const offerState = (this.info.offerState ??= { sent: false });
-    if (offerState.offer === undefined)
-      offerState.offer = recordOffer(levelId, mode, moveLog, true) ?? null;
-    const offer = offerState.sent ? undefined : (offerState.offer ?? undefined);
-    this.offer = undefined;
-    setDebug({ recordOffer: null, trigramOpen: false });
-    // under the buttons where the screen has room for the initials too (a phone in portrait),
-    // else over the records' rows (as master mode's box: clear of a low screen's buttons)
-    const width = Math.min(lineWidth, px(340));
-    const below = y + made.get('replay')!.height / 2 + px(16);
-    const area =
-      !low && this.scale.height - px(isTouchDevice() ? 8 : 40) - below >= px(OFFER_ROOM)
-        ? { cx, width, top: below, bottom: this.scale.height, atTop: true }
-        : { cx, width, top: rowsTop, bottom: rowsBottom };
+    // a won run on a ranked level is sent once the medals are shown, once whatever the re-layouts
+    // (a resize, the replay player or the ranking and back: the same sendState)
+    const sendState = (this.info.sendState ??= {});
+    if (sendState.outcome !== undefined) this.showOutcome(sendState.outcome);
     this.reveal = new MedalReveal(this, plan, spots, animate, (r) => {
       setDebug({ resultAnimDone: true, resultMedalScales: r.scales() });
-      if (offer)
-        this.offer = new RecordOffer(this, area, offer, (by) => sendOnce(offerState, offer, by));
+      if (sendState.outcome !== undefined) return;
+      sendState.outcome = 'sending';
+      // nothing to send (an unranked level, a run that does not count, a run that enters no top
+      // 10, or no record when not taking part): no line at all
+      const submission = runSubmission(levelId, mode, moveLog);
+      if (submission) this.showOutcome?.('sending');
+      void sendRun(submission).then((o) => {
+        sendState.outcome = o;
+        // this run's screen still shown: its line; left meanwhile: a toast
+        if (this.sys.isActive() && this.info.sendState === sendState) this.showOutcome?.(o, true);
+        else {
+          const text = outcomeText(o);
+          if (text !== null) showToast(text);
+        }
+      });
     });
     // any key or click shows the final state at once; buttons and keys still work right away
     this.input.on('pointerdown', () => this.reveal?.finish());
 
     onSceneKeyDown(this, (e) => {
-      // the offer to send a record, while open, takes every key
-      if (this.offer?.key(e)) return;
       this.reveal?.finish();
       // a focused button first (arrows, Tab, Enter on it)
       if (focus.key(e)) return;
@@ -413,15 +449,7 @@ export class ResultScene extends Phaser.Scene {
     this.scale.on('resize', onResize);
     this.events.once('shutdown', () => {
       this.scale.off('resize', onResize);
-      // to the ranking or the replay player: it comes back here with the same run, still unanswered
-      if (!offer || roundTrip) return;
-      // left any other way (Next, Menu, Replay, Master, Escape) without an answer: sent
-      // anonymously. A re-layout (a resize, maybe several queued) starts this screen again with
-      // the same run in the same step: once it has, nothing is sent
-      setTimeout(() => {
-        if (this.sys.isActive() && this.info.offerState === offerState) return;
-        sendOnce(offerState, offer, ANONYMOUS);
-      });
+      this.showOutcome = undefined;
     });
     setDebug({ scene: 'Result' });
   }

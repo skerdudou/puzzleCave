@@ -150,6 +150,11 @@ export function placeIconBefore(
  */
 export const TOUCH_TARGET = 44;
 
+/** A choice among several, as a radio button's label: "(•) Anonymous (???)". */
+export const radio = (on: boolean, label: string): string => `${on ? '(•)' : '( )'} ${label}`;
+/** An on/off box as a button's label: "[x] Anonymous statistics". */
+export const checkbox = (on: boolean, label: string): string => `${on ? '[x]' : '[ ]'} ${label}`;
+
 /**
  * A text button. On a touch screen its box (drawn and hit) grows to at least TOUCH_TARGET on
  * each side, the label staying centred.
@@ -177,7 +182,7 @@ export function makeButton(
   attachFrame(b);
   b.setInteractive({ useHandCursor: true });
   b.on('pointerover', () => b.setColor(COLORS.accent));
-  b.on('pointerout', () => b.setColor(b.getData('focused') ? COLORS.accent : COLORS.text));
+  b.on('pointerout', () => b.setColor(b.getData('focused') ? COLORS.accent : restColor(b)));
   b.on('pointerup', onClick);
   return b;
 }
@@ -197,10 +202,20 @@ export function sameWidth(buttons: readonly Phaser.GameObjects.Text[]): void {
   }
 }
 
+/** A button's colour when neither the pointer nor the keyboard is on it. */
+const restColor = (b: Phaser.GameObjects.Text): string =>
+  (b.getData('rest') as string | undefined) ?? COLORS.text;
+
+/** A selected choice (a radio button's): its words in the accent colour, at rest too. */
+export function setButtonSelected(b: Phaser.GameObjects.Text, on: boolean): void {
+  b.setData('rest', on ? COLORS.accent : COLORS.text);
+  if (!b.getData('focused')) b.setColor(restColor(b));
+}
+
 /** Keyboard focus on a button: lit like under the mouse, on a lighter background. */
 export function setButtonFocus(b: Phaser.GameObjects.Text, on: boolean): void {
   b.setData('focused', on);
-  b.setColor(on ? COLORS.accent : COLORS.text);
+  b.setColor(on ? COLORS.accent : restColor(b));
   // the frame behind the button (see attachFrame) reads 'focused' on its next sync
 }
 

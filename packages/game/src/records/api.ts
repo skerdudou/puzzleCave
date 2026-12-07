@@ -35,7 +35,10 @@ export interface Submission {
   mode: Mode;
   /** UDLR letters */
   moves: string;
-  by: string;
+  /** the player's ranking id; absent: a record only, never listed (a player not taking part) */
+  id?: string;
+  /** the signature (initials or `???`), sent with `id` only */
+  by?: string;
   fp: string;
 }
 
@@ -46,13 +49,20 @@ export type Reason =
   | 'no-ranking'
   | 'bad-trigram'
   | 'not-ranked'
+  /** the player's own entry on the level is as good already */
+  | 'not-better'
   | 'not-won'
+  /** this page's origin is not allowed to post (403) */
+  | 'origin'
   | 'server';
 
 /** The Worker's answer to a submission (mirrors packages/records, which the game does not import). */
 export type SubmitAnswer =
-  /** `rank`: the place in the top 10; `record`: a new first place (strictly better); `at`: the stored entry's date (the Worker's clock) */
-  | { ok: true; moves: number; rank: number; record: boolean; at: number }
+  /**
+   * `rank`: the place in the top 10 (null: a record sent without an id, never listed); `record`: a
+   * new first place (strictly better); `at`: the stored entry's date (the Worker's clock)
+   */
+  | { ok: true; moves: number; rank: number | null; record: boolean; at: number }
   /** `cutoff`: the 10th's moves (a refusal as not-ranked) */
   | { ok: false; reason: Reason; cutoff?: number };
 
@@ -181,5 +191,33 @@ export async function submitRecord(
     return body;
   } catch {
     return 'network';
+  }
+}
+
+/**
+ * A call on the player's ranking identity (POST /rename, /forget-ranking, /adopt-ranking): 'ok',
+ * 'retry' where it may succeed later (no answer, a refused origin, a Worker error), or 'drop' when
+ * the Worker refused it for good (a malformed call, blocked initials).
+ */
+export async function rankingCall(
+  path: '/rename' | '/forget-ranking' | '/adopt-ranking',
+  body: Record<string, string>,
+  timeoutMs = 8000,
+): Promise<'ok' | 'retry' | 'drop'> {
+  if (disabled()) return 'retry';
+  try {
+    const res = await timed(
+      path,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      timeoutMs,
+    );
+    if (res.ok) return 'ok';
+    return res.status === 400 ? 'drop' : 'retry';
+  } catch {
+    return 'retry';
   }
 }

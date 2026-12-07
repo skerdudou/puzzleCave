@@ -19,6 +19,7 @@ import {
   type DragMode,
 } from './input/drag';
 import { isTouchControl, type TouchControl } from './input/tapZones';
+import { sanitiseRanking, type RankingIdentity } from './records/identity';
 import { sanitiseStats, type StatsIdentity } from './stats/identity';
 import { cleanVolume } from './volume';
 
@@ -64,7 +65,7 @@ export interface SavedReplay {
   savedAt: number;
 }
 export interface SaveData {
-  version: 3;
+  version: 4;
   settings: Settings;
   levels: Record<string, LevelRecord>;
   /** the achievements earned: id → when (ms since 1970) */
@@ -90,6 +91,10 @@ export interface SaveData {
   sent?: SentEntry[];
   /** the anonymous id of the play statistics (src/stats); absent until first needed */
   stats?: StatsIdentity;
+  /** how the player takes part in the rankings, and their ranking id (src/records/identity) */
+  ranking?: RankingIdentity;
+  /** when the welcome screen was completed (ms since 1970); absent: it is shown */
+  welcomed?: number;
 }
 export interface SentEntry {
   level: string;
@@ -131,7 +136,7 @@ export const PREVIEW_KEYS: SaveKeys = {
   driveFile: 'puzzlecave.preview.save.json',
 };
 /** The save format written by this version of the game. */
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 /** What the migrations may need to know about the game's levels. */
 export interface SaveContext {
@@ -155,6 +160,10 @@ export type Migration = (
 export const MIGRATIONS: Readonly<Record<number, Migration>> = {
   1: masterMedals,
   2: datedReplays,
+  // version 3 → 4 changes nothing: it marks the saves that may hold `ranking` and `welcomed`
+  // (v1.1.2), so that a v1.1.1 game syncing through Drive finds a newer save and asks for its
+  // update (cloudSync's 'updateNeeded') instead of writing the save back without those fields
+  3: (save) => save,
 };
 
 /**
@@ -252,7 +261,7 @@ export function parseSave(raw: string, ctx: SaveContext = NO_LEVELS): SaveData {
   const obj = migrate(parsed, MIGRATIONS, SAVE_VERSION, ctx);
   if (!isRecord(obj.levels)) throw new Error('format');
   const save: SaveData = {
-    version: 3,
+    version: 4,
     settings: sanitiseSettings(obj.settings),
     levels: refreshTimeMedals(sanitiseLevels(obj.levels), ctx),
     achievements: sanitiseDates(obj.achievements),
@@ -266,6 +275,10 @@ export function parseSave(raw: string, ctx: SaveContext = NO_LEVELS): SaveData {
   if (sent.length > 0) save.sent = sent;
   const stats = sanitiseStats(obj.stats);
   if (stats) save.stats = stats;
+  const ranking = sanitiseRanking(obj.ranking);
+  if (ranking) save.ranking = ranking;
+  if (typeof obj.welcomed === 'number' && Number.isFinite(obj.welcomed) && obj.welcomed >= 0)
+    save.welcomed = obj.welcomed;
   return save;
 }
 
@@ -362,7 +375,7 @@ function fromBase64(text: string): Uint8Array {
 
 export function defaultSave(): SaveData {
   return {
-    version: 3,
+    version: 4,
     settings: {
       sound: true,
       sfx: true,

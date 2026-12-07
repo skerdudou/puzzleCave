@@ -232,7 +232,7 @@ test.describe('phone in landscape', () => {
     // portrait: much less to scroll (a few rows still go past the screen), the offset clamped
     // to it; Back stays in the band
     await page.setViewportSize({ width: 360, height: 740 });
-    await expect.poll(async () => (await debug(page)).maxScrollY).toBeLessThan(max - 300);
+    await expect.poll(async () => (await debug(page)).maxScrollY).toBeLessThan(max - 250);
     const portraitMax = (await debug(page)).maxScrollY!;
     expect((await debug(page)).scrollY).toBe(portraitMax);
     expect((await button(page, 'back'))[1]).toBeLessThan(740);

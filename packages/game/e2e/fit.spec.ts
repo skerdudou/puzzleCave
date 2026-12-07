@@ -87,6 +87,92 @@ const VIEWS = [
   { width: 2560, height: 1440, touch: false, langs: ['en', 'de'] },
 ] as const;
 
+/**
+ * Checks the scene's texts, adding what is wrong to `failures`: on the screen across (and, `tall`,
+ * down: a screen that does not scroll), buttons apart (and, `hud`, off the texts).
+ */
+function checker(
+  page: Page,
+  { width, height }: { width: number; height: number },
+  lang: string,
+  failures: string[],
+) {
+  return async (where: string, hud = false, tall = false) => {
+    await frames(page);
+    if (process.env.PC_SHOTS)
+      await page.screenshot({
+        path: `${shots}fit-${width}x${height}-${lang}-${where.replaceAll(' ', '-')}.png`,
+      });
+    const boxes = (await page.evaluate(() =>
+      (window as unknown as { __pcTexts: () => Box[] }).__pcTexts(),
+    )) as Box[];
+    expect(boxes.length, where).toBeGreaterThan(0);
+    const name = (b: Box) => JSON.stringify(b.text.slice(0, 40));
+    for (const b of boxes) {
+      if (b.x < -0.5 || b.x + b.w > width + 0.5)
+        failures.push(`${where}: ${name(b)} x ${b.x.toFixed(1)}..${(b.x + b.w).toFixed(1)}`);
+      if (tall && (b.y < -0.5 || b.y + b.h > height + 0.5))
+        failures.push(`${where}: ${name(b)} y ${b.y.toFixed(1)}..${(b.y + b.h).toFixed(1)}`);
+    }
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const [a, b] = [boxes[i]!, boxes[j]!];
+        // content scrolled under the band at the top (fixed) is hidden by it, not over it
+        const scrolled = a.fixed !== b.fixed ? (a.fixed ? b : a) : null;
+        if (scrolled && scrolled.y < HEADER_BAND) continue;
+        if ((a.button && b.button) || (hud && a.button !== b.button))
+          if (overlap(a, b)) failures.push(`${where}: ${name(a)} overlaps ${name(b)}`);
+      }
+    return boxes;
+  };
+}
+
+// The welcome screen's two steps (the cloud save on: the save first), which do not scroll: all of
+// them on the screen, on every view checked below and a small phone in landscape.
+for (const { width, height, touch, langs } of [
+  ...VIEWS,
+  { width: 568, height: 320, touch: true, langs: LANGS },
+]) {
+  test.describe(`${width}×${height}`, () => {
+    test.use({
+      viewport: { width, height },
+      hasTouch: touch,
+      deviceScaleFactor: touch ? 2 : 1,
+    });
+    for (const lang of langs) {
+      test(`the welcome screen fits (${lang})`, async ({ page }) => {
+        await page.addInitScript((s) => {
+          localStorage.setItem('puzzlecave.save.v1', s);
+          localStorage.setItem('puzzlecave.e2e.welcome', '1');
+          localStorage.setItem('puzzlecave.e2e.cloud', '1');
+        }, save(lang));
+        const failures: string[] = [];
+        const check = checker(page, { width, height }, lang, failures);
+        await page.goto('/');
+        await sceneIs(page, 'Welcome');
+        // step 1, the save (the cloud on; this save has progress: "Continue my game", the longer
+        // label), from the keyboard
+        expect(await field(page, 'welcomeStep')).toBe('save');
+        await check('welcome save', false, true);
+        await page.keyboard.press('ArrowDown');
+        await expect.poll(() => field(page, 'focus')).toBe('newGame');
+        await page.keyboard.press('Enter');
+        // step 2, the questions
+        await expect.poll(() => field(page, 'welcomeStep')).toBe('questions');
+        await check('welcome', false, true);
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('Enter');
+        await expect.poll(() => field(page, 'trigramOpen')).toBe(true);
+        await check('welcome initials entry', false, true);
+        await page.keyboard.press('Enter');
+        await expect.poll(() => field(page, 'trigramOpen')).toBe(false);
+        await check('welcome initials chosen', false, true);
+        expect(failures).toEqual([]);
+      });
+    }
+  });
+}
+
 for (const { width, height, touch, langs } of VIEWS) {
   test.describe(`${width}×${height}`, () => {
     test.use({
@@ -99,34 +185,25 @@ for (const { width, height, touch, langs } of VIEWS) {
         test.setTimeout(90_000);
         await page.addInitScript((s) => localStorage.setItem('puzzlecave.save.v1', s), save(lang));
         const failures: string[] = [];
-        /** the scene's texts: on the screen across, buttons apart (and, `hud`, off the texts) */
-        const check = async (where: string, hud = false) => {
-          await frames(page);
-          if (process.env.PC_SHOTS)
-            await page.screenshot({
-              path: `${shots}fit-${width}x${height}-${lang}-${where.replaceAll(' ', '-')}.png`,
-            });
-          const boxes = (await page.evaluate(() =>
-            (window as unknown as { __pcTexts: () => Box[] }).__pcTexts(),
-          )) as Box[];
-          expect(boxes.length, where).toBeGreaterThan(0);
-          const name = (b: Box) => JSON.stringify(b.text.slice(0, 40));
-          for (const b of boxes)
-            if (b.x < -0.5 || b.x + b.w > width + 0.5)
-              failures.push(`${where}: ${name(b)} x ${b.x.toFixed(1)}..${(b.x + b.w).toFixed(1)}`);
-          for (let i = 0; i < boxes.length; i++)
-            for (let j = i + 1; j < boxes.length; j++) {
-              const [a, b] = [boxes[i]!, boxes[j]!];
-              // content scrolled under the band at the top (fixed) is hidden by it, not over it
-              const scrolled = a.fixed !== b.fixed ? (a.fixed ? b : a) : null;
-              if (scrolled && scrolled.y < HEADER_BAND) continue;
-              if ((a.button && b.button) || (hud && a.button !== b.button))
-                if (overlap(a, b)) failures.push(`${where}: ${name(a)} overlaps ${name(b)}`);
-            }
-          return boxes;
-        };
+        const check = checker(page, { width, height }, lang, failures);
 
+        // the welcome screen first (the e2e builds show it only to a page that asks)
+        await page.addInitScript(() => localStorage.setItem('puzzlecave.e2e.welcome', '1'));
         await page.goto('/');
+        await sceneIs(page, 'Welcome');
+        await check('welcome');
+        // the initials' entry, from the keyboard, then confirmed (AAA): shown on their row
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('Enter');
+        await expect.poll(() => field(page, 'trigramOpen')).toBe(true);
+        await check('welcome initials entry');
+        await page.keyboard.press('Enter');
+        await expect.poll(() => field(page, 'trigramOpen')).toBe(false);
+        await check('welcome initials chosen');
+        // back from the first button to the last one, "Let's go"
+        await page.keyboard.press('ArrowUp');
+        await expect.poll(() => field(page, 'focus')).toBe('go');
+        await page.keyboard.press('Enter');
         await sceneIs(page, 'Menu');
         await check('menu');
 
