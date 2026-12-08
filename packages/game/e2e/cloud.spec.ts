@@ -107,7 +107,8 @@ test('Cancel on the conflict page leaves the device disconnected and the save un
   await expect.poll(async () => (await debug(page)).cloudStatus).toBe('off');
   expect((await storedSave(page))!.replays['pc-01']!.moves).toBe('UU');
   expect(drive.text).toBe(before);
-  expect((await debug(page)).cloudMenu).toBe('menuCloudConnect');
+  // the menu is drawn again after the status changes (MenuScene: c.onChange)
+  await expect.poll(async () => (await debug(page)).cloudMenu).toBe('menuCloudConnect');
 });
 
 test('a finished level reaches the Drive file', async ({ page }) => {
