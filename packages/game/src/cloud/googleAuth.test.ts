@@ -29,7 +29,7 @@ function fakeGis() {
   return { gis, seen };
 }
 
-/** A fake network: the Worker, userinfo and revoke. `refresh` answers the Worker's /refresh. */
+/** A fake network: the Worker and userinfo. `refresh` answers the Worker's /refresh. */
 const GRANTED = 'openid email https://www.googleapis.com/auth/drive.appdata';
 function fakeNet(
   refresh: () => Response = () => Response.json({ access_token: 'at2', expires_in: 3599 }),
@@ -54,7 +54,6 @@ function fakeNet(
     }
     if (url.startsWith('https://www.googleapis.com/oauth2/v3/userinfo'))
       return Response.json({ email: 'me@example.com' });
-    if (url.startsWith('https://oauth2.googleapis.com/revoke')) return new Response('');
     throw new Error(`unexpected ${url}`);
   };
   return { calls, fetchFn: fetchFn as typeof fetch };
@@ -154,7 +153,7 @@ test('a Worker that fails (500) throws NeedsClick and keeps the connection', asy
 });
 
 test('connect fails when the Drive permission was unticked', async () => {
-  const { auth } = make(
+  const { auth, net } = make(
     fakeNet(undefined, {
       access_token: 'at1',
       expires_in: 3599,
@@ -164,6 +163,8 @@ test('connect fails when the Drive permission was unticked', async () => {
   );
   await expect(auth.connect()).rejects.toThrow('scope');
   expect(auth.connected).toBe(false);
+  // the tokens dropped, not revoked (that would end the grant on the account's other devices)
+  expect(net.calls.some((c) => c.includes('revoke'))).toBe(false);
 });
 
 test('an exchange without a refresh token connects; renewal then needs a tap', async () => {
@@ -198,13 +199,15 @@ test('renewOnTap asks a token with the account as hint', async () => {
   expect(await auth.token()).toBe('tap');
 });
 
-test('disconnect revokes and forgets', async () => {
+test('disconnect forgets this device only, without a revoke', async () => {
   const { auth, net, storage } = make();
   await auth.connect();
+  const calls = net.calls.length;
   await auth.disconnect();
   expect(auth.connected).toBe(false);
   expect(auth.email).toBeNull();
-  expect(net.calls.some((c) => c.startsWith('https://oauth2.googleapis.com/revoke'))).toBe(true);
+  // a revoke would end the grant for the whole account: the other devices would lose their access
+  expect(net.calls.length).toBe(calls);
   expect(storage.data.cloud).toBe('');
   await expect(auth.token()).rejects.toBeInstanceOf(NeedsClick);
 });

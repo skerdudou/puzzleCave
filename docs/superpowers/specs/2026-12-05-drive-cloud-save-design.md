@@ -216,7 +216,9 @@ The game:
   fails too, status "reconnection needed".
 - Google answers `invalid_grant` (refresh token revoked or expired): the device is disconnected,
   status "reconnection needed".
-- Disconnect revokes the refresh token at Google (`oauth2.googleapis.com/revoke`) and forgets it.
+- Disconnect forgets this device's tokens, without a revoke at Google (changed 2026-12-08: a
+  revoke ends the grant for the whole account, disconnecting every other device); the player
+  removes the access for all devices from their Google account (myaccount.google.com/permissions).
 
 Security, as weighed with the user: the refresh token lives in the player's browser beside the
 save; stolen, it only opens the game's hidden folder. Extra risks over (a): a long-lived token

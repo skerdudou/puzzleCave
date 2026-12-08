@@ -6,7 +6,6 @@ const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 /** What the game asks the player's Google account (the email: the account shown, the hint). */
 export const SCOPES = `openid email ${DRIVE_SCOPE}`;
 const USERINFO = 'https://www.googleapis.com/oauth2/v3/userinfo';
-const REVOKE = 'https://oauth2.googleapis.com/revoke';
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
 /** an access token with less than this left is renewed first */
 const MARGIN_MS = 60_000;
@@ -203,11 +202,10 @@ export class GoogleAuth {
     const t = await this.worker('/exchange', { code });
     if (typeof t.access_token !== 'string') throw new Error('no access token');
     const accessToken = t.access_token;
-    // Google's page lets the player untick the Drive's access: without it nothing can sync
-    if (typeof t.scope === 'string' && !t.scope.split(' ').includes(DRIVE_SCOPE)) {
-      void this.revoke(typeof t.refresh_token === 'string' ? t.refresh_token : accessToken);
+    // Google's page lets the player untick the Drive's access: without it nothing can sync. The
+    // tokens are dropped, not revoked (see disconnect)
+    if (typeof t.scope === 'string' && !t.scope.split(' ').includes(DRIVE_SCOPE))
       throw new Error('scope');
-    }
     const email = await this.userEmail(accessToken);
     this.write({
       // none: Google gave it on an earlier grant only; the access is then renewed on a tap
@@ -283,23 +281,13 @@ export class GoogleAuth {
     this.write({ ...s, accessToken: t.access_token, expiresAt: this.now() + t.expires_in * 1000 });
   }
 
-  /** Revokes the connection at Google (best effort) and forgets it. */
+  /**
+   * Forgets this device's connection, nothing more. No revoke at Google: that ends the grant for
+   * the whole account (every other connected device loses its access, and the next connection
+   * shows Google's full consent page again, the Drive's access unticked). The player removes the
+   * access for all devices from their Google account (myaccount.google.com/permissions).
+   */
   async disconnect(): Promise<void> {
-    const s = this.stored;
     this.write(null);
-    const token = s?.refreshToken ?? s?.accessToken;
-    if (token) await this.revoke(token);
-  }
-
-  private async revoke(token: string): Promise<void> {
-    try {
-      await this.fetchFn(`${REVOKE}?token=${encodeURIComponent(token)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-    } catch {
-      // offline: the token stays valid at Google until the player revokes it there
-    }
   }
 }

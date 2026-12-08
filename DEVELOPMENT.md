@@ -199,6 +199,13 @@ publish a release: `.github/scripts/build-site.sh` builds the release without th
 fails if the release bundles the Worker's URL anyway). The dev server and the e2e tests run
 without them (the e2e tests turn the cloud on with stand-ins, `e2e/cloud.spec.ts`).
 
+The game never revokes the player's Google grant: Disconnect (and a connection refused for want
+of the Drive's access) forgets this device's tokens only. A revoke ends the grant for the whole
+Google account: every other connected device loses its Drive access, and the next connection
+shows Google's full consent page again, the Drive's access unticked. The player removes the access
+for all devices from their Google account (`https://myaccount.google.com/permissions`), as the
+privacy page says.
+
 The OAuth consent screen's home page is `packages/game/public/about.html` (a presentation page,
 left out of the PWA's precache), its privacy policy `packages/game/public/privacy.html`; both are
 served by the release, at the root. Publishing the app (Google Auth Platform › Audience) and its

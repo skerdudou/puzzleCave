@@ -61,9 +61,6 @@ export async function standIns(page: Page, drive: Drive, local?: SaveData): Prom
         : { access_token: 'at', expires_in: 3599 },
     });
   });
-  await page.route('https://oauth2.googleapis.com/**', (r) =>
-    r.fulfill({ headers: CORS, body: '' }),
-  );
   await page.route('https://www.googleapis.com/**', async (r: Route) => {
     const req = r.request();
     const url = new URL(req.url());
