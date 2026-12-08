@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { KonamiCode } from '../achievements';
 import { app } from '../app';
-import { cloud } from '../cloud';
+import { cloud, connectFailureMessage } from '../cloud';
 import { setDebug } from '../debug';
 import { fullscreenEnv, isFullscreen, offersFullscreen, toggleFullscreen } from '../fullscreen';
 import { t, type MessageKey } from '../i18n';
@@ -110,7 +110,7 @@ export class MenuScene extends Phaser.Scene {
       cloudMenu = menuKey();
       const press =
         cloudMenu === 'menuCloudConnect'
-          ? () => void c.connect().catch(() => showNotice(t('cloudConnectFailed'), '#ff8080'))
+          ? () => void c.connect().catch((e) => showNotice(t(connectFailureMessage(e)), '#ff8080'))
           : cloudMenu === 'menuCloudReconnect'
             ? () => void c.reconnect()
             : options;

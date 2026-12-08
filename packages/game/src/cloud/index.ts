@@ -1,8 +1,14 @@
 import type { KV, SaveContext, SaveData, SaveKeys } from '../save';
 import { CloudSync } from './cloudSync';
 import { DriveRemote } from './driveRemote';
-import { GoogleAuth } from './googleAuth';
+import type { MessageKey } from '../i18n';
+import { GoogleAuth, ScopeMissing } from './googleAuth';
 import type { ReplayConflict } from './merge';
+
+/** The notice for a connection that failed: the Drive's access left unticked, or any other cause. */
+export function connectFailureMessage(e: unknown): MessageKey {
+  return e instanceof ScopeMissing ? 'cloudScopeMissing' : 'cloudConnectFailed';
+}
 
 /** Where the e2e tests turn the cloud on (e2e/cloud.spec.ts); read only in e2e builds. */
 export const E2E_CLOUD_KEY = 'puzzlecave.e2e.cloud';

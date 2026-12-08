@@ -53,6 +53,27 @@ test('title screen: Connect Drive connects, then shows ☁ ✓', async ({ page }
   expect(drive.text).not.toBeNull();
 });
 
+test("title screen: the Drive's access left unticked at Google says to tick it", async ({
+  page,
+}) => {
+  const drive: Drive = { text: null };
+  await standIns(page, drive);
+  // Google granted the email only (registered last: it wins over the stand-in)
+  await page.route('**/__token/exchange', (r) =>
+    r.fulfill({
+      json: { access_token: 'at', expires_in: 3599, refresh_token: 'rt', scope: 'openid email' },
+    }),
+  );
+  await toMenu(page);
+  await connectFromMenu(page);
+  await expect
+    .poll(async () => (await debug(page)).notice)
+    .toBe("Tick the Google Drive access in Google's window");
+  expect((await debug(page)).cloudStatus).toBe('off');
+  expect((await debug(page)).cloudMenu).toBe('menuCloudConnect');
+  expect(drive.text).toBeNull();
+});
+
 test("first connection with a conflicting replay lists the level and keeps the Drive's after Continue", async ({
   page,
 }) => {

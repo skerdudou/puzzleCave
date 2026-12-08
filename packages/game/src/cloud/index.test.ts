@@ -1,5 +1,15 @@
 import { expect, test } from 'vitest';
-import { cloudConfig } from './index';
+import { NeedsClick, ScopeMissing } from './googleAuth';
+import { cloudConfig, connectFailureMessage } from './index';
+import { RemoteError } from './remote';
+
+test("a connection without the Drive's access says to tick it; any other failure, generic", () => {
+  expect(connectFailureMessage(new ScopeMissing())).toBe('cloudScopeMissing');
+  expect(connectFailureMessage(new Error('popup_closed'))).toBe('cloudConnectFailed');
+  expect(connectFailureMessage(new NeedsClick())).toBe('cloudConnectFailed');
+  expect(connectFailureMessage(new RemoteError('offline'))).toBe('cloudConnectFailed');
+  expect(connectFailureMessage(undefined)).toBe('cloudConnectFailed');
+});
 
 const store = (e2e?: string) => ({
   getItem: (k: string) => (k === 'puzzlecave.e2e.cloud' ? (e2e ?? null) : null),

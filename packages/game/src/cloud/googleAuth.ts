@@ -18,6 +18,14 @@ export class NeedsClick extends Error {
   }
 }
 
+/** Google's consent page was left with the Drive's access unticked: nothing could sync. */
+export class ScopeMissing extends Error {
+  constructor() {
+    super('scope');
+    this.name = 'ScopeMissing';
+  }
+}
+
 /** The part of Google Identity Services (`google.accounts.oauth2`) the game uses. */
 export interface Gis {
   initCodeClient(cfg: {
@@ -205,7 +213,7 @@ export class GoogleAuth {
     // Google's page lets the player untick the Drive's access: without it nothing can sync. The
     // tokens are dropped, not revoked (see disconnect)
     if (typeof t.scope === 'string' && !t.scope.split(' ').includes(DRIVE_SCOPE))
-      throw new Error('scope');
+      throw new ScopeMissing();
     const email = await this.userEmail(accessToken);
     this.write({
       // none: Google gave it on an earlier grant only; the access is then renewed on a tap

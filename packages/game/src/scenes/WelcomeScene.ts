@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { app } from '../app';
-import { cloud } from '../cloud';
+import { cloud, connectFailureMessage } from '../cloud';
 import { setDebug } from '../debug';
 import { t } from '../i18n';
 import { onSceneKeyDown } from '../input/sceneKeys';
@@ -332,10 +332,10 @@ export class WelcomeScene extends Phaser.Scene {
     void c
       .connect()
       .then(
-        () => c.status === 'synced',
-        () => false,
+        () => ({ synced: c.status === 'synced', failure: undefined as unknown }),
+        (e: unknown) => ({ synced: false, failure: e }),
       )
-      .then((synced) => {
+      .then(({ synced, failure }) => {
         // the player went on here meanwhile: the connection that ended since is undone
         if (this.waitingFor !== 'connect') {
           if (c.connected) void c.disconnect();
@@ -345,7 +345,7 @@ export class WelcomeScene extends Phaser.Scene {
         this.waitingFor = null;
         if (app.data.welcomed !== undefined) return this.toMenu();
         if (!synced) {
-          showNotice(t('cloudConnectFailed'), '#ff8080');
+          showNotice(t(connectFailureMessage(failure)), '#ff8080');
           if (c.connected) void c.disconnect();
         }
         this.step = 'questions';

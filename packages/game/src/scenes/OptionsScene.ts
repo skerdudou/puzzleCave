@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { app } from '../app';
-import { cloud } from '../cloud';
+import { cloud, connectFailureMessage } from '../cloud';
 import type { CloudStatus } from '../cloud/cloudSync';
 import { confirmCloudOverwrite } from '../cloudPages';
 import { setDebug } from '../debug';
@@ -527,7 +527,7 @@ export class OptionsScene extends Phaser.Scene {
       const connect = () =>
         void c
           .connect()
-          .catch(() => showNotice(t('cloudConnectFailed'), '#ff8080'))
+          .catch((e) => showNotice(t(connectFailureMessage(e)), '#ff8080'))
           .finally(() => this.rebuild());
       const items: [id: string, label: string, fn: () => void][] = [];
       if (!connected) items.push(['cloudConnect', t('cloudConnect'), connect]);

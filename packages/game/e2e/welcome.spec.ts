@@ -218,12 +218,33 @@ test('step 1, Drive refused: a notice, then the questions, the device staying lo
   await waitScene(page, 'Welcome');
   await click(page, 'driveGame');
   await expect.poll(() => field(page, 'welcomeStep')).toBe('questions');
+  expect(await field(page, 'notice')).toBe('Could not connect to Google');
   expect(await field(page, 'cloudStatus')).toBe('off');
   await click(page, 'go');
   await waitScene(page, 'Menu');
   const save = await storedSave(page);
   expect(save?.ranking?.choice).toBe('anonymous');
   expect(save?.welcomed).toBeGreaterThan(5);
+});
+
+test("step 1, the Drive's access left unticked at Google: a notice to tick it, then the questions", async ({
+  page,
+}) => {
+  const drive: Drive = { text: exportCloud(welcomedElsewhere()) };
+  await standIns(page, drive);
+  // Google granted the email only (registered last: it wins over the stand-in)
+  await page.route('**/__token/exchange', (r) =>
+    r.fulfill({
+      json: { access_token: 'at', expires_in: 3599, refresh_token: 'rt', scope: 'openid email' },
+    }),
+  );
+  await optIn(page);
+  await page.goto('/');
+  await waitScene(page, 'Welcome');
+  await click(page, 'driveGame');
+  await expect.poll(() => field(page, 'welcomeStep')).toBe('questions');
+  expect(await field(page, 'notice')).toBe("Tick the Google Drive access in Google's window");
+  expect(await field(page, 'cloudStatus')).toBe('off');
 });
 
 test("a second device: the launch sync brings the first one's welcome, nothing applied here", async ({
