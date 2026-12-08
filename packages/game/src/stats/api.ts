@@ -6,8 +6,8 @@ import { RECORDS_URL } from '../records/api';
 export type Medal = 'gold' | 'silver' | 'bronze';
 export type MasterMedal = 'master' | 'grandMaster';
 
-/** One level's progress as the player has it now, with the attempts since the last batch. */
-export interface LevelDelta {
+/** One level's progress as this id's save has it now, with its total attempts. */
+export interface LevelTotals {
   level: string;
   completed: boolean;
   bestMoves?: number;
@@ -15,31 +15,32 @@ export interface LevelDelta {
   masterBestMoves?: number;
   masterBestTimeMs?: number;
   medals: { moves?: Medal; time?: Medal; master?: MasterMedal };
+  /** total attempts of this id's save on the level */
   attempts: number;
-  /** the attempt (1-based, among this batch's) that was the first win */
-  winAt?: number;
+  /** the attempts up to and including the first win (needs completed) */
+  firstWin?: number;
 }
 
-export interface Batch {
+/** The totals of a stats id: they replace the stored ones, unless the stored stamp is newer. */
+export interface Totals {
   id: string;
-  /** the sending device's random id: `seq` counts that device's batches */
-  device: string;
-  seq: number;
   version: string;
+  /** freshness of the save these totals come from (ms) */
+  stamp: number;
   launches: number;
   playMs: number;
-  levels: LevelDelta[];
+  levels: LevelTotals[];
 }
 
-/** The Worker's caps per batch: beyond them it refuses the whole batch. */
-export const MAX_LAUNCHES = 50;
-export const MAX_PLAY_MS = 24 * 3600 * 1000;
-export const MAX_ATTEMPTS = 500;
+/** The Worker's caps on totals: beyond them it refuses the whole body. */
+export const MAX_LAUNCHES = 100_000;
+export const MAX_PLAY_MS = 36_000_000_000; // 10 000 h
+export const MAX_ATTEMPTS = 100_000;
 
 /**
- * What became of a batch: `ok` acknowledged; `busy` the Worker's daily budget is spent, and
- * `offline` no answer came (or the origin was refused): both keep the batch for later; `refused`
- * the Worker refused its content, and it is dropped.
+ * What became of a send: `ok` acknowledged; `busy` the Worker's daily budget is spent, and `offline`
+ * no answer came (or the origin was refused): both send again later; `refused` the Worker refused
+ * the content, sent again only once it changed.
  */
 export type SendResult = 'ok' | 'busy' | 'refused' | 'offline';
 
@@ -83,15 +84,15 @@ const post = (path: string, body: unknown, keepalive: boolean | undefined, timeo
     timeoutMs,
   );
 
-/** Sends a batch; never throws, never logs. */
-export async function postBatch(
-  b: Batch,
+/** Sends the totals; never throws, never logs. */
+export async function postTotals(
+  t: Totals,
   opts: { keepalive?: boolean } = {},
   timeoutMs = 8000,
 ): Promise<SendResult> {
   if (disabled()) return 'offline';
   try {
-    const res = await post('/stats', b, opts.keepalive, timeoutMs);
+    const res = await post('/stats', t, opts.keepalive, timeoutMs);
     if (res.status === 400) return 'refused';
     if (res.status === 503) return 'busy';
     if (!res.ok) return 'offline';
@@ -121,9 +122,7 @@ export async function postForget(id: string, timeoutMs = 8000): Promise<boolean>
  * any other failure).
  */
 export type StatsResult =
-  | { status: 'ok'; data: unknown }
-  | { status: 'unauthorized' }
-  | { status: 'offline' };
+  { status: 'ok'; data: unknown } | { status: 'unauthorized' } | { status: 'offline' };
 
 /** GET /stats with its outcome told apart (the Stats page). Never throws. */
 export async function fetchStatsResult(key: string, timeoutMs = 15000): Promise<StatsResult> {

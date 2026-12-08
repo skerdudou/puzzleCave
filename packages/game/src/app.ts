@@ -14,7 +14,7 @@ import { SaveStore, browserStorage, defaultSave, type SaveData } from './save';
 import { cloud, cloudConfig, initCloud } from './cloud';
 import { confirmCloudConflicts } from './cloudPages';
 import { playSfx } from './sfx';
-import { startStats } from './stats';
+import { leaveStatsAll, splitStatsOff, startStats, statsDevice, statsSynced } from './stats';
 
 export const app = {
   store: new SaveStore(browserStorage(), saveContext, SAVE_KEYS),
@@ -52,12 +52,27 @@ export const app = {
     // became since the last launch (an id taken from another device: its entries adopted);
     // following the id flushes the queue (flushRankingSync)
     followRankingId(this.data);
-    // the anonymous play statistics (src/stats): counted from here, sent in the background
+    // the anonymous play statistics (src/stats): counted from here, sent in the background. Started
+    // before the cloud, so that on hide they count the play time before the cloud's own listener
+    // looks for a change; nothing is sent before the cloud is set up, a device connected to it
+    // sends only once its save is in sync, and one not connected only if no other device still
+    // shares its save (CloudState)
+    let cloudReady = false;
     startStats(
       () => this.data,
       () => void this.persist(),
+      () =>
+        !cloudReady
+          ? 'waiting'
+          : !cloud || !cloud.connected
+            ? 'off'
+            : cloud.status === 'synced'
+              ? 'synced'
+              : 'waiting',
     );
     this.initCloud();
+    cloudReady = true;
+    statsSynced();
   },
   /** The cloud save (src/cloud), when the build and this device allow it; a first sync if connected. */
   initCloud(): void {
@@ -86,11 +101,23 @@ export const app = {
       keys: SAVE_KEYS,
       ctx: saveContext,
       confirmConflicts: confirmCloudConflicts,
+      device: statsDevice,
+      onSplit: splitStatsOff,
+      onLeftAll: (_reason, fromHere) => {
+        // only the device that deleted the Drive save has the shared id forgotten on the server:
+        // a lost access may not be every device's (the other devices then lose none of its rows)
+        leaveStatsAll(fromHere);
+        // the player who deleted it here saw the confirm page; elsewhere, say why it disconnected
+        if (!fromHere) showNotice(t('cloudLeftAll'));
+      },
     });
     if (cloud) {
       const c = cloud;
       const report = () => setDebug({ cloudStatus: c.status, cloudEmail: c.email });
       c.onChange(report);
+      c.onChange(() => {
+        if (c.status === 'synced') statsSynced();
+      });
       report();
       void c.start();
     }

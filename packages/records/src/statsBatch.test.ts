@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseBatch } from './statsBatch';
+import { parseTotals } from './statsBatch';
 
 const ID = 'AAAAAAAAAAAAAAAAAAAAAA';
 const level = (over: object = {}) => ({
@@ -9,14 +9,13 @@ const level = (over: object = {}) => ({
   bestTimeMs: 34_000,
   medals: { moves: 'gold', time: 'silver', master: 'grandMaster' },
   attempts: 3,
-  winAt: 2,
+  firstWin: 2,
   ...over,
 });
-const batch = (over: object = {}) => ({
+const totals = (over: object = {}) => ({
   id: ID,
-  device: 'DDDDDDDDDDDDDDDDDDDDDD',
-  seq: 1,
-  version: '1.1.0',
+  version: '1.1.3',
+  stamp: 1_700_000_000_000,
   launches: 2,
   playMs: 60_000,
   levels: [level()],
@@ -24,31 +23,48 @@ const batch = (over: object = {}) => ({
 });
 const all = () => true;
 
-describe('parseBatch', () => {
-  it('accepts a well-formed batch', () => {
-    expect(parseBatch(batch(), all)).toEqual(batch());
+describe('parseTotals', () => {
+  it('accepts well-formed totals', () => {
+    expect(parseTotals(totals(), all)).toEqual(totals());
   });
 
   it('drops unknown levels and keeps the rest', () => {
-    const b = batch({ levels: [level({ level: 'a' }), level({ level: 'new' })] });
-    const parsed = parseBatch(b, (l) => l === 'a');
+    const t = totals({ levels: [level({ level: 'a' }), level({ level: 'new' })] });
+    const parsed = parseTotals(t, (l) => l === 'a');
     expect(parsed?.levels.map((l) => l.level)).toEqual(['a']);
   });
 
+  it('accepts totals at the caps', () => {
+    const t = totals({
+      launches: 100_000,
+      playMs: 36_000_000_000,
+      levels: [level({ attempts: 100_000, firstWin: 100_000 })],
+    });
+    expect(parseTotals(t, all)).not.toBeNull();
+  });
+
+  it('firstWin may exceed attempts', () => {
+    const t = totals({ levels: [level({ attempts: 2, firstWin: 5, completed: true })] });
+    expect(parseTotals(t, all)?.levels[0]).toMatchObject({ attempts: 2, firstWin: 5 });
+  });
+
   it.each([
-    ['a bad id', batch({ id: 'short' })],
-    ['a seq of 0', batch({ seq: 0 })],
-    ['no device', batch({ device: undefined })],
-    ['a bad device', batch({ device: 'short' })],
-    ['a negative number', batch({ playMs: -1 })],
-    ['launches 51', batch({ launches: 51 })],
-    ['playMs above a day', batch({ playMs: 24 * 3600 * 1000 + 1 })],
-    ['attempts 501', batch({ levels: [level({ attempts: 501 })] })],
-    ['an unknown medal', batch({ levels: [level({ medals: { moves: 'platinum' } })] })],
-    ['winAt above attempts', batch({ levels: [level({ attempts: 2, winAt: 3 })] })],
-    ['winAt on an uncompleted level', batch({ levels: [level({ completed: false })] })],
-    ['a level twice', batch({ levels: [level(), level()] })],
-  ])('refuses %s', (_name, b) => {
-    expect(parseBatch(b, all)).toBeNull();
+    ['a bad id', totals({ id: 'short' })],
+    ['a body with seq', { ...totals(), seq: 1 }],
+    ['a body with a device', { ...totals(), device: 'DDDDDDDDDDDDDDDDDDDDDD' }],
+    ['no stamp', totals({ stamp: undefined })],
+    ['a negative stamp', totals({ stamp: -1 })],
+    ['a fractional stamp', totals({ stamp: 1.5 })],
+    ['a negative number', totals({ playMs: -1 })],
+    ['launches 100 001', totals({ launches: 100_001 })],
+    ['playMs 36 000 000 001', totals({ playMs: 36_000_000_001 })],
+    ['attempts 100 001', totals({ levels: [level({ attempts: 100_001 })] })],
+    ['firstWin 100 001', totals({ levels: [level({ firstWin: 100_001 })] })],
+    ['a firstWin of 0', totals({ levels: [level({ firstWin: 0 })] })],
+    ['an unknown medal', totals({ levels: [level({ medals: { moves: 'platinum' } })] })],
+    ['firstWin on an uncompleted level', totals({ levels: [level({ completed: false })] })],
+    ['a level twice', totals({ levels: [level(), level()] })],
+  ])('refuses %s', (_name, t) => {
+    expect(parseTotals(t, all)).toBeNull();
   });
 });

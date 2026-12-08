@@ -1,9 +1,10 @@
 import type { LevelRecord } from '@puzzlecave/core';
 import type { KV, SaveData } from '../save';
-import { MAX_ATTEMPTS, MAX_LAUNCHES, MAX_PLAY_MS, type Batch, type LevelDelta } from './api';
+import { MAX_ATTEMPTS, MAX_LAUNCHES, MAX_PLAY_MS, type LevelTotals, type Totals } from './api';
 import { ID_SHAPE, newStatsId } from './identity';
+import { playStamp, playTotals } from './play';
 
-/** Where the counts not yet acknowledged are kept (per device, never synced). */
+/** Where this device's id and what the Worker acknowledged are kept (per device, never synced). */
 export const STATS_KEYS = {
   release: 'puzzlecave.stats.v1',
   preview: 'puzzlecave.preview.stats.v1',
@@ -12,132 +13,113 @@ export const STATS_KEYS = {
 /** One visible stretch counts at most this long: a tab left open while the player is away. */
 export const MAX_STRETCH_MS = 30 * 60 * 1000;
 
-/** What was counted since the last batch was frozen. */
-interface Deltas {
+/** What the Worker last acknowledged for an id: the next send carries only what changed since. */
+interface Acked {
+  id: string;
+  stamp: number;
   launches: number;
   playMs: number;
-  /** winAt: the attempt (among these) that was the level's first win */
-  levels: Record<string, { attempts: number; winAt: number | null }>;
-  /** the levels whose record changed (wins, better scores) */
-  touched: string[];
+  /** level id → fingerprint of the values sent */
+  levels: Record<string, string>;
 }
 
 interface State {
-  /**
-   * this device's random id (22 base64url chars, never in the save): the Worker numbers batches
-   * per device, so that devices sharing an id through the cloud save do not take each other's
-   * batches for resends. A state started afresh draws a new one, and its numbering starts again.
-   */
+  /** this device's random id (22 base64url chars): its compartment's key in the save's counters */
   device: string;
-  /** the last batch number used (this device's) */
-  seq: number;
-  /** the id the last acknowledged batch was for */
-  sentFor: string | null;
-  /** frozen, sent, not yet acknowledged: sent again as it is */
-  outgoing: Batch | null;
-  pending: Deltas;
-  /** an id whose rows the Worker has still to delete (the player opted out) */
+  acked: Acked | null;
+  /** an id whose rows the Worker has still to delete (the player opted out, the id changed) */
   forget: string | null;
 }
-
-const emptyDeltas = (): Deltas => ({ launches: 0, playMs: 0, levels: {}, touched: [] });
-const fresh = (): State => ({
-  device: newStatsId(),
-  seq: 0,
-  sentFor: null,
-  outgoing: null,
-  pending: emptyDeltas(),
-  forget: null,
-});
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 const isCount = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
-/** The state read from its stored text; a malformed one starts afresh (they are statistics). */
-function parseState(raw: string | null): State {
-  if (raw === null) return fresh();
-  try {
-    const s = JSON.parse(raw) as unknown;
-    if (!isObj(s) || !isCount(s.seq) || !isObj(s.pending)) return fresh();
-    if (typeof s.device !== 'string' || !ID_SHAPE.test(s.device)) return fresh();
-    const p = s.pending;
-    if (!isCount(p.launches) || !isCount(p.playMs) || !isObj(p.levels)) return fresh();
-    if (!Array.isArray(p.touched) || !p.touched.every((l) => typeof l === 'string')) return fresh();
-    const levels: Deltas['levels'] = {};
-    for (const [id, l] of Object.entries(p.levels)) {
-      if (!isObj(l) || !isCount(l.attempts)) return fresh();
-      levels[id] = { attempts: l.attempts, winAt: isCount(l.winAt) ? l.winAt : null };
-    }
-    return {
-      device: s.device,
-      seq: s.seq,
-      sentFor: typeof s.sentFor === 'string' ? s.sentFor : null,
-      // the batch was built by this code: sent again as it is (the Worker checks it anyway)
-      outgoing: isObj(s.outgoing) ? (s.outgoing as unknown as Batch) : null,
-      pending: { launches: p.launches, playMs: p.playMs, levels, touched: p.touched as string[] },
-      forget: typeof s.forget === 'string' ? s.forget : null,
-    };
-  } catch {
-    return fresh();
+function parseAcked(raw: unknown): Acked | null {
+  if (!isObj(raw) || typeof raw.id !== 'string' || !ID_SHAPE.test(raw.id)) return null;
+  if (!isCount(raw.stamp) || !isCount(raw.launches) || !isCount(raw.playMs)) return null;
+  if (!isObj(raw.levels)) return null;
+  const levels: Record<string, string> = {};
+  for (const [l, f] of Object.entries(raw.levels)) {
+    if (typeof f !== 'string') return null;
+    levels[l] = f;
   }
-}
-
-/** Whether a won run changed the level's record (`touched`): completion, a best score, a medal. */
-export function recordChanged(prev: LevelRecord | undefined, next: LevelRecord): boolean {
-  if (!prev) return true;
-  return (
-    prev.completed !== next.completed ||
-    prev.bestMoves !== next.bestMoves ||
-    prev.bestTimeMs !== next.bestTimeMs ||
-    prev.masterBestMoves !== next.masterBestMoves ||
-    prev.masterBestTimeMs !== next.masterBestTimeMs ||
-    prev.medals.moves !== next.medals.moves ||
-    prev.medals.time !== next.medals.time ||
-    prev.medals.master !== next.medals.master
-  );
-}
-
-/** A level's progress as the save has it, with the attempts counted on this device. */
-function levelDelta(
-  level: string,
-  rec: LevelRecord | undefined,
-  counted: Deltas['levels'][string] | undefined,
-): LevelDelta {
-  const attempts = Math.min(counted?.attempts ?? 0, MAX_ATTEMPTS);
-  const d: LevelDelta = { level, completed: rec?.completed === true, medals: {}, attempts };
-  if (rec) {
-    if (rec.bestMoves !== undefined) d.bestMoves = rec.bestMoves;
-    if (rec.bestTimeMs !== undefined) d.bestTimeMs = rec.bestTimeMs;
-    if (rec.masterBestMoves !== undefined) d.masterBestMoves = rec.masterBestMoves;
-    if (rec.masterBestTimeMs !== undefined) d.masterBestTimeMs = rec.masterBestTimeMs;
-    if (rec.medals.moves !== undefined) d.medals.moves = rec.medals.moves;
-    if (rec.medals.time !== undefined) d.medals.time = rec.medals.time;
-    if (rec.medals.master !== undefined) d.medals.master = rec.medals.master;
-  }
-  // the Worker wants a first win among the batch's attempts, on a completed level (a save
-  // replaced since the win, by an import or an erase, may no longer have it)
-  const winAt = counted?.winAt ?? null;
-  if (winAt !== null && winAt >= 1 && d.completed) d.winAt = Math.min(winAt, attempts);
-  return d;
+  return { id: raw.id, stamp: raw.stamp, launches: raw.launches, playMs: raw.playMs, levels };
 }
 
 /**
- * The play statistics counted on this device and not yet acknowledged by the Worker, kept in a
- * KV (every change is written at once). Pure state: no timers, no fetch (src/stats/index.ts
- * sends). Design: docs/superpowers/specs/2026-12-06-analytics-design.md.
+ * The state read from its stored text, or null for none or a malformed one. A state of v1.1.2
+ * (numbered delta batches) keeps its device id and its forget slot; the rest is dropped (the
+ * counts it held were sent or are lost: the next send carries the save's totals).
+ */
+function parseState(raw: string | null): State | null {
+  if (raw === null) return null;
+  try {
+    const s = JSON.parse(raw) as unknown;
+    if (!isObj(s) || typeof s.device !== 'string' || !ID_SHAPE.test(s.device)) return null;
+    return {
+      device: s.device,
+      acked: parseAcked(s.acked),
+      forget: typeof s.forget === 'string' ? s.forget : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** A short fingerprint of a level's values as sent (FNV-1a, 32 bits). */
+function fingerprint(l: LevelTotals): string {
+  const text = JSON.stringify(l);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/** A level's progress as the save has it, with its total attempts and its first win. */
+function levelTotals(
+  level: string,
+  rec: LevelRecord | undefined,
+  attempts: number,
+  firstWin: number | undefined,
+): LevelTotals {
+  const l: LevelTotals = {
+    level,
+    completed: rec?.completed === true,
+    medals: {},
+    attempts: Math.min(attempts, MAX_ATTEMPTS),
+  };
+  if (rec) {
+    if (rec.bestMoves !== undefined) l.bestMoves = rec.bestMoves;
+    if (rec.bestTimeMs !== undefined) l.bestTimeMs = rec.bestTimeMs;
+    if (rec.masterBestMoves !== undefined) l.masterBestMoves = rec.masterBestMoves;
+    if (rec.masterBestTimeMs !== undefined) l.masterBestTimeMs = rec.masterBestTimeMs;
+    if (rec.medals.moves !== undefined) l.medals.moves = rec.medals.moves;
+    if (rec.medals.time !== undefined) l.medals.time = rec.medals.time;
+    if (rec.medals.master !== undefined) l.medals.master = rec.medals.master;
+  }
+  // the Worker wants a first win on a completed level (a save replaced since the win, by an
+  // import, may no longer have it)
+  if (firstWin !== undefined && firstWin >= 1 && l.completed)
+    l.firstWin = Math.min(firstWin, MAX_ATTEMPTS);
+  return l;
+}
+
+/**
+ * This device's id, what the records Worker acknowledged, the id it has still to forget, and the
+ * visible stretch of play time, kept in a KV (every change written at once). The counters
+ * themselves are in the save (src/stats/play.ts). Pure state: no timers, no fetch
+ * (src/stats/index.ts sends). Design: docs/superpowers/specs/2026-12-08-stats-in-save-design.md.
  */
 export class StatsTracker {
   private state: State;
   /** when the current visible stretch began (not stored: a reload starts a new stretch) */
   private visibleSince: number | null = null;
-  /**
-   * the level of the run in progress, whose attempt is held back from a batch frozen meanwhile:
-   * if the run is a first win, its attempt and its winAt go in the same batch (not stored: a
-   * reload ends the run)
-   */
-  private openRun: string | null = null;
+  /** the totals the Worker refused (as sent): not sent again until something changes */
+  private refusedBody: string | null = null;
 
   constructor(
     private readonly kv: KV | null,
@@ -147,9 +129,12 @@ export class StatsTracker {
     try {
       raw = kv?.getItem(key) ?? null;
     } catch {
-      // storage blocked: counted for this page only
+      // storage blocked: this page only
     }
-    this.state = parseState(raw);
+    const read = parseState(raw);
+    this.state = read ?? { device: newStatsId(), acked: null, forget: null };
+    // a device id drawn now is kept at once: the save's compartment is filed under it
+    if (!read) this.write();
   }
 
   private write(): void {
@@ -160,10 +145,9 @@ export class StatsTracker {
     }
   }
 
-  /** A page load. */
-  launch(): void {
-    this.state.pending.launches++;
-    this.write();
+  /** This device's id. */
+  get device(): string {
+    return this.state.device;
   }
 
   /** The page is visible: a stretch of play time begins (a stretch already open goes on). */
@@ -171,138 +155,101 @@ export class StatsTracker {
     this.visibleSince ??= now;
   }
 
-  /** The page is hidden: the stretch is counted, at most MAX_STRETCH_MS. */
-  hidden(now: number): void {
-    this.closeStretch(now);
+  /** The page is hidden: the stretch ends. Returns its play time to count (ms). */
+  hidden(now: number): number {
+    const ms = this.takePlay(now);
     this.visibleSince = null;
+    return ms;
   }
 
-  /** Adds the open stretch so far to the play time (a stretch still open goes on from now). */
-  private closeStretch(now: number): void {
-    if (this.visibleSince === null) return;
+  /**
+   * The play time of the open stretch so far, at most MAX_STRETCH_MS (0 when none); the stretch
+   * goes on from now.
+   */
+  takePlay(now: number): number {
+    if (this.visibleSince === null) return 0;
     const ms = Math.min(Math.max(0, now - this.visibleSince), MAX_STRETCH_MS);
     this.visibleSince = now;
-    if (ms === 0) return;
-    this.state.pending.playMs += Math.round(ms);
-    this.write();
+    return Math.round(ms);
   }
 
-  /** A run of `level` began (its first move); it is the open run until it ends. */
-  attempt(level: string): void {
-    const l = (this.state.pending.levels[level] ??= { attempts: 0, winAt: null });
-    l.attempts++;
-    this.openRun = level;
-    this.write();
-  }
-
-  /** The open run ended without a win (the player left the level). */
-  endRun(): void {
-    this.openRun = null;
+  /** The stretch is dropped, not counted (the player opted out). */
+  stopStretch(): void {
+    this.visibleSince = null;
   }
 
   /**
-   * A run of `level` was won. `wasCompleted`: the level was completed before it (else this is the
-   * first win, at the attempts counted so far); `changed`: the run changed the level's record.
+   * The totals to send for the save's id, or null when there is nothing new (or the player opted
+   * out). An id the Worker has not acknowledged gets every level; else only the levels whose
+   * values changed since, with the totals. A split id (a device that left a shared save) only
+   * ever sends the levels with attempts in the save's compartments: its inherited progress is
+   * counted under the shared id.
    */
-  finished(level: string, wasCompleted: boolean, changed: boolean): void {
-    const p = this.state.pending;
-    if (!wasCompleted) {
-      const l = (p.levels[level] ??= { attempts: 0, winAt: null });
-      // a win without a counted attempt (none since the deltas were dropped) gives no first win
-      if (l.winAt === null && l.attempts > 0) l.winAt = l.attempts;
-    }
-    if ((changed || !wasCompleted) && !p.touched.includes(level)) p.touched.push(level);
-    this.openRun = null;
-    this.write();
-  }
-
-  /**
-   * The batch to send: the outgoing one if any (the same until acknowledged), else the pending
-   * deltas frozen into a new one (seq + 1), or null when there is nothing to send. When the last
-   * acknowledged batch was for another id (a new id, an import, the first send), the batch carries
-   * every level of the save. An opted-out save sends nothing, and what was kept is dropped.
-   */
-  next(data: SaveData, version: string, now: number): Batch | null {
+  next(data: SaveData, version: string): Totals | null {
     const id = data.stats?.id ?? null;
-    if (id === null) {
-      this.clear();
-      return null;
-    }
-    if (this.state.outgoing) return this.state.outgoing;
-    this.closeStretch(now);
-    const p = this.state.pending;
-    // the open run's attempt stays pending (see openRun)
-    const held = this.openRun === null ? undefined : p.levels[this.openRun];
-    const keep = emptyDeltas();
-    if (held && held.attempts > 0 && held.winAt === null) {
-      held.attempts--;
-      keep.levels[this.openRun!] = { attempts: 1, winAt: null };
-    }
-    const full = this.state.sentFor !== id;
-    const ids = new Set<string>(full ? Object.keys(data.levels) : p.touched);
-    for (const [level, l] of Object.entries(p.levels)) if (l.attempts > 0) ids.add(level);
-    if (!full && ids.size === 0 && p.launches === 0 && p.playMs === 0) {
-      if (held && keep.levels[this.openRun!]) held.attempts++;
-      return null;
-    }
-    const batch: Batch = {
+    if (id === null) return null;
+    const totals = playTotals(data.play);
+    const firstWin = data.play?.firstWin ?? {};
+    const played = Object.keys(totals.attempts).filter((l) => totals.attempts[l]! > 0);
+    const ids = new Set(data.stats?.split ? played : [...Object.keys(data.levels), ...played]);
+    const acked = this.state.acked?.id === id ? this.state.acked : null;
+    const body: Totals = {
       id,
-      device: this.state.device,
-      seq: this.state.seq + 1,
       version,
-      launches: Math.min(p.launches, MAX_LAUNCHES),
-      playMs: Math.min(p.playMs, MAX_PLAY_MS),
+      stamp: playStamp(data.play),
+      launches: Math.min(totals.launches, MAX_LAUNCHES),
+      playMs: Math.min(totals.playMs, MAX_PLAY_MS),
       levels: [...ids]
         .sort()
-        .map((level) => levelDelta(level, data.levels[level], p.levels[level])),
+        .map((l) => levelTotals(l, data.levels[l], totals.attempts[l] ?? 0, firstWin[l]))
+        .filter((l) => !acked || acked.levels[l.level] !== fingerprint(l)),
     };
-    this.state.seq = batch.seq;
-    this.state.outgoing = batch;
-    this.state.pending = keep;
-    this.write();
-    return batch;
+    if (
+      acked &&
+      body.levels.length === 0 &&
+      body.stamp === acked.stamp &&
+      body.launches === acked.launches &&
+      body.playMs === acked.playMs
+    )
+      return null;
+    if (JSON.stringify(body) === this.refusedBody) return null;
+    return body;
   }
 
-  /** The Worker acknowledged batch `seq`, sent for `id`. */
-  acknowledged(seq: number, id: string): void {
-    if (this.state.outgoing?.seq !== seq) return;
-    this.state.outgoing = null;
-    this.state.sentFor = id;
-    this.write();
-  }
-
-  /** The Worker refused batch `seq` for its content: sending it again would not help. */
-  refused(seq: number): void {
-    if (this.state.outgoing?.seq !== seq) return;
-    this.state.outgoing = null;
-    this.write();
-  }
-
-  /** The player opted out: what was counted and not acknowledged is dropped. */
-  clear(): void {
-    this.state.pending = emptyDeltas();
-    this.state.outgoing = null;
-    this.visibleSince = null;
-    this.openRun = null;
+  /** The Worker acknowledged these totals. */
+  acknowledged(t: Totals): void {
+    const levels = this.state.acked?.id === t.id ? { ...this.state.acked.levels } : {};
+    for (const l of t.levels) levels[l.level] = fingerprint(l);
+    this.state.acked = {
+      id: t.id,
+      stamp: t.stamp,
+      launches: t.launches,
+      playMs: t.playMs,
+      levels,
+    };
+    this.refusedBody = null;
     this.write();
   }
 
-  /**
-   * The id this device last sent for (the outgoing batch's, else the last acknowledged one's), or
-   * null: the one the Worker may hold rows for.
-   */
+  /** The Worker refused these totals for their content: not sent again until they change. */
+  refused(t: Totals): void {
+    this.refusedBody = JSON.stringify(t);
+  }
+
+  /** The id the Worker acknowledged totals for (it may hold rows for it), or null. */
   get heldId(): string | null {
-    return this.state.outgoing?.id ?? this.state.sentFor;
+    return this.state.acked?.id ?? null;
   }
 
   /**
-   * The save opted out (here or, through the cloud merge, on another device): drops what was
-   * counted and forgets the id it was sent for. Returns that id, for the Worker to delete its rows.
+   * The save's id is no longer the acknowledged one (an opt-out, a merge, an erase): forgets the
+   * acknowledgement and returns its id, for the Worker to delete its rows.
    */
   abandon(): string | null {
     const held = this.heldId;
-    this.state.sentFor = null;
-    this.clear();
+    this.state.acked = null;
+    this.refusedBody = null;
+    this.write();
     return held;
   }
 

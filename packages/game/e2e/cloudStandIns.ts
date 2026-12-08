@@ -25,6 +25,8 @@ export interface Drive {
   exchanges?: number;
   /** each Drive answer this late, ms (a slow network) */
   delayMs?: number;
+  /** the tokens revoked at Google (Delete my Drive save) */
+  revoked?: string[];
 }
 
 /** The part named `name` of a multipart body. */
@@ -52,6 +54,11 @@ export async function standIns(page: Page, drive: Drive, local?: SaveData): Prom
   await page.route('https://accounts.google.com/gsi/client', (r) =>
     r.fulfill({ contentType: 'text/javascript', body: FAKE_GIS }),
   );
+  await page.route('https://oauth2.googleapis.com/revoke?**', (r) => {
+    if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: CORS });
+    (drive.revoked ??= []).push(new URL(r.request().url()).searchParams.get('token')!);
+    return r.fulfill({ headers: CORS, json: {} });
+  });
   await page.route('**/__token/**', (r) => {
     const exchange = r.request().url().endsWith('/exchange');
     if (exchange) drive.exchanges = (drive.exchanges ?? 0) + 1;
@@ -67,8 +74,8 @@ export async function standIns(page: Page, drive: Drive, local?: SaveData): Prom
     const method = req.method();
     if (method === 'OPTIONS') return r.fulfill({ status: 204, headers: CORS });
     if (drive.delayMs) await new Promise((res) => setTimeout(res, drive.delayMs));
-    if (url.pathname === '/oauth2/v3/userinfo')
-      return r.fulfill({ headers: CORS, json: { email: 'me@example.com' } });
+    if (url.pathname === '/drive/v3/about')
+      return r.fulfill({ headers: CORS, json: { user: { emailAddress: 'me@example.com' } } });
     if (url.pathname === '/drive/v3/files' && method === 'GET')
       return r.fulfill({
         headers: CORS,

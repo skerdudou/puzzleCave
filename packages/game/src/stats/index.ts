@@ -1,12 +1,20 @@
 import { version as gameVersion } from '../../package.json';
 import { PREVIEW } from '../preview';
 import { browserStorage, type KV, type SaveData } from '../save';
-import { postBatch, postForget } from './api';
-import { ensureStats, optIn, optOut } from './identity';
+import { postForget, postTotals } from './api';
+import { ensureStats, newStatsId, optIn, optOut, splitStats } from './identity';
+import {
+  countAttempt,
+  countFirstWin,
+  countLaunch,
+  countPlay,
+  hasOtherDevices,
+  keepOnly,
+} from './play';
 import { STATS_KEYS, StatsTracker } from './tracker';
 
 /**
- * When hidden, the page sends only if no batch was sent for this long (measured from the last
+ * When hidden, the page sends only if nothing was sent for this long (measured from the last
  * attempt, so that a Worker down or busy is not asked again at every hide).
  */
 export const HIDDEN_SEND_GAP_MS = 15 * 60 * 1000;
@@ -26,15 +34,35 @@ export interface StatsDeps {
   now: () => number;
   version: string;
   doc: StatsDoc | null;
+  /** where the save stands with the cloud (see CloudState). Default: 'off'. */
+  cloud?: () => CloudState;
 }
 
 /**
- * The play statistics: counts into a StatsTracker and sends its batches to the records Worker.
- * Nothing is counted or sent while the player opted out (`stats.id === null`).
+ * Where the save stands with the cloud save, for the sends: 'synced' (connected and in sync: it
+ * sends), 'waiting' (connected but not in sync, or the cloud not set up yet: nothing is sent for
+ * the shared id), 'off' (not connected: it sends unless the save still holds another device
+ * sharing it, after a Disconnect that kept the shared id; that device's counts are sent once
+ * reconnected and merged, or when it has become an orphan).
+ */
+export type CloudState = 'synced' | 'waiting' | 'off';
+
+/**
+ * The play statistics: counts into the save (this device's compartment, src/stats/play.ts) and
+ * sends the save's totals to the records Worker. Nothing is counted or sent while the player opted
+ * out (`stats.id === null`).
  */
 export function makeStats(deps: StatsDeps) {
   const tracker = new StatsTracker(deps.kv, deps.key);
-  /** when a batch was last sent, acknowledged or not (this page), null before */
+  const device = tracker.device;
+  const cloud = deps.cloud ?? (() => 'off');
+  /** whether the save's totals may be sent now (CloudState) */
+  function maySend(): boolean {
+    const state = cloud();
+    if (state === 'off') return !hasOtherDevices(deps.data().play, device, deps.now());
+    return state === 'synced';
+  }
+  /** when totals were last sent, acknowledged or not (this page), null before */
   let lastAttempt: number | null = null;
   let sending = false;
   /** the send in flight (resolved when none): a forget waits for it */
@@ -56,38 +84,66 @@ export function makeStats(deps: StatsDeps) {
   }
   const enabled = (): boolean => currentId() !== null;
 
+  /** counted into the save since this module last saved it */
+  let unsaved = false;
+
   /**
-   * The save's id is no longer the one this device sent for (the cloud merge took the other
+   * Counts into the save, without saving (the input path stays free of it): the next save carries
+   * the count (a run's end, the hide); nothing while opted out.
+   */
+  function count(fn: (data: SaveData, now: number) => void): void {
+    if (!enabled()) return;
+    fn(deps.data(), deps.now());
+    unsaved = true;
+  }
+
+  /** Saves what was counted, if anything (on hide: the page may not come back). */
+  function saveCounts(): void {
+    if (!unsaved) return;
+    unsaved = false;
+    deps.persist();
+  }
+
+  /** The play time of the open stretch so far, into this device's compartment. */
+  function flushPlay(ms: number): void {
+    if (ms > 0) count((d, now) => countPlay(d, device, ms, now));
+  }
+
+  /**
+   * The save's id is no longer the one the Worker acknowledged (the cloud merge took the other
    * device's, an erase, an import or an opt-in drew a new one): the Worker forgets the old id's
-   * rows, as on an opt-out, and the new id gets a full send. What was counted under the old one is
-   * dropped with it.
+   * rows, and the new id gets a full send. What this device counted is in the save: it goes on
+   * under the new id.
    */
   function followId(): void {
     const id = currentId();
     const held = tracker.heldId;
     if (id === null || held === null || held === id) return;
     forgetHeld(null);
-    if (!deps.doc?.hidden) tracker.visible(deps.now());
   }
 
   function send(opts: { keepalive?: boolean } = {}): Promise<void> {
     if (!enabled()) {
       // an opt-out this device did not make (the cloud merge brought it): the same as its own
+      tracker.stopStretch();
       forgetHeld(null);
       return inflight;
     }
     followId();
     if (sending) return inflight;
-    const batch = tracker.next(deps.data(), deps.version, deps.now());
-    if (!batch) return inflight;
+    flushPlay(tracker.takePlay(deps.now()));
+    if (!maySend()) return inflight;
+    const totals = tracker.next(deps.data(), deps.version);
+    if (!totals) return inflight;
     sending = true;
     lastAttempt = deps.now();
     inflight = (async () => {
       try {
-        const result = await postBatch(batch, opts);
-        // 'busy' and 'offline' keep the batch: it goes again at the next send
-        if (result === 'ok') tracker.acknowledged(batch.seq, batch.id);
-        else if (result === 'refused') tracker.refused(batch.seq);
+        const result = await postTotals(totals, opts);
+        // acknowledged only while still the save's id (else it was forgotten meanwhile);
+        // 'busy' and 'offline' send the totals again at the next send
+        if (result === 'ok' && deps.data().stats?.id === totals.id) tracker.acknowledged(totals);
+        else if (result === 'refused') tracker.refused(totals);
       } finally {
         sending = false;
       }
@@ -96,8 +152,8 @@ export function makeStats(deps: StatsDeps) {
   }
 
   /**
-   * Drops what was counted and has the Worker delete the rows of `id` (the id just opted out of),
-   * else of the id this device last sent for, if any.
+   * Forgets the acknowledged id and has the Worker delete the rows of `id` (the id just opted out
+   * of), else of that acknowledged id, if any.
    */
   function forgetHeld(id: string | null): void {
     const held = tracker.abandon();
@@ -108,8 +164,8 @@ export function makeStats(deps: StatsDeps) {
   }
 
   /**
-   * Asks the Worker to delete the rows of the ids the player opted out of, until it answers;
-   * after the send in flight, which would otherwise write them again.
+   * Asks the Worker to delete the rows of the ids the player left, until it answers; after the
+   * send in flight, which would otherwise write them again.
    */
   async function flushForget(): Promise<void> {
     if (forgetting) return;
@@ -118,7 +174,7 @@ export function makeStats(deps: StatsDeps) {
       await inflight;
       for (let id = tracker.forgetSlot; id !== null; id = tracker.forgetSlot) {
         if (!(await postForget(id))) return;
-        // cleared only if no newer opt-out replaced the id meanwhile (else that one goes next)
+        // cleared only if no newer forget replaced the id meanwhile (else that one goes next)
         if (tracker.forgetSlot === id) tracker.setForget(null);
       }
     } finally {
@@ -129,35 +185,46 @@ export function makeStats(deps: StatsDeps) {
   function onVisibility(): void {
     const now = deps.now();
     if (deps.doc?.hidden) {
-      tracker.hidden(now);
+      flushPlay(tracker.hidden(now));
+      saveCounts();
       if (lastAttempt === null || now - lastAttempt >= HIDDEN_SEND_GAP_MS)
         void send({ keepalive: true });
     } else if (enabled()) tracker.visible(now);
   }
 
   return {
+    /** This device's id: its compartment's key in the save's counters. */
+    device,
     /** The page loaded (after the save): counts the launch, sends, follows the visibility. */
     start(): void {
       // the id the save holds now (drawn if none yet); a change since the last send is followed
-      // before this launch is counted under the new id
       followId();
       void flushForget();
-      if (enabled()) {
-        tracker.launch();
-        if (!deps.doc?.hidden) tracker.visible(deps.now());
-      }
+      count((d, now) => countLaunch(d, device, now));
+      if (enabled() && !deps.doc?.hidden) tracker.visible(deps.now());
       void send();
       deps.doc?.addEventListener('visibilitychange', onVisibility);
     },
-    attempt(level: string): void {
-      if (enabled()) tracker.attempt(level);
+    /**
+     * The cloud save is ready or in sync: a send skipped meanwhile (none yet this page) goes now.
+     */
+    synced(): void {
+      if (lastAttempt === null) void send();
     },
-    finished(level: string, wasCompleted: boolean, changed: boolean): void {
-      if (enabled()) tracker.finished(level, wasCompleted, changed);
+    /** A run of `level` began (its first move). */
+    attempt(level: string): void {
+      count((d, now) => countAttempt(d, device, level, now));
     },
     /**
-     * The Options switch. Off: the id is dropped (saved), what was counted with it too, and the
-     * Worker is asked to delete its rows (again at each start until it answers). On: a new id.
+     * A run of `level` was won; `wasCompleted`: the level was completed before it. Not saved here:
+     * the caller saves the run right after.
+     */
+    finished(level: string, wasCompleted: boolean): void {
+      if (!wasCompleted) count((d) => countFirstWin(d, level));
+    },
+    /**
+     * The Options switch. Off: the id is dropped (saved), and the Worker is asked to delete its
+     * rows (again at each start until it answers). On: a new id.
      */
     setEnabled(on: boolean): void {
       const data = deps.data();
@@ -171,41 +238,102 @@ export function makeStats(deps: StatsDeps) {
       }
       const old = optOut(data, now);
       deps.persist();
+      tracker.stopStretch();
       forgetHeld(old);
     },
-    /** The player left the level: its run is over. */
-    left(): void {
-      tracker.endRun();
+    /**
+     * This device left the shared save (its gone mark, dated `goneAt`, is in the Drive's copy): a
+     * temporary id of its own, and its own compartment only. The shared id is not forgotten on
+     * the server (the other devices still send for it): only its acknowledgement is dropped. The
+     * compartment is dated after the mark, so a reconnect brings it back.
+     */
+    split(goneAt: number): void {
+      const data = deps.data();
+      const now = deps.now();
+      splitStats(data, now);
+      data.play = keepOnly(data.play, device);
+      const own = data.play?.devices[device];
+      if (own) own.changed = Math.max(own.changed, now, goneAt + 1);
+      unsaved = false;
+      deps.persist();
+      tracker.abandon();
+    },
+    /**
+     * Every device left the shared save (the Drive save deleted, or Google's access lost): a new
+     * id of this device's own, for good (`changed`: now, no Drive save to come back to), and its
+     * own compartment only. The new id is split (only the levels played here) when the save was
+     * shared with another device; a lone device keeps sending its whole progress. `forget`: the
+     * old id's rows are deleted on the server (only on the device that deleted the Drive save:
+     * the others, which may have lost the access for another reason, only drop its
+     * acknowledgement). An opt-out stays one.
+     */
+    leaveAll(forget: boolean): void {
+      const data = deps.data();
+      const now = deps.now();
+      const old = data.stats?.id ?? null;
+      if (old !== null) {
+        data.stats = { id: newStatsId(), since: now, changed: now };
+        if (hasOtherDevices(data.play, device, now)) data.stats.split = true;
+      }
+      data.play = keepOnly(data.play, device);
+      unsaved = false;
+      deps.persist();
+      if (old === null) return;
+      if (forget) forgetHeld(old);
+      else tracker.abandon();
     },
   };
 }
 
 let bound: ReturnType<typeof makeStats> | null = null;
 
+const statsKey = (): string => (PREVIEW ? STATS_KEYS.preview : STATS_KEYS.release);
+
 /**
- * Called once by the app, after the save is loaded (src/app.ts): counts the launch, sends what
- * is kept, then follows the page's visibility. `persist` is injected: the unit tests need no
- * Phaser (the app's).
+ * Called once by the app, after the save is loaded (src/app.ts): counts the launch, sends the
+ * totals, then follows the page's visibility. `persist` and `cloud` are injected: the unit
+ * tests need no Phaser (the app's) nor cloud.
  */
-export function startStats(data: () => SaveData, persist: () => void): void {
+export function startStats(
+  data: () => SaveData,
+  persist: () => void,
+  cloud: () => CloudState,
+): void {
   bound = makeStats({
     kv: browserStorage(),
-    key: PREVIEW ? STATS_KEYS.preview : STATS_KEYS.release,
+    key: statsKey(),
     data,
     persist,
     now: () => Date.now(),
     version: gameVersion,
     doc: typeof document === 'undefined' ? null : document,
+    cloud,
   });
   bound.start();
 }
 
+/** This browser's device id (the key of its compartment in the save's counters). */
+export function statsDevice(): string {
+  return bound?.device ?? new StatsTracker(browserStorage(), statsKey()).device;
+}
+
+/** The cloud save is ready or in sync (src/app.ts): a send held back for it goes. */
+export const statsSynced = (): void => bound?.synced();
 /** A run of `level` began: its first move (GameScene). */
 export const statsAttempt = (level: string): void => bound?.attempt(level);
-/** A run of `level` was won (GameScene.finish). */
-export const statsFinished = (level: string, wasCompleted: boolean, changed: boolean): void =>
-  bound?.finished(level, wasCompleted, changed);
-/** The player left a level (GameScene's shutdown): its run is over. */
-export const statsLeft = (): void => bound?.left();
+/** A run of `level` was won (GameScene.finish); `wasCompleted`: the level was before it. */
+export const statsFinished = (level: string, wasCompleted: boolean): void =>
+  bound?.finished(level, wasCompleted);
 /** The Options switch (anonymous statistics on or off). */
 export const setStatsEnabled = (on: boolean): void => bound?.setEnabled(on);
+/**
+ * A Drive disconnect split this device off the shared save (CloudSync.leave, after its gone mark
+ * dated goneAt was written): a temporary id and only this device's compartment.
+ */
+export const splitStatsOff = (goneAt: number): void => bound?.split(goneAt);
+/**
+ * Every device left the shared save (the Drive save deleted, or the access lost at Google): a new
+ * id and only this device's compartment; `forget` (the device that deleted the Drive save): the old
+ * id forgotten on the server.
+ */
+export const leaveStatsAll = (forget: boolean): void => bound?.leaveAll(forget);

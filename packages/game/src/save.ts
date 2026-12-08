@@ -21,6 +21,7 @@ import {
 import { isTouchControl, type TouchControl } from './input/tapZones';
 import { sanitiseRanking, type RankingIdentity } from './records/identity';
 import { sanitiseStats, type StatsIdentity } from './stats/identity';
+import { sanitisePlay, type PlayData } from './stats/play';
 import { cleanVolume } from './volume';
 
 export interface Settings {
@@ -65,7 +66,7 @@ export interface SavedReplay {
   savedAt: number;
 }
 export interface SaveData {
-  version: 4;
+  version: 5;
   settings: Settings;
   levels: Record<string, LevelRecord>;
   /** the achievements earned: id → when (ms since 1970) */
@@ -93,6 +94,8 @@ export interface SaveData {
   stats?: StatsIdentity;
   /** how the player takes part in the rankings, and their ranking id (src/records/identity) */
   ranking?: RankingIdentity;
+  /** the play counters, one compartment per device (src/stats/play.ts); absent until counted */
+  play?: PlayData;
   /** when the welcome screen was completed (ms since 1970); absent: it is shown */
   welcomed?: number;
 }
@@ -136,7 +139,7 @@ export const PREVIEW_KEYS: SaveKeys = {
   driveFile: 'puzzlecave.preview.save.json',
 };
 /** The save format written by this version of the game. */
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 /** What the migrations may need to know about the game's levels. */
 export interface SaveContext {
@@ -164,6 +167,9 @@ export const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // (v1.1.2), so that a v1.1.1 game syncing through Drive finds a newer save and asks for its
   // update (cloudSync's 'updateNeeded') instead of writing the save back without those fields
   3: (save) => save,
+  // version 4 → 5 changes nothing either: it marks the saves that may hold `play` (v1.1.3), so
+  // that a v1.1.2 game gets 'updateNeeded' instead of writing the save back without the counters
+  4: (save) => save,
 };
 
 /**
@@ -261,7 +267,7 @@ export function parseSave(raw: string, ctx: SaveContext = NO_LEVELS): SaveData {
   const obj = migrate(parsed, MIGRATIONS, SAVE_VERSION, ctx);
   if (!isRecord(obj.levels)) throw new Error('format');
   const save: SaveData = {
-    version: 4,
+    version: 5,
     settings: sanitiseSettings(obj.settings),
     levels: refreshTimeMedals(sanitiseLevels(obj.levels), ctx),
     achievements: sanitiseDates(obj.achievements),
@@ -277,6 +283,8 @@ export function parseSave(raw: string, ctx: SaveContext = NO_LEVELS): SaveData {
   if (stats) save.stats = stats;
   const ranking = sanitiseRanking(obj.ranking);
   if (ranking) save.ranking = ranking;
+  const play = sanitisePlay(obj.play);
+  if (play) save.play = play;
   if (typeof obj.welcomed === 'number' && Number.isFinite(obj.welcomed) && obj.welcomed >= 0)
     save.welcomed = obj.welcomed;
   return save;
@@ -332,8 +340,8 @@ export function encodeSave(text: string): string {
   return `${EXPORT_HEADER}\n${toBase64(bytes)}\n`;
 }
 
-/** A file from Export read back (Options › Import); throws if unusable or changed. */
-export function importSave(text: string, ctx: SaveContext = NO_LEVELS): SaveData {
+/** The JSON text of the export format (encodeSave undone), not parsed; throws if unusable or changed. */
+export function decodeSave(text: string): string {
   const [head, body, ...rest] = text.trim().split(/\r?\n/);
   if (head !== EXPORT_HEADER || body === undefined || rest.length > 0) throw new Error('format');
   const bytes = fromBase64(body);
@@ -341,7 +349,12 @@ export function importSave(text: string, ctx: SaveContext = NO_LEVELS): SaveData
   scramble(bytes);
   const json = bytes.subarray(4);
   if (new DataView(bytes.buffer).getUint32(0) !== fnv1a(json)) throw new Error('hash');
-  return parseSave(new TextDecoder('utf-8', { fatal: true }).decode(json), ctx);
+  return new TextDecoder('utf-8', { fatal: true }).decode(json);
+}
+
+/** A file from Export read back (Options › Import); throws if unusable or changed. */
+export function importSave(text: string, ctx: SaveContext = NO_LEVELS): SaveData {
+  return parseSave(decodeSave(text), ctx);
 }
 
 /** 32-bit FNV-1a of the bytes, salted so that a plain FNV-1a does not match. */
@@ -375,7 +388,7 @@ function fromBase64(text: string): Uint8Array {
 
 export function defaultSave(): SaveData {
   return {
-    version: 4,
+    version: 5,
     settings: {
       sound: true,
       sfx: true,

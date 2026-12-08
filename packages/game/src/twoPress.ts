@@ -35,21 +35,27 @@ export function relabelKeepSize(b: Phaser.GameObjects.Text, label: string): void
 /**
  * Buttons that destroy something ask first: a first press turns one to "Sure?" (and puts back
  * another one that asked), a second one acts and puts it back. The button keeps its size, and
- * stops asking by itself after CONFIRM_MS. No `app` or Phaser at run time: tested on its own.
+ * stops asking by itself after CONFIRM_MS. `onEnd`: called when a button stops asking (a
+ * warning shown meanwhile taken away). No `app` or Phaser at run time: tested on its own.
  */
 export class TwoPress {
-  private armed: { id: string; button: Phaser.GameObjects.Text; label: string } | null = null;
+  private armed: {
+    id: string;
+    button: Phaser.GameObjects.Text;
+    label: string;
+    onEnd?: () => void;
+  } | null = null;
   private expiry: ReturnType<typeof setTimeout> | undefined;
 
   /** `restColor`: a button's colour when it does not ask */
   constructor(private readonly restColor: string) {}
 
-  /** True on the second press of the same button. */
-  arm(id: string, button: Phaser.GameObjects.Text, label: string): boolean {
+  /** True on the second press of the same button; `onEnd` once it stops asking. */
+  arm(id: string, button: Phaser.GameObjects.Text, label: string, onEnd?: () => void): boolean {
     const prev = this.armed;
     this.stopExpiry();
-    if (prev) this.putBack(prev.button, prev.label);
-    this.armed = prev?.id === id ? null : { id, button, label };
+    if (prev) this.putBack(prev);
+    this.armed = prev?.id === id ? null : { id, button, label, onEnd };
     if (this.armed) {
       relabelKeepSize(button, t('confirmReset'));
       button.setColor('#ff8080');
@@ -63,7 +69,7 @@ export class TwoPress {
   reset(): void {
     const prev = this.armed;
     this.stopExpiry();
-    if (prev) this.putBack(prev.button, prev.label);
+    if (prev) this.putBack(prev);
     this.armed = null;
     setDebug({ armed: null });
   }
@@ -73,7 +79,8 @@ export class TwoPress {
     this.expiry = undefined;
   }
 
-  private putBack(button: Phaser.GameObjects.Text, label: string): void {
+  private putBack({ button, label, onEnd }: NonNullable<TwoPress['armed']>): void {
+    onEnd?.();
     // gone with its screen (left while it asked): nothing to put back
     if ((button as { active?: boolean }).active === false) return;
     relabelKeepSize(button, label);

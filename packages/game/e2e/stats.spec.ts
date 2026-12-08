@@ -18,12 +18,11 @@ interface Level {
   level: string;
   completed: boolean;
   attempts: number;
-  winAt?: number;
+  firstWin?: number;
 }
 interface Body {
   id: string;
-  device: string;
-  seq: number;
+  stamp: number;
   launches: number;
   levels: Level[];
 }
@@ -69,9 +68,9 @@ test('a won level reaches the Worker with its attempts', async ({ page }) => {
   for (const d of solution) await page.keyboard.press(KEY[d]);
   await expect.poll(() => scene(page)).toBe('Result');
 
-  // the boot batch was sent: a hidden page sends again only 15 minutes after it. The clock moves
-  // on 16 minutes, then the page is hidden until the second batch leaves (a hide while the boot
-  // batch's answer is still on its way sends nothing: that send is not over)
+  // the boot send went: a hidden page sends again only 15 minutes after it. The clock moves on 16
+  // minutes, then the page is hidden until the second send leaves (a hide while the boot send's
+  // answer is still on its way sends nothing: that send is not over)
   await expect.poll(() => raw.length).toBe(1);
   await page.evaluate(() => {
     const real = Date.now;
@@ -88,18 +87,16 @@ test('a won level reaches the Worker with its attempts', async ({ page }) => {
   const ids = new Set(bodies.map((b) => b.id));
   expect(ids.size).toBe(1);
   expect([...ids][0]).toMatch(/^[A-Za-z0-9_-]{22}$/);
-  expect(bodies.some((b) => b.launches >= 1)).toBe(true);
-  for (const r of raw) expect(r).not.toMatch(/"(trigram|by)"/);
+  // totals: every send carries the launch; no device id, no batch number, no initials
+  for (const b of bodies) expect(b.launches).toBe(1);
+  for (const r of raw) expect(r).not.toMatch(/"(trigram|by|device|seq)"/);
+  const last = bodies.at(-1)!;
+  expect(last.stamp).toBeGreaterThanOrEqual(bodies[0]!.stamp);
 
-  // the batches add up to the two attempts; the win is the second one
-  let before = 0;
-  let win: number | null = null;
-  for (const b of bodies) {
-    const l = b.levels.find((x) => x.level === 'pc-01');
-    if (!l) continue;
-    if (l.completed && l.winAt !== undefined && win === null) win = before + l.winAt;
-    before += l.attempts;
-  }
-  expect(before).toBe(2);
-  expect(win).toBe(2);
+  // the level's total attempts, two; the win was the second one
+  expect(last.levels.find((x) => x.level === 'pc-01')).toMatchObject({
+    completed: true,
+    attempts: 2,
+    firstWin: 2,
+  });
 });

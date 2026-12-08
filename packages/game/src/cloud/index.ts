@@ -1,5 +1,5 @@
 import type { KV, SaveContext, SaveData, SaveKeys } from '../save';
-import { CloudSync } from './cloudSync';
+import { CloudSync, type LeftAllReason } from './cloudSync';
 import { DriveRemote } from './driveRemote';
 import type { MessageKey } from '../i18n';
 import { GoogleAuth, ScopeMissing } from './googleAuth';
@@ -50,6 +50,15 @@ export interface CloudHost {
   keys: SaveKeys;
   ctx: SaveContext;
   confirmConflicts(c: ReplayConflict[]): Promise<boolean>;
+  /** this device's id (its compartment's key in the save's play counters) */
+  device(): string;
+  /** an explicit disconnect split this device off the shared save (gone mark dated goneAt) */
+  onSplit(goneAt: number): void;
+  /**
+   * every device left the shared save: the Drive save deleted (on this device, `fromHere`, or on
+   * another one) or Google's access lost
+   */
+  onLeftAll(reason: LeftAllReason, fromHere: boolean): void;
 }
 
 /** Builds the cloud save when its config allows (app.init); returns it. */
@@ -70,6 +79,9 @@ export function initCloud(config: CloudConfig | null, host: CloudHost): CloudSyn
     corruptKey: `${host.keys.cloud}.corrupt`,
     confirmConflicts: host.confirmConflicts,
     ctx: host.ctx,
+    device: host.device,
+    onSplit: host.onSplit,
+    onLeftAll: host.onLeftAll,
   });
   return cloud;
 }

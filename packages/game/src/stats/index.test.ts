@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { defaultSave, type KV, type SaveData } from '../save';
-import { renewOnErase } from './identity';
-import { makeStats, type StatsDoc } from './index';
+import { mergeStats, renewOnErase } from './identity';
+import { markGone, mergePlay } from './play';
+import { makeStats, type CloudState, type StatsDoc } from './index';
 import { STATS_KEYS } from './tracker';
 
 const ID_A = 'AAAAAAAAAAAAAAAAAAAAAA';
 const ID_B = 'BBBBBBBBBBBBBBBBBBBBBB';
+const OTHER = 'OOOOOOOOOOOOOOOOOOOOOO';
 const MIN = 60_000;
 
-function memory(): KV {
+function memory(): KV & { map: Map<string, string> } {
   const map = new Map<string, string>();
-  return { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v) };
+  return { map, getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v) };
 }
 
 /** A document whose visibility the test drives. */
@@ -67,10 +69,16 @@ afterEach(() => vi.unstubAllGlobals());
 /** Lets the pending fetches and their follow-ups settle. */
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-function setup(data: SaveData = defaultSave()) {
+function withId(id: string | null = ID_A): SaveData {
+  const d = defaultSave();
+  d.stats = { id, since: 0, changed: 0 };
+  return d;
+}
+
+function setup(data: SaveData = defaultSave(), kv = memory()) {
   let now = 0;
+  let cloud: CloudState = 'synced';
   const doc = fakeDoc();
-  const kv = memory();
   const persist = vi.fn();
   const stats = makeStats({
     kv,
@@ -80,9 +88,29 @@ function setup(data: SaveData = defaultSave()) {
     now: () => now,
     version: '9.9.9',
     doc,
+    cloud: () => cloud,
   });
-  return { stats, doc, kv, data, persist, at: (t: number) => (now = t) };
+  return {
+    stats,
+    doc,
+    kv,
+    data,
+    persist,
+    at: (t: number) => (now = t),
+    sync: (s: boolean) => (cloud = s ? 'synced' : 'waiting'),
+    /** the cloud state the sends see */
+    cloudAs: (s: CloudState) => (cloud = s),
+    /** hidden, then visible again (a hide sends when none was sent for 15 minutes) */
+    hide: async (t: number) => {
+      now = t;
+      doc.set(true);
+      await settle();
+      doc.set(false);
+    },
+  };
 }
+
+const sends = () => calls.filter((c) => c.path === '/stats');
 
 describe('stats', () => {
   test('start creates the id when the save has none, and saves it', async () => {
@@ -94,27 +122,284 @@ describe('stats', () => {
     expect(persist).toHaveBeenCalled();
     await settle();
     expect(calls[0]).toMatchObject({ path: '/stats', body: { id: data.stats!.id, launches: 1 } });
-    expect(calls[0]!.body.device).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    // no device id, no batch number: totals
+    expect('device' in calls[0]!.body || 'seq' in calls[0]!.body).toBe(false);
+  });
+
+  test("a launch is counted in this device's compartment", () => {
+    const { stats, data, persist } = setup(withId());
+    stats.start();
+    const device = stats.device;
+    expect(device).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(data.play!.devices[device]).toMatchObject({ launches: 1, playMs: 0, attempts: {} });
+    stats.attempt('1-1');
+    stats.finished('1-1', false);
+    expect(data.play!.devices[device]!.attempts).toEqual({ '1-1': 1 });
+    // counting does not save (a first move stays free of it): the next save carries it
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  test('what was counted is saved on hide, once', () => {
+    const { stats, doc, persist } = setup(withId());
+    stats.start();
+    stats.attempt('1-1');
+    // hidden at once: no play time, but the launch and the attempt are not saved yet
+    doc.set(true);
+    expect(persist).toHaveBeenCalledTimes(1);
+    // nothing counted since: no save
+    doc.set(false);
+    doc.set(true);
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
+  test('the device id is kept in the KV: the next page counts in the same compartment', () => {
+    const kv = memory();
+    const data = withId();
+    const first = setup(data, kv).stats;
+    const second = setup(data, kv).stats;
+    expect(second.device).toBe(first.device);
+    first.start();
+    second.start();
+    expect(data.play!.devices[first.device]!.launches).toBe(2);
+  });
+
+  test('play time is flushed into the compartment on hide', async () => {
+    const { stats, data, doc, at, persist } = setup(withId());
+    stats.start();
+    persist.mockClear();
+    at(5 * MIN);
+    doc.set(true);
+    expect(data.play!.devices[stats.device]).toMatchObject({ playMs: 5 * MIN, changed: 5 * MIN });
+    expect(persist).toHaveBeenCalled();
+    // hidden: no time counted until visible again; one stretch counts at most 30 minutes
+    at(60 * MIN);
+    doc.set(false);
+    at(200 * MIN);
+    doc.set(true);
+    expect(data.play!.devices[stats.device]!.playMs).toBe(35 * MIN);
+  });
+
+  test('a first win sets firstWin to the total attempts', () => {
+    const data = withId();
+    data.play = {
+      devices: { [OTHER]: { launches: 1, playMs: 0, attempts: { '1-1': 2 }, changed: 0 } },
+      gone: {},
+      firstWin: {},
+    };
+    const { stats } = setup(data);
+    stats.start();
+    stats.attempt('1-1');
+    stats.finished('1-1', false);
+    expect(data.play.firstWin).toEqual({ '1-1': 3 });
+    // a later win on a completed level sets nothing
+    stats.attempt('1-1');
+    stats.finished('1-1', true);
+    expect(data.play.firstWin).toEqual({ '1-1': 3 });
+  });
+
+  test('the send carries the stamp, totals and every level for a new id', async () => {
+    const data = withId();
+    data.levels['1-1'] = { completed: true, bestMoves: 9, medals: { moves: 'gold' } };
+    data.play = {
+      devices: { [OTHER]: { launches: 4, playMs: 50, attempts: { '1-1': 2 }, changed: 7 } },
+      gone: {},
+      firstWin: { '1-1': 2 },
+    };
+    const { stats, at } = setup(data);
+    at(100);
+    stats.start();
+    await settle();
+    expect(sends().map((c) => c.body)).toEqual([
+      {
+        id: ID_A,
+        version: '9.9.9',
+        stamp: 100,
+        launches: 5,
+        playMs: 50,
+        levels: [
+          {
+            level: '1-1',
+            completed: true,
+            bestMoves: 9,
+            medals: { moves: 'gold' },
+            attempts: 2,
+            firstWin: 2,
+          },
+        ],
+      },
+    ]);
+  });
+
+  test('a second send carries only the changed levels and the totals', async () => {
+    const data = withId();
+    data.levels['1-1'] = { completed: true, bestMoves: 9, medals: {} };
+    data.levels['1-2'] = { completed: true, bestMoves: 7, medals: {} };
+    const { stats, hide } = setup(data);
+    stats.start();
+    await settle();
+    expect((sends()[0]!.body.levels as unknown[]).length).toBe(2);
+    stats.attempt('1-2');
+    await hide(20 * MIN);
+    expect(sends()).toHaveLength(2);
+    expect(sends()[1]).toMatchObject({
+      keepalive: true,
+      body: {
+        id: ID_A,
+        stamp: 20 * MIN,
+        launches: 1,
+        playMs: 20 * MIN,
+        levels: [{ level: '1-2', completed: true, bestMoves: 7, attempts: 1 }],
+      },
+    });
+  });
+
+  test('nothing changed: no send', async () => {
+    const data = withId();
+    data.levels['1-1'] = { completed: true, bestMoves: 9, medals: {} };
+    const { stats, doc, at } = setup(data);
+    stats.start();
+    await settle();
+    // hidden at once: no play time
+    doc.set(true);
+    await settle();
+    // a hide 20 minutes later (no visible stretch meanwhile) may send, but nothing changed
+    at(20 * MIN);
+    doc.set(true);
+    await settle();
+    expect(sends()).toHaveLength(1);
+  });
+
+  test('opted out: nothing counted, nothing sent', async () => {
+    const data = withId(null);
+    const { stats, hide, persist } = setup(data);
+    stats.start();
+    stats.attempt('1-1');
+    stats.finished('1-1', false);
+    await hide(20 * MIN);
+    expect(calls).toEqual([]);
+    expect(data.play).toBeUndefined();
+    expect(data.stats!.id).toBeNull();
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  test('not in sync: nothing sent', async () => {
+    const { stats, hide, sync, data } = setup(withId());
+    sync(false);
+    stats.start();
+    await settle();
+    // counted all the same, in the save
+    expect(data.play!.devices[stats.device]!.launches).toBe(1);
+    await hide(20 * MIN);
+    expect(calls).toEqual([]);
+    // synced: the next hide sends
+    sync(true);
+    await hide(21 * MIN);
+    expect(sends()).toHaveLength(1);
+  });
+
+  test('synced: a launch send skipped for the cloud goes once the cloud is in sync', async () => {
+    const { stats, sync } = setup(withId());
+    sync(false);
+    stats.start();
+    stats.synced();
+    await settle();
+    expect(calls).toEqual([]);
+    sync(true);
+    stats.synced();
+    await settle();
+    expect(sends()).toHaveLength(1);
+    // not again at every sync of the cloud
+    stats.synced();
+    await settle();
+    expect(sends()).toHaveLength(1);
+  });
+
+  test('a split identity sends only the levels played in a compartment', async () => {
+    const data = withId();
+    data.stats!.split = true;
+    data.levels['1-1'] = { completed: true, bestMoves: 9, medals: {} };
+    data.levels['1-2'] = { completed: true, bestMoves: 7, medals: {} };
+    const { stats } = setup(data);
+    stats.start();
+    stats.attempt('1-2');
+    stats.finished('1-2', true);
+    await settle();
+    // the launch's send went before the attempt: no level played yet
+    expect(sends()[0]!.body.levels).toEqual([]);
+    const { stats: again } = setup(data);
+    again.start();
+    await settle();
+    expect(sends()[1]!.body.levels).toEqual([
+      { level: '1-2', completed: true, bestMoves: 7, medals: {}, attempts: 1 },
+    ]);
+  });
+
+  test('old v1.1.2 state keeps its device id', async () => {
+    const kv = memory();
+    const device = 'DDDDDDDDDDDDDDDDDDDDDD';
+    kv.setItem(
+      STATS_KEYS.release,
+      JSON.stringify({
+        device,
+        seq: 7,
+        sentFor: ID_A,
+        outgoing: {
+          id: ID_A,
+          device,
+          seq: 7,
+          version: '1.1.2',
+          launches: 1,
+          playMs: 0,
+          levels: [],
+        },
+        pending: { launches: 2, playMs: 0, levels: {}, touched: [] },
+        forget: ID_B,
+      }),
+    );
+    const data = withId();
+    const { stats } = setup(data, kv);
+    expect(stats.device).toBe(device);
+    stats.start();
+    await settle();
+    expect(data.play!.devices[device]!.launches).toBe(1);
+    // its forget slot is kept (asked again), the old batch dropped: the save's totals go
+    expect(calls.map((c) => [c.path, c.body.id])).toContainEqual(['/stats/forget', ID_B]);
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0]!.body).toMatchObject({ id: ID_A, launches: 1 });
+    const stored = JSON.parse(kv.getItem(STATS_KEYS.release)!) as Record<string, unknown>;
+    expect(Object.keys(stored).sort()).toEqual(['acked', 'device', 'forget']);
+  });
+
+  test('a refused send (400) is not retried until something changes', async () => {
+    const { stats, doc, at } = setup(withId());
+    answer['/stats'] = 400;
+    stats.start();
+    await settle();
+    expect(sends()).toHaveLength(1);
+    // hidden 20 minutes later: the play time changed the totals, sent again (refused again)
+    at(20 * MIN);
+    doc.set(true);
+    await settle();
+    expect(sends()).toHaveLength(2);
+    // a hide 20 minutes after that, no visible stretch meanwhile: the same totals, not sent
+    at(40 * MIN);
+    doc.set(true);
+    await settle();
+    expect(sends()).toHaveLength(2);
   });
 
   test('an opt-out brought by the cloud merge forgets the id sent for; opting in starts clean', async () => {
-    const data = defaultSave();
-    data.stats = { id: ID_A, since: 0, changed: 0 };
+    const data = withId();
     const { stats, doc, at } = setup(data);
-    // the start's batch is kept (offline), with an attempt counted after it
-    answer['/stats'] = 'network';
     stats.start();
     await settle();
-    stats.attempt('1-1');
-    stats.left();
     // another device opted out: the merge sets the id to null
     data.stats = { id: null, since: 0, changed: 50 };
-    answer['/stats'] = 200;
     at(20 * MIN);
     doc.set(true);
     await settle();
     expect(calls.slice(1).map((c) => [c.path, c.body])).toEqual([['/stats/forget', { id: ID_A }]]);
-    // opted in again on this device: only the new id, and nothing counted under the old one
+    // opted in again on this device: the new id gets a full send
     doc.set(false);
     stats.setEnabled(true);
     const fresh = data.stats.id!;
@@ -123,13 +408,11 @@ describe('stats', () => {
     doc.set(true);
     await settle();
     expect(calls.slice(2).map((c) => c.path)).toEqual(['/stats']);
-    expect(calls[2]!.body).toMatchObject({ id: fresh, launches: 0, levels: [] });
+    expect(calls[2]!.body).toMatchObject({ id: fresh, playMs: 20 * MIN });
   });
 
   test('a forget waits for the send in flight (which would write the rows again)', async () => {
-    const data = defaultSave();
-    data.stats = { id: ID_A, since: 0, changed: 0 };
-    const { stats } = setup(data);
+    const { stats } = setup(withId());
     let release!: () => void;
     gate['/stats'] = new Promise((r) => (release = r));
     stats.start();
@@ -148,20 +431,17 @@ describe('stats', () => {
   });
 
   test('sends at start and on hidden, at most once per 15 minutes', async () => {
-    const data = defaultSave();
-    data.stats = { id: ID_A, since: 0, changed: 0 };
-    const { stats, doc, at } = setup(data);
+    const { stats, doc, at } = setup(withId());
     stats.start();
     await settle();
-    expect(calls.map((c) => [c.body.seq, c.body.launches])).toEqual([[1, 1]]);
-    // hidden 5 minutes later: acknowledged too recently, kept for later
+    expect(sends().map((c) => c.body.launches)).toEqual([1]);
+    // hidden 5 minutes later: sent too recently, kept for later
     stats.attempt('1-1');
-    stats.left();
     at(5 * MIN);
     doc.set(true);
     await settle();
     expect(calls).toHaveLength(1);
-    // visible again, then hidden 16 minutes after the acknowledgement: sent, with keepalive
+    // visible again, then hidden 16 minutes after the send: sent, with keepalive
     at(6 * MIN);
     doc.set(false);
     at(16 * MIN);
@@ -170,14 +450,12 @@ describe('stats', () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]).toMatchObject({
       keepalive: true,
-      body: { seq: 2, launches: 0, playMs: 15 * MIN, levels: [{ level: '1-1', attempts: 1 }] },
+      body: { launches: 1, playMs: 15 * MIN, levels: [{ level: '1-1', attempts: 1 }] },
     });
   });
 
-  test('a failed send keeps the batch: hidden sends it again 15 minutes after the attempt', async () => {
-    const data = defaultSave();
-    data.stats = { id: ID_A, since: 0, changed: 0 };
-    const { stats, doc, at } = setup(data);
+  test('a failed send goes again: hidden sends it 15 minutes after the attempt', async () => {
+    const { stats, doc, at } = setup(withId());
     answer['/stats'] = 'network';
     stats.start();
     await settle();
@@ -185,7 +463,7 @@ describe('stats', () => {
     at(MIN);
     doc.set(true);
     await settle();
-    expect(calls.map((c) => c.body.seq)).toEqual([1]);
+    expect(sends()).toHaveLength(1);
     // nor every hide while it stays down: one attempt per 15 minutes
     doc.set(false);
     at(16 * MIN);
@@ -195,26 +473,26 @@ describe('stats', () => {
     at(20 * MIN);
     doc.set(true);
     await settle();
-    expect(calls.map((c) => c.body.seq)).toEqual([1, 1]);
+    expect(sends()).toHaveLength(2);
     answer['/stats'] = 200;
     doc.set(false);
     at(31 * MIN);
     doc.set(true);
     await settle();
-    expect(calls.map((c) => c.body.seq)).toEqual([1, 1, 1]);
+    expect(sends()).toHaveLength(3);
+    // what failed went with it: the launch, never acknowledged before
+    expect(sends()[2]!.body).toMatchObject({ launches: 1 });
   });
 
-  test('the cloud merge taking the other device id: the old id is forgotten, the new one gets a full send', async () => {
-    const data = defaultSave();
-    data.stats = { id: ID_A, since: 0, changed: 0 };
+  test('an id change forgets the held id', async () => {
+    const data = withId();
     data.levels['1-1'] = { completed: true, bestMoves: 9, medals: {} };
-    const { stats, doc, at } = setup(data);
+    const { stats, at, doc } = setup(data);
     stats.start();
     await settle();
     expect(calls.map((c) => [c.path, c.body.id])).toEqual([['/stats', ID_A]]);
     stats.attempt('1-2');
-    stats.left();
-    // the merge picks the other device's id
+    // the merge picks the other device's id; this device's compartment is in the merged save
     data.stats = { id: ID_B, since: 0, changed: 0 };
     at(20 * MIN);
     doc.set(true);
@@ -223,13 +501,16 @@ describe('stats', () => {
     expect(after.filter((c) => c.path === '/stats/forget').map((c) => c.body)).toEqual([
       { id: ID_A },
     ]);
-    const sends = after.filter((c) => c.path === '/stats');
-    expect(sends).toHaveLength(1);
-    // every level of the save, nothing counted under the old id
-    expect(sends[0]!.body).toMatchObject({
+    const s = after.filter((c) => c.path === '/stats');
+    expect(s).toHaveLength(1);
+    // every level of the save, with what this device counted
+    expect(s[0]!.body).toMatchObject({
       id: ID_B,
-      seq: 2,
-      levels: [{ level: '1-1', completed: true, bestMoves: 9, attempts: 0 }],
+      launches: 1,
+      levels: [
+        { level: '1-1', completed: true, bestMoves: 9, attempts: 0 },
+        { level: '1-2', attempts: 1 },
+      ],
     });
     // and no forget again afterwards
     doc.set(false);
@@ -239,15 +520,15 @@ describe('stats', () => {
     expect(calls.slice(3).map((c) => [c.path, c.body.id])).toEqual([['/stats', ID_B]]);
   });
 
-  test('an erase forgets the old id: the new one starts from scratch', async () => {
-    const data = defaultSave();
-    data.stats = { id: ID_A, since: 0, changed: 0 };
+  test('an erase forgets the old id: the new one gets a full send', async () => {
+    const data = withId();
     const { stats, doc, at } = setup(data);
     stats.start();
     await settle();
     data.levels = {};
+    delete data.play;
     renewOnErase(data, MIN);
-    const fresh = data.stats.id!;
+    const fresh = data.stats!.id!;
     expect(fresh).not.toBe(ID_A);
     at(20 * MIN);
     doc.set(true);
@@ -263,108 +544,52 @@ describe('stats', () => {
     ]);
   });
 
-  test('a change found at start is followed before the launch is counted', async () => {
-    const data = defaultSave();
-    data.stats = { id: ID_A, since: 0, changed: 0 };
-    const kv = memory();
-    const make = () =>
-      makeStats({
-        kv,
-        key: STATS_KEYS.release,
-        data: () => data,
-        persist: () => {},
-        now: () => 0,
-        version: 'v',
-        doc: fakeDoc(),
-      });
-    make().start();
-    await settle();
-    // the next page load finds another id (a merge or an erase saved meanwhile)
-    data.stats = { id: ID_B, since: 0, changed: 5 };
-    make().start();
-    await settle();
-    const after = calls.slice(1);
-    expect(after.find((c) => c.path === '/stats/forget')?.body).toEqual({ id: ID_A });
-    expect(after.find((c) => c.path === '/stats')?.body).toMatchObject({ id: ID_B, launches: 1 });
-  });
-
   test('a save without the stats field (an old file imported) draws an id: never an opt-out', async () => {
-    const data = defaultSave();
-    data.stats = { id: ID_A, since: 0, changed: 0 };
+    const data = withId();
     const { stats, doc, at, persist } = setup(data);
     stats.start();
     await settle();
     persist.mockClear();
     delete data.stats;
     stats.attempt('1-1');
-    stats.left();
     expect(data.stats).toMatchObject({ id: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/) });
     expect(persist).toHaveBeenCalled();
     const drawn = data.stats!.id!;
     at(20 * MIN);
     doc.set(true);
     await settle();
-    // the new id is followed like any id change; the player is still opted in
     expect(data.stats!.id).toBe(drawn);
-    expect(calls.slice(1).find((c) => c.path === '/stats')?.body).toMatchObject({ id: drawn });
-  });
-
-  test('sends nothing when opted out', async () => {
-    const data = defaultSave();
-    data.stats = { id: null, since: 0, changed: 0 };
-    const { stats, doc, at } = setup(data);
-    stats.start();
-    stats.attempt('1-1');
-    stats.finished('1-1', false, true);
-    at(20 * MIN);
-    doc.set(true);
-    await settle();
-    expect(calls).toEqual([]);
-    expect(data.stats.id).toBeNull();
+    expect(sends().find((c) => c.body.id === drawn)).toBeDefined();
   });
 
   test('setStatsEnabled(false) posts forget, retried at next start until it succeeds', async () => {
-    const data = defaultSave();
-    data.stats = { id: ID_A, since: 0, changed: 0 };
+    const data = withId();
     const kv = memory();
-    let now = 0;
-    const make = () =>
-      makeStats({
-        kv,
-        key: STATS_KEYS.release,
-        data: () => data,
-        persist: () => {},
-        now: () => now,
-        version: 'v',
-        doc: fakeDoc(),
-      });
-    const first = make();
-    first.start();
+    const first = setup(data, kv);
+    first.stats.start();
     await settle();
-    first.attempt('1-1');
     answer['/stats/forget'] = 'network';
-    now = MIN;
-    first.setEnabled(false);
-    expect(data.stats.id).toBeNull();
-    expect(data.stats.changed).toBe(MIN);
+    first.at(MIN);
+    first.stats.setEnabled(false);
+    expect(data.stats!.id).toBeNull();
+    expect(data.stats!.changed).toBe(MIN);
     await settle();
     expect(calls.slice(1)).toEqual([
       { path: '/stats/forget', body: { id: ID_A }, keepalive: undefined },
     ]);
-    // the next page load: the forget again, which succeeds this time; no batch
+    // the next page load: the forget again, which succeeds this time; nothing sent
     answer['/stats/forget'] = 200;
-    make().start();
+    setup(data, kv).stats.start();
     await settle();
     expect(calls.slice(2).map((c) => [c.path, c.body])).toEqual([['/stats/forget', { id: ID_A }]]);
     // and not after it succeeded
-    make().start();
+    setup(data, kv).stats.start();
     await settle();
     expect(calls).toHaveLength(3);
   });
 
   test('setStatsEnabled(true) draws a new id and counts again', async () => {
-    const data = defaultSave();
-    data.stats = { id: null, since: 0, changed: 0 };
+    const data = withId(null);
     const { stats, doc, at, persist } = setup(data);
     stats.start();
     at(MIN);
@@ -372,16 +597,240 @@ describe('stats', () => {
     expect(data.stats!.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
     expect(persist).toHaveBeenCalled();
     stats.attempt('1-1');
-    stats.left();
     at(20 * MIN);
     doc.set(true);
     await settle();
     expect(calls).toHaveLength(1);
     expect(calls[0]!.body).toMatchObject({
       id: data.stats!.id,
-      seq: 1,
       launches: 0,
+      playMs: 19 * MIN,
       levels: [{ level: '1-1', attempts: 1 }],
     });
+  });
+
+  /** A save shared with another device (OTHER), whose id ID_A the Worker acknowledged. */
+  async function sharedThenSplit() {
+    const data = withId();
+    data.play = {
+      devices: { [OTHER]: { launches: 4, playMs: 0, attempts: { '1-1': 2 }, changed: 0 } },
+      gone: {},
+      firstWin: { '1-1': 2 },
+    };
+    const s = setup(data);
+    s.stats.start();
+    await settle();
+    expect(calls.map((c) => [c.path, c.body.id])).toEqual([['/stats', ID_A]]);
+    const device = s.stats.device;
+    // the leaving write: the Drive's save gets this device's gone mark
+    const drive = { ...data.play, devices: { ...data.play.devices } };
+    const goneAt = 5 * MIN;
+    const driveAfter = markGone(drive, device, goneAt);
+    s.at(goneAt);
+    s.stats.split(goneAt);
+    return { ...s, device, goneAt, driveAfter, shared: { id: ID_A, since: 0, changed: 0 } };
+  }
+
+  test('a split does not forget the shared id on the server', async () => {
+    const { data, device, persist, doc, at, kv } = await sharedThenSplit();
+    const temp = data.stats!.id!;
+    expect(temp).not.toBe(ID_A);
+    expect(data.stats).toMatchObject({ changed: -1, split: true });
+    expect(Object.keys(data.play!.devices)).toEqual([device]);
+    expect(data.play!.gone).toEqual({});
+    expect(data.play!.firstWin).toEqual({});
+    expect(persist).toHaveBeenCalled();
+    at(30 * MIN);
+    doc.set(true);
+    await settle();
+    expect(calls.slice(1).map((c) => [c.path, c.body.id])).toEqual([['/stats', temp]]);
+    // nor at the next page
+    const again = setup(data, kv);
+    again.stats.start();
+    await settle();
+    expect(calls.filter((c) => c.path === '/stats/forget')).toEqual([]);
+  });
+
+  test("a reconnect right after a split keeps this device's compartment", async () => {
+    const { data, device, goneAt, driveAfter } = await sharedThenSplit();
+    // nothing counted since the split: the compartment is still newer than its gone mark
+    expect(data.play!.devices[device]!.changed).toBeGreaterThan(goneAt);
+    const merged = mergePlay(driveAfter, data.play)!;
+    expect(merged.devices[device]).toMatchObject({ launches: 1 });
+    expect(merged.devices[OTHER]).toBeDefined();
+    expect(merged.gone).toEqual({});
+  });
+
+  test('the deleting device forgets the old id', async () => {
+    const data = withId();
+    data.play = {
+      devices: { [OTHER]: { launches: 4, playMs: 0, attempts: { '1-1': 2 }, changed: 0 } },
+      gone: {},
+      firstWin: { '1-1': 2 },
+    };
+    const s = setup(data);
+    s.stats.start();
+    await settle();
+    expect(calls.map((c) => [c.path, c.body.id])).toEqual([['/stats', ID_A]]);
+    s.at(5 * MIN);
+    s.stats.leaveAll(true);
+    expect(data.stats).toMatchObject({ since: 5 * MIN, changed: 5 * MIN, split: true });
+    const own = data.stats!.id!;
+    expect(own).not.toBe(ID_A);
+    expect(Object.keys(data.play!.devices)).toEqual([s.stats.device]);
+    expect(data.play!.firstWin).toEqual({});
+    expect(s.persist).toHaveBeenCalled();
+    await settle();
+    expect(calls.slice(1).map((c) => [c.path, c.body.id])).toEqual([['/stats/forget', ID_A]]);
+    s.at(30 * MIN);
+    s.doc.set(true);
+    await settle();
+    expect(calls.slice(2).map((c) => [c.path, c.body.id])).toEqual([['/stats', own]]);
+  });
+
+  test('leaveStatsAll while opted out stays opted out', async () => {
+    const data = withId(null);
+    const s = setup(data);
+    s.stats.start();
+    s.stats.leaveAll(true);
+    await settle();
+    expect(data.stats!.id).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  /** A save shared with another device (OTHER), its id ID_A acknowledged; then every device left. */
+  async function sharedThenLeftAll(forget: boolean) {
+    const data = withId();
+    data.play = {
+      devices: { [OTHER]: { launches: 4, playMs: 0, attempts: { '1-1': 2 }, changed: 0 } },
+      gone: {},
+      firstWin: { '1-1': 2 },
+    };
+    const s = setup(data);
+    s.stats.start();
+    await settle();
+    expect(calls.map((c) => [c.path, c.body.id])).toEqual([['/stats', ID_A]]);
+    s.at(5 * MIN);
+    s.stats.leaveAll(forget);
+    await settle();
+    return s;
+  }
+
+  test('a lost access does not forget the shared id', async () => {
+    const { data, doc, at } = await sharedThenLeftAll(false);
+    const own = data.stats!.id!;
+    expect(own).not.toBe(ID_A);
+    expect(calls.slice(1)).toEqual([]);
+    // the next send goes under the new id, without forgetting the shared one
+    at(30 * MIN);
+    doc.set(true);
+    await settle();
+    expect(calls.slice(1).map((c) => [c.path, c.body.id])).toEqual([['/stats', own]]);
+  });
+
+  test('a deletion seen from another device does not forget it again', async () => {
+    const { data, kv } = await sharedThenLeftAll(false);
+    // nor at the next page
+    const again = setup(data, kv);
+    again.stats.start();
+    await settle();
+    expect(calls.filter((c) => c.path === '/stats/forget')).toEqual([]);
+    expect(calls.slice(1).map((c) => [c.path, c.body.id])).toEqual([['/stats', data.stats!.id]]);
+  });
+
+  test('a device that shared its save leaves all as split', async () => {
+    const { data } = await sharedThenLeftAll(false);
+    expect(data.stats).toMatchObject({ since: 5 * MIN, changed: 5 * MIN, split: true });
+  });
+
+  test('a lone device leaving all keeps sending its whole progress', async () => {
+    const data = withId();
+    data.levels['1-1'] = { completed: true, bestMoves: 9, medals: {} };
+    const s = setup(data);
+    s.stats.start();
+    await settle();
+    s.at(5 * MIN);
+    s.stats.leaveAll(true);
+    expect(data.stats!.split).toBeUndefined();
+    expect(data.stats).toMatchObject({ since: 5 * MIN, changed: 5 * MIN });
+    await settle();
+    s.at(30 * MIN);
+    s.doc.set(true);
+    await settle();
+    const last = sends().at(-1)!;
+    expect(last.body.id).toBe(data.stats!.id);
+    expect(last.body.levels).toEqual([
+      { level: '1-1', completed: true, bestMoves: 9, medals: {}, attempts: 0 },
+    ]);
+  });
+
+  test('a kept leave on a shared save stops sending until reconnected', async () => {
+    const data = withId();
+    data.play = {
+      devices: { [OTHER]: { launches: 4, playMs: 0, attempts: {}, changed: 0 } },
+      gone: {},
+      firstWin: {},
+    };
+    const s = setup(data);
+    // disconnected, the shared id kept: the other device still shares the save
+    s.cloudAs('off');
+    s.stats.start();
+    await settle();
+    await s.hide(20 * MIN);
+    expect(calls).toEqual([]);
+    // counted all the same, in this device's compartment
+    expect(data.play.devices[s.stats.device]!.launches).toBe(1);
+    // reconnected and in sync: what was held back goes
+    s.cloudAs('synced');
+    s.stats.synced();
+    await settle();
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0]!.body).toMatchObject({ id: ID_A, launches: 5 });
+  });
+
+  test('a lone disconnected device keeps sending', async () => {
+    // alone, or the other device an orphan (unchanged for more than 60 days)
+    for (const otherAt of [null, 0]) {
+      calls = [];
+      const data = withId();
+      if (otherAt !== null)
+        data.play = {
+          devices: { [OTHER]: { launches: 4, playMs: 0, attempts: {}, changed: otherAt } },
+          gone: {},
+          firstWin: {},
+        };
+      const s = setup(data);
+      s.at(61 * 24 * 60 * MIN);
+      s.cloudAs('off');
+      s.stats.start();
+      await settle();
+      expect(sends()).toHaveLength(1);
+    }
+  });
+
+  test('a reconnect forgets the temporary id', async () => {
+    const { data, doc, at, shared, driveAfter } = await sharedThenSplit();
+    const temp = data.stats!.id!;
+    at(30 * MIN);
+    doc.set(true);
+    await settle();
+    doc.set(false);
+    expect(calls.slice(1).map((c) => [c.path, c.body.id])).toEqual([['/stats', temp]]);
+    // the first-connection merge: the shared id wins, the compartments come together
+    data.stats = mergeStats(data.stats, shared);
+    data.play = mergePlay(data.play, driveAfter);
+    expect(data.stats!.id).toBe(ID_A);
+    at(60 * MIN);
+    doc.set(true);
+    await settle();
+    expect(
+      calls
+        .slice(2)
+        .map((c) => [c.path, c.body.id])
+        .sort(),
+    ).toEqual([
+      ['/stats', ID_A],
+      ['/stats/forget', temp],
+    ]);
   });
 });

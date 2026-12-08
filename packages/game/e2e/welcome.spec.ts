@@ -243,7 +243,7 @@ test("step 1, the Drive's access left unticked at Google: a notice to tick it, t
   await waitScene(page, 'Welcome');
   await click(page, 'driveGame');
   await expect.poll(() => field(page, 'welcomeStep')).toBe('questions');
-  expect(await field(page, 'notice')).toBe("Tick the Google Drive access in Google's window");
+  expect(await field(page, 'notice')).toBe("Allow the Google Drive access in Google's window");
   expect(await field(page, 'cloudStatus')).toBe('off');
 });
 

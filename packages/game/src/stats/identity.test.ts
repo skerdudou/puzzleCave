@@ -1,6 +1,15 @@
 import { expect, test } from 'vitest';
 import { defaultSave } from '../save';
-import { ensureStats, mergeStats, newStatsId, optIn, optOut, renewOnErase } from './identity';
+import {
+  ensureStats,
+  mergeStats,
+  newStatsId,
+  optIn,
+  optOut,
+  renewOnErase,
+  sanitiseStats,
+  splitStats,
+} from './identity';
 
 test('newStatsId gives 22 base64url chars', () => {
   const id = newStatsId();
@@ -84,4 +93,46 @@ test('mergeStats: an equal changed is settled the same on every device (either o
   expect(mergeStats(out, a)).toBe(out);
   // the same id: either side (equal values)
   expect(mergeStats(a, { ...a })).toEqual(a);
+});
+
+test('sanitiseStats keeps a split mark, drops anything else in its place', () => {
+  const id = 'A'.repeat(22);
+  expect(sanitiseStats({ id, since: 1, changed: -1, split: true })).toEqual({
+    id,
+    since: 1,
+    changed: -1,
+    split: true,
+  });
+  expect(sanitiseStats({ id, since: 1, changed: 2, split: 'yes' })).toEqual({
+    id,
+    since: 1,
+    changed: 2,
+  });
+});
+
+test('the merge carries the whole winning identity, its split mark included', () => {
+  const split = { id: 'A'.repeat(22), since: 1, changed: 5, split: true as const };
+  const shared = { id: 'B'.repeat(22), since: 1, changed: 3 };
+  expect(mergeStats(split, shared)).toBe(split);
+  expect(mergeStats(shared, split)).toBe(split);
+});
+
+test('splitStats draws a temporary split id that loses the merge', () => {
+  const d = defaultSave();
+  const shared = { id: 'B'.repeat(22), since: 1, changed: 0 };
+  d.stats = { ...shared };
+  splitStats(d, 500);
+  expect(d.stats.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  expect(d.stats.id).not.toBe(shared.id);
+  expect(d.stats).toMatchObject({ since: 500, changed: -1, split: true });
+  // a reconnect: the shared id wins, either side
+  expect(mergeStats(d.stats, shared)).toBe(shared);
+  expect(mergeStats(shared, d.stats)).toBe(shared);
+});
+
+test('split keeps an opt-out', () => {
+  const d = defaultSave();
+  d.stats = { id: null, since: 1, changed: 7 };
+  splitStats(d, 500);
+  expect(d.stats).toEqual({ id: null, since: 1, changed: 7 });
 });

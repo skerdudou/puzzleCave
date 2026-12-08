@@ -36,8 +36,7 @@ import { boundsOf, centreOf, zoneArea, zoneAt, zonePolygon, type Box } from '../
 import { DEEP_THOUGHT, Stillness } from '../achievements';
 import { COUNTDOWN_WARN_MS, RunClock, countdown } from '../runClock';
 import { showNotice } from '../notice';
-import { statsAttempt, statsFinished, statsLeft } from '../stats';
-import { recordChanged } from '../stats/tracker';
+import { statsAttempt, statsFinished } from '../stats';
 import { playSfx, sfxFor, type Sfx } from '../sfx';
 import { BumpGate } from '../input/bumpGate';
 import {
@@ -197,8 +196,6 @@ export class GameScene extends Phaser.Scene {
     this.events.once('shutdown', () => this.undoHold.stop());
     this.awake = null;
     this.events.once('shutdown', () => this.keepScreenOn(false));
-    // leaving the level ends its run (the statistics hold its attempt back until then)
-    this.events.once('shutdown', () => statsLeft());
     this.buildHud();
     // over the board (it can be closed): the board keeps the zoom it has without it
     this.showBanner();
@@ -1290,7 +1287,7 @@ export class GameScene extends Phaser.Scene {
     const previous = app.data.levels[this.level.id];
     const record = recordRun(previous, result, medals);
     app.data.levels[this.level.id] = record;
-    statsFinished(this.level.id, previous?.completed === true, recordChanged(previous, record));
+    statsFinished(this.level.id, previous?.completed === true);
     app.persist();
     app.checkRecords();
     setDebug({ lastResult: result, lastAward: medals });

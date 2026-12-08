@@ -2,6 +2,7 @@ import { bestMasterMedal, bestMedal, type LevelRecord } from '@puzzlecave/core';
 import { SENT_MAX, type SaveData, type SavedReplay, type SentEntry } from '../save';
 import { mergeRanking } from '../records/identity';
 import { mergeStats } from '../stats/identity';
+import { mergePlay } from '../stats/play';
 
 /**
  * How two saves are merged (docs/superpowers/specs/2026-12-05-drive-cloud-save-design.md › Merge):
@@ -109,7 +110,7 @@ export function mergeSaves(local: SaveData, remote: SaveData, mode: SyncMode): M
   if (mode === 'sync' && remote.resetAt !== local.resetAt) {
     // a reset (Erase or Import while connected) wins over any merge: the newer save as it is
     const merged = remote.resetAt > local.resetAt ? { ...remote, settings: local.settings } : local;
-    return { merged: withIdentity(merged, local, remote), conflicts: [] };
+    return { merged: withIdentity(merged, local, remote, mode), conflicts: [] };
   }
   const { replays, replayDeletions, conflicts } = mergeReplays(local, remote, mode);
   const merged: SaveData = {
@@ -129,19 +130,40 @@ export function mergeSaves(local: SaveData, remote: SaveData, mode: SyncMode): M
   // the anonymous stats id: the latest change wins (an opt-out included)
   const stats = mergeStats(local.stats, remote.stats);
   if (stats !== undefined) merged.stats = stats;
-  return { merged: withIdentity(merged, local, remote), conflicts };
+  // the play counters: each device's newer compartment (a reset above takes the winner's as is)
+  const play = mergePlay(local.play, remote.play);
+  if (play !== undefined) merged.play = play;
+  return { merged: withIdentity(merged, local, remote, mode), conflicts };
 }
 
 /**
  * `merged` with the ranking identity of both sides merged (the latest change wins, leaving
  * included) and the earliest welcome date (done once on any device is done). A reset too carries
- * them: a save reset from a file without them never leaves the ranking.
+ * them: a save reset from a file without them never leaves the ranking. On a first connection to a
+ * Drive save that was welcomed, its ranking wins over this device's welcome answer (or no choice):
+ * the choice made on the other devices stands, not the one this device made alone at its welcome.
+ * A choice changed later here (in Options, e.g. while disconnected) goes by the latest change.
  */
-function withIdentity(merged: SaveData, local: SaveData, remote: SaveData): SaveData {
+function withIdentity(
+  merged: SaveData,
+  local: SaveData,
+  remote: SaveData,
+  mode: SyncMode,
+): SaveData {
   const out = { ...merged };
   delete out.ranking;
   delete out.welcomed;
-  const ranking = mergeRanking(local.ranking, remote.ranking);
+  // the local choice is the welcome's own answer (or none): not a change the player made later,
+  // such as one while disconnected, which goes through the usual order
+  const localWelcomeChoice =
+    local.ranking === undefined || local.ranking.changed <= (local.welcomed ?? 0);
+  const ranking =
+    mode === 'first' &&
+    remote.welcomed !== undefined &&
+    remote.ranking !== undefined &&
+    localWelcomeChoice
+      ? remote.ranking
+      : mergeRanking(local.ranking, remote.ranking);
   if (ranking !== undefined) out.ranking = ranking;
   const welcomed = lower(local.welcomed, remote.welcomed);
   if (welcomed !== undefined) out.welcomed = welcomed;

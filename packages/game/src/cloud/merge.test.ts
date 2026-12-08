@@ -240,6 +240,42 @@ test('mergeSaves takes the ranking field with the newer changed; a tie the same 
   expect('ranking' in mergeSaves(save(), save(), 'sync').merged).toBe(false);
 });
 
+test("a first connection keeps the Drive save's ranking choice over the welcome's answer", () => {
+  // this device's choice is its welcome's own answer (same date)
+  const local = { choice: 'anonymous', id: 'A'.repeat(22), changed: 200 } as const;
+  const remote = { choice: 'initials', id: 'B'.repeat(22), changed: 100 } as const;
+  const first = (r: Partial<SaveData>) =>
+    mergeSaves(save({ ranking: local, welcomed: 200 }), save(r), 'first').merged;
+  expect(first({ ranking: remote, welcomed: 90 }).ranking).toEqual(remote);
+  // the Drive save never welcomed: the newer change wins, as in a sync
+  expect(first({ ranking: remote }).ranking).toEqual(local);
+  // the Drive save welcomed but without a ranking choice: the usual merge
+  expect(first({ welcomed: 90 }).ranking).toEqual(local);
+  // no choice here: the Drive save's
+  const none = mergeSaves(save(), save({ ranking: remote, welcomed: 90 }), 'first').merged;
+  expect(none.ranking).toEqual(remote);
+  // a sync is unchanged: the newer change wins
+  const sync = mergeSaves(
+    save({ ranking: local, welcomed: 200 }),
+    save({ ranking: remote, welcomed: 90 }),
+    'sync',
+  );
+  expect(sync.merged.ranking).toEqual(local);
+});
+
+test('a first connection keeps a ranking choice changed after the welcome when it is newer', () => {
+  // changed in Options after this device's welcome (e.g. while disconnected after a split)
+  const local = { choice: 'off', id: null, changed: 300 } as const;
+  const remote = { choice: 'initials', id: 'B'.repeat(22), changed: 100 } as const;
+  const merged = (r: { choice: 'initials'; id: string; changed: number }) =>
+    mergeSaves(save({ ranking: local, welcomed: 150 }), save({ ranking: r, welcomed: 90 }), 'first')
+      .merged.ranking;
+  expect(merged(remote)).toEqual(local);
+  // a newer change on the Drive save still wins, as in a sync
+  const later = { ...remote, changed: 400 };
+  expect(merged(later)).toEqual(later);
+});
+
 test('mergeSaves keeps the earliest welcomed date', () => {
   expect(mergeSaves(save({ welcomed: 50 }), save({ welcomed: 20 }), 'sync').merged.welcomed).toBe(
     20,
@@ -276,4 +312,34 @@ test("a reset merge carries the newer save's stats field", () => {
   expect(remote.stats).toEqual(b);
   const local = mergeSaves(save({ stats: a, resetAt: 800 }), save({ stats: b }), 'sync').merged;
   expect(local.stats).toEqual(a);
+});
+
+const DEV_A = 'A'.repeat(22);
+const DEV_B = 'B'.repeat(22);
+const dev = (launches: number, changed: number) => ({ launches, playMs: 0, attempts: {}, changed });
+
+test('cloud merge merges play', () => {
+  const local = save({ play: { devices: { [DEV_A]: dev(3, 10) }, gone: {}, firstWin: { x: 4 } } });
+  const remote = save({ play: { devices: { [DEV_B]: dev(2, 20) }, gone: {}, firstWin: { x: 2 } } });
+  for (const mode of ['sync', 'first'] as const) {
+    expect(mergeSaves(local, remote, mode).merged.play).toEqual({
+      devices: { [DEV_A]: dev(3, 10), [DEV_B]: dev(2, 20) },
+      gone: {},
+      firstWin: { x: 2 },
+    });
+  }
+  expect(mergeSaves(save(), remote, 'sync').merged.play).toEqual(remote.play);
+  expect('play' in mergeSaves(save(), save(), 'sync').merged).toBe(false);
+});
+
+test("a reset takes the winning save's play as is", () => {
+  const old = { devices: { [DEV_A]: dev(9, 10) }, gone: {}, firstWin: { x: 1 } };
+  const reset = { devices: { [DEV_B]: dev(1, 20) }, gone: { [DEV_A]: 15 }, firstWin: {} };
+  const remote = mergeSaves(save({ play: old }), save({ play: reset, resetAt: 500 }), 'sync');
+  expect(remote.merged.play).toEqual(reset);
+  // an Erase: the reset save has no counters, none come from the other side
+  const erased = mergeSaves(save({ play: old }), save({ resetAt: 500 }), 'sync');
+  expect('play' in erased.merged).toBe(false);
+  const local = mergeSaves(save({ play: reset, resetAt: 800 }), save({ play: old }), 'sync');
+  expect(local.merged.play).toEqual(reset);
 });

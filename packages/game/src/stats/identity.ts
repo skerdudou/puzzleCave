@@ -11,6 +11,11 @@ export interface StatsIdentity {
   since: number;
   /** when the id or the opt-out last changed (ms since 1970): the cloud sync's order */
   changed: number;
+  /**
+   * the id of a device split off from a shared save (a Drive disconnect or the Drive save
+   * deleted): its sends carry only the levels this device played itself
+   */
+  split?: true;
 }
 
 /** A random id of 16 bytes as 22 base64url characters (no padding). */
@@ -34,7 +39,9 @@ export function sanitiseStats(raw: unknown): StatsIdentity | undefined {
   if (!idOk) return undefined;
   if (typeof r.since !== 'number' || !Number.isFinite(r.since)) return undefined;
   if (typeof r.changed !== 'number' || !Number.isFinite(r.changed)) return undefined;
-  return { id: r.id as string | null, since: r.since, changed: r.changed };
+  const s: StatsIdentity = { id: r.id as string | null, since: r.since, changed: r.changed };
+  if (r.split === true) s.split = true;
+  return s;
 }
 
 /**
@@ -67,6 +74,16 @@ export function optIn(data: SaveData, now: number): void {
 export function renewOnErase(data: SaveData, now: number): void {
   if (data.stats?.id === null) return;
   optIn(data, now);
+}
+
+/**
+ * This device leaves a shared save (a Drive disconnect): a new id of its own, marked split and
+ * temporary (`changed: -1` loses any merge, so a reconnect takes the shared id back). An opt-out
+ * stays one.
+ */
+export function splitStats(data: SaveData, now: number): void {
+  if (data.stats?.id === null) return;
+  data.stats = { id: newStatsId(), since: now, changed: -1, split: true };
 }
 
 /**

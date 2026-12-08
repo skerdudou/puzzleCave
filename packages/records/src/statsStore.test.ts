@@ -1,25 +1,24 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { D1Database } from '@cloudflare/workers-types';
 import { sqliteD1 } from './sqliteD1';
-import type { Batch, LevelDelta } from './statsBatch';
+import type { Totals, LevelTotals } from './statsBatch';
 import { D1StatsStore, STATS_DAILY_ROWS } from './statsStore';
 
 const DAY = 24 * 3600 * 1000;
 const NOW = 100 * DAY;
 const ID = 'AAAAAAAAAAAAAAAAAAAAAA';
 
-const level = (id: string, over: Partial<LevelDelta> = {}): LevelDelta => ({
+const level = (id: string, over: Partial<LevelTotals> = {}): LevelTotals => ({
   level: id,
   completed: false,
   medals: {},
   attempts: 1,
   ...over,
 });
-const batch = (over: Partial<Batch> = {}): Batch => ({
+const batch = (over: Partial<Totals> = {}): Totals => ({
   id: ID,
-  device: 'DDDDDDDDDDDDDDDDDDDDDD',
-  seq: 1,
-  version: '1.1.0',
+  version: '1.1.3',
+  stamp: 1,
   launches: 1,
   playMs: 1000,
   levels: [],
@@ -43,80 +42,87 @@ const levelRow = (lv: string, id = ID) =>
     .prepare('SELECT * FROM player_levels WHERE player = ? AND level = ?')
     .bind(id, lv)
     .first<Record<string, number | string | null>>();
-const devices = async (id = ID) =>
-  (
-    await db
-      .prepare('SELECT device, last_seq FROM stats_devices WHERE player = ?')
-      .bind(id)
-      .all<{ device: string; last_seq: number }>()
-  ).results;
 const count = async (table: string) =>
   (await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
 
 describe('D1StatsStore', () => {
-  it('adds launches, play time and attempts across batches', async () => {
+  it("apply replaces the player's totals", async () => {
     const l = (n: number) => [level('a', { attempts: n })];
-    expect(await store.apply(batch({ seq: 1, levels: l(2) }), NOW, STATS_DAILY_ROWS)).toBe('ok');
+    expect(
+      await store.apply(batch({ stamp: 5, launches: 10, levels: l(7) }), NOW, STATS_DAILY_ROWS),
+    ).toBe('ok');
     expect(
       await store.apply(
-        batch({ seq: 2, launches: 3, playMs: 500, levels: l(5) }),
+        batch({ stamp: 6, launches: 4, playMs: 500, levels: l(3) }),
         NOW + 1000,
         STATS_DAILY_ROWS,
       ),
     ).toBe('ok');
     expect(await player()).toMatchObject({
       launches: 4,
-      play_ms: 1500,
+      play_ms: 500,
+      stamp: 6,
       first_seen: NOW,
       last_seen: NOW + 1000,
-      version: '1.1.0',
+      version: '1.1.3',
     });
-    expect(await levelRow('a')).toMatchObject({ attempts: 7 });
-    expect(await devices()).toEqual([{ device: 'DDDDDDDDDDDDDDDDDDDDDD', last_seq: 2 }]);
+    expect(await levelRow('a')).toMatchObject({ attempts: 3 });
   });
 
-  it("ignores a batch whose seq is not above its device's last seq", async () => {
-    const b = batch({ levels: [level('a', { attempts: 2 })] });
-    expect(await store.apply(b, NOW, STATS_DAILY_ROWS)).toBe('ok');
-    expect(await store.apply(b, NOW, STATS_DAILY_ROWS)).toBe('duplicate');
-    expect(await player()).toMatchObject({ launches: 1, play_ms: 1000 });
-    expect(await levelRow('a')).toMatchObject({ attempts: 2 });
+  it('an older stamp writes nothing', async () => {
+    const l = [level('a', { attempts: 9 })];
+    await store.apply(batch({ stamp: 6, launches: 10, levels: l }), NOW, STATS_DAILY_ROWS);
+    const before = await player();
+    const stale = batch({ stamp: 5, launches: 2, levels: [level('a', { attempts: 1 })] });
+    expect(await store.apply(stale, NOW + 1000, STATS_DAILY_ROWS)).toBe('stale');
+    expect(await player()).toEqual(before);
+    expect(await levelRow('a')).toMatchObject({ attempts: 9 });
+    // only the first send was counted: the player, one level and the budget row
+    expect(
+      (await db.prepare('SELECT rows FROM stats_budget').first<{ rows: number }>())!.rows,
+    ).toBe(3);
   });
 
-  it('two devices sharing an id number their batches apart: both seq 1 are counted', async () => {
-    const other = 'EEEEEEEEEEEEEEEEEEEEEE';
-    const b = (device: string) => batch({ device, seq: 1, levels: [level('a', { attempts: 2 })] });
-    expect(await store.apply(b(other), NOW, STATS_DAILY_ROWS)).toBe('ok');
-    expect(await store.apply(b('DDDDDDDDDDDDDDDDDDDDDD'), NOW, STATS_DAILY_ROWS)).toBe('ok');
-    expect(await player()).toMatchObject({ launches: 2, play_ms: 2000 });
-    expect(await levelRow('a')).toMatchObject({ attempts: 4 });
-    // each device's own resend is still a duplicate
-    expect(await store.apply(b(other), NOW, STATS_DAILY_ROWS)).toBe('duplicate');
-    expect(await count('stats_devices')).toBe(2);
+  it('an equal stamp is applied', async () => {
+    await store.apply(batch({ stamp: 6, launches: 10 }), NOW, STATS_DAILY_ROWS);
+    expect(await store.apply(batch({ stamp: 6, launches: 11 }), NOW, STATS_DAILY_ROWS)).toBe('ok');
+    expect(await player()).toMatchObject({ launches: 11, stamp: 6 });
   });
 
-  it('sets first_win_attempts once: earlier attempts plus winAt', async () => {
-    const apply = (seq: number, attempts: number, winAt?: number) =>
-      store.apply(batch({ seq, levels: [level('a', { attempts, winAt })] }), NOW, STATS_DAILY_ROWS);
+  it("apply replaces a level's attempts and first_win_attempts", async () => {
+    const apply = (stamp: number, attempts: number, firstWin?: number) =>
+      store.apply(
+        batch({
+          stamp,
+          levels: [level('a', { attempts, firstWin, completed: firstWin !== undefined })],
+        }),
+        NOW,
+        STATS_DAILY_ROWS,
+      );
     await apply(1, 3);
-    expect((await levelRow('a'))!.first_win_attempts).toBeNull();
-    await apply(2, 2, 1);
-    expect((await levelRow('a'))!.first_win_attempts).toBe(4);
-    await apply(3, 1, 1);
-    expect(await levelRow('a')).toMatchObject({ first_win_attempts: 4, attempts: 6 });
+    expect(await levelRow('a')).toMatchObject({ attempts: 3, first_win_attempts: null });
+    await apply(2, 5, 4);
+    expect(await levelRow('a')).toMatchObject({ attempts: 5, first_win_attempts: 4, completed: 1 });
+    await apply(3, 2, 7); // more than the attempts: a win on another device
+    expect(await levelRow('a')).toMatchObject({ attempts: 2, first_win_attempts: 7 });
   });
 
-  it('returns busy past the daily budget and writes nothing', async () => {
+  it('counts 1 + levels + 1 budget rows, only when written, and returns busy past the budget', async () => {
     const b = batch({ levels: [level('a'), level('b')] });
-    expect(await store.apply(b, NOW, 4)).toBe('busy');
+    expect(await store.apply(b, NOW, 3)).toBe('busy');
     expect(await count('players')).toBe(0);
     expect(await count('player_levels')).toBe(0);
     expect(await count('stats_budget')).toBe(0);
-    // the player, 2 levels, the device and the budget: 5 rows fit a budget of 5, and the day's
-    // total is kept
-    expect(await store.apply(b, NOW, 5)).toBe('ok');
-    expect(await store.apply(batch({ seq: 2 }), NOW, 7)).toBe('busy');
-    expect(await store.apply(batch({ seq: 2 }), NOW + DAY, 7)).toBe('ok');
+    // the player, 2 levels and the budget: 4 rows fit a budget of 4
+    expect(await store.apply(b, NOW, 4)).toBe('ok');
+    const day = async () =>
+      (await db.prepare('SELECT rows FROM stats_budget').first<{ rows: number }>())!.rows;
+    expect(await day()).toBe(4);
+    // a stale send writes nothing and counts nothing
+    expect(await store.apply(batch({ stamp: 0 }), NOW, 100)).toBe('stale');
+    expect(await day()).toBe(4);
+    expect(await store.apply(batch({ stamp: 2 }), NOW, 5)).toBe('busy');
+    expect(await store.apply(batch({ stamp: 2 }), NOW + DAY, 5)).toBe('ok');
   });
 
   it('forget deletes the player and its levels', async () => {
@@ -125,8 +131,6 @@ describe('D1StatsStore', () => {
     await store.apply(batch({ id: other, levels: [level('a')] }), NOW, STATS_DAILY_ROWS);
     await store.forget(ID);
     expect(await player()).toBeNull();
-    expect(await devices()).toEqual([]);
-    expect(await devices(other)).toHaveLength(1);
     expect(await levelRow('a')).toBeNull();
     expect(await player(other)).not.toBeNull();
     expect(await levelRow('a', other)).not.toBeNull();
@@ -141,8 +145,6 @@ describe('D1StatsStore', () => {
     await store.purge(now);
     expect(await player(old)).toBeNull();
     expect(await levelRow('a', old)).toBeNull();
-    expect(await devices(old)).toEqual([]);
-    expect(await devices()).toHaveLength(1);
     expect(await player()).not.toBeNull();
     expect(await levelRow('a')).not.toBeNull();
     // only the day 6 days back is left of the budget
@@ -154,7 +156,7 @@ describe('D1StatsStore', () => {
     const p1 = 'PPPPPPPPPPPPPPPPPPPP01';
     const p2 = 'PPPPPPPPPPPPPPPPPPPP02';
     const p3 = 'PPPPPPPPPPPPPPPPPPPP03';
-    const ok = (id: string, at: number, b: Partial<Batch>) =>
+    const ok = (id: string, at: number, b: Partial<Totals>) =>
       store.apply(batch({ id, ...b }), at, STATS_DAILY_ROWS);
     await ok(p1, NOW - DAY, {
       launches: 10,
@@ -167,9 +169,9 @@ describe('D1StatsStore', () => {
           masterBestMoves: 7,
           medals: { master: 'grandMaster' },
           attempts: 2,
-          winAt: 2,
+          firstWin: 2,
         }),
-        level('b', { completed: true, bestMoves: 9, attempts: 1, winAt: 1 }),
+        level('b', { completed: true, bestMoves: 9, attempts: 1, firstWin: 1 }),
       ],
     });
     await ok(p2, NOW - 10 * DAY, {
@@ -181,7 +183,7 @@ describe('D1StatsStore', () => {
           bestMoves: 5,
           bestTimeMs: 20_000,
           attempts: 4,
-          winAt: 3,
+          firstWin: 3,
         }),
         level('b', { attempts: 5 }),
       ],
@@ -195,9 +197,9 @@ describe('D1StatsStore', () => {
           bestMoves: 6,
           bestTimeMs: 12_999,
           attempts: 1,
-          winAt: 1,
+          firstWin: 1,
         }),
-        level('c', { completed: true, bestMoves: 3, attempts: 1, winAt: 1 }),
+        level('c', { completed: true, bestMoves: 3, attempts: 1, firstWin: 1 }),
       ],
     });
     expect(await store.aggregates(NOW, [['a', 'b'], ['c']])).toEqual({
@@ -258,7 +260,7 @@ describe('D1StatsStore', () => {
   it('chapter any/all count only the players seen in the last 30 days', async () => {
     const recent = 'PPPPPPPPPPPPPPPPPPPP01';
     const old = 'PPPPPPPPPPPPPPPPPPPP02';
-    const won = (lv: string) => level(lv, { completed: true, attempts: 1, winAt: 1 });
+    const won = (lv: string) => level(lv, { completed: true, attempts: 1, firstWin: 1 });
     await store.apply(batch({ id: recent, levels: [won('a')] }), NOW - 29 * DAY, STATS_DAILY_ROWS);
     await store.apply(
       batch({ id: old, levels: [won('a'), won('b')] }),
@@ -278,7 +280,7 @@ describe('D1StatsStore', () => {
           .bind(new Date(at).toISOString().slice(0, 10))
           .first<{ rows: number }>()
       )?.rows ?? 0;
-    await store.apply(batch({ seq: 1, levels: [level('a')] }), NOW, STATS_DAILY_ROWS);
+    await store.apply(batch({ levels: [level('a')] }), NOW, STATS_DAILY_ROWS);
     const rowsAfterApply = await budget(NOW);
     expect((await store.cachedAggregates(NOW, [['a']])).players.total).toBe(1);
     expect(await budget(NOW)).toBe(rowsAfterApply + 1); // the cache row's write

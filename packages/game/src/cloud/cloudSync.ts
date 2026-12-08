@@ -1,4 +1,6 @@
 import {
+  decodeSave,
+  encodeSave,
   exportCloud,
   importSave,
   NO_LEVELS,
@@ -9,6 +11,7 @@ import {
 import { NeedsClick } from './googleAuth';
 import { mergeSaves, sameCloudContent, type ReplayConflict, type SyncMode } from './merge';
 import { RemoteError, type RemoteSave } from './remote';
+import { hasOtherDevices, markGone } from '../stats/play';
 
 /**
  * Where the cloud save stands: off (not connected), syncing, synced, offline (waiting for the
@@ -29,7 +32,41 @@ export interface CloudAuth {
   markFirstSynced(): void;
   /** not connected because Google refused the access (not by the player's choice) */
   readonly accessLost: boolean;
+  /** ends the grant at Google for every device, then forgets this one's tokens (Delete only) */
+  revoke(): Promise<void>;
 }
+
+/**
+ * The deletion mark's save version: far above any shipped, so that an older game (before the
+ * mark) reads it as a save from a newer version ('updateNeeded') and writes nothing over it.
+ */
+const DELETION_MARK_VERSION = 1000;
+
+/**
+ * What Options › Delete my Drive save leaves in the Drive file in place of the save, framed as a
+ * save (encodeSave): a device that syncs over it leaves too, writing nothing; a later (deliberate)
+ * connection takes it as no file.
+ */
+export function deletionMark(now: number): string {
+  return encodeSave(JSON.stringify({ version: DELETION_MARK_VERSION, deleted: now }));
+}
+
+/** Whether the Drive file is the deletion mark: read before any migration (whatever SAVE_VERSION). */
+export function isDeletionMark(text: string): boolean {
+  try {
+    const j = JSON.parse(decodeSave(text)) as unknown;
+    return (
+      typeof j === 'object' &&
+      j !== null &&
+      typeof (j as { deleted?: unknown }).deleted === 'number'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Why this device left the shared save for good: the Drive save deleted, or Google's access lost. */
+export type LeftAllReason = 'deleted' | 'lost';
 
 export interface CloudSyncDeps {
   auth: CloudAuth;
@@ -43,6 +80,15 @@ export interface CloudSyncDeps {
   /** a first connection's replay conflicts shown to the player: true to go on */
   confirmConflicts(c: ReplayConflict[]): Promise<boolean>;
   ctx?: SaveContext;
+  /** this device's id (its compartment's key in the save's play counters) */
+  device(): string;
+  /** this device split off the shared save, its gone mark dated `goneAt` in the Drive's copy */
+  onSplit(goneAt: number): void;
+  /**
+   * every device left the shared save (this one now disconnected): the Drive save deleted or the
+   * access lost; `fromHere`: the player deleted it on this device (they saw the confirm page)
+   */
+  onLeftAll(reason: LeftAllReason, fromHere: boolean): void;
   debounceMs?: number;
   /** how the sync hears of the network coming back and of the page hidden or shown */
   listen?(online: () => void, visibility: (hidden: boolean) => void): void;
@@ -72,9 +118,15 @@ export class CloudSync {
   private listening = false;
   /** the Drive's copy is being deleted: no sync may write it back meanwhile */
   private closing = false;
+  /** the Disconnect or the Delete running (a second tap gets the same one) */
+  private leaving: Promise<'split' | 'kept' | 'left'> | null = null;
+  private deleting: Promise<void> | null = null;
+  /** the access lost at Google has been left on (onLeftAll): at launch, an earlier visit did */
+  private lostSeen: boolean;
 
   constructor(private readonly deps: CloudSyncDeps) {
     this.status = deps.auth.connected ? 'syncing' : this.offStatus();
+    this.lostSeen = deps.auth.accessLost;
   }
 
   get email(): string | null {
@@ -125,6 +177,7 @@ export class CloudSync {
       this.set(this.deps.auth.connected ? this.status : this.offStatus());
       throw e;
     }
+    this.lostSeen = false;
     await this.locked(() => this.once('first'));
   }
 
@@ -180,7 +233,17 @@ export class CloudSync {
     this.pending = false;
     this.set('syncing');
     try {
-      const text = await this.deps.remote.read();
+      let text = await this.deps.remote.read();
+      if (text !== null && isDeletionMark(text)) {
+        // deleted from another device: a connection made since is a deliberate one (the grant
+        // was revoked), which starts the Drive save again; a plain sync leaves, writing nothing
+        if (mode === 'first') text = null;
+        else {
+          await this.deps.auth.disconnect();
+          this.deps.onLeftAll('deleted', false);
+          return this.set('off');
+        }
+      }
       if (text === null) {
         await this.deps.remote.write(exportCloud(this.deps.getData()));
         return this.done();
@@ -223,9 +286,16 @@ export class CloudSync {
   }
 
   private fail(e: unknown): void {
-    if (e instanceof NeedsClick || (e instanceof RemoteError && e.kind === 'auth'))
+    if (e instanceof NeedsClick || (e instanceof RemoteError && e.kind === 'auth')) {
+      // Google refused the renewal (the access revoked: the Drive save deleted from another
+      // device, or the player removed it from their account): this device leaves as on a
+      // deletion, once
+      if (!this.deps.auth.connected && this.deps.auth.accessLost && !this.lostSeen) {
+        this.lostSeen = true;
+        this.deps.onLeftAll('lost', false);
+      }
       this.set(this.deps.auth.connected ? 'needsClick' : this.offStatus());
-    else this.set('offline');
+    } else this.set('offline');
   }
 
   /**
@@ -246,6 +316,68 @@ export class CloudSync {
     await this.syncNow();
   }
 
+  /**
+   * Options › Disconnect: the Drive's copy is read and merged (kept locally, as a sync would); when
+   * the merged save is shared with another device (not gone, not an orphan), the leaving write
+   * marks this device gone in the Drive's copy, then it splits off (its own stats id,
+   * `deps.onSplit`): 'split'. Online only: if the read or that write fails, no split ('kept'; the
+   * stats then wait for a reconnect while the save holds another device). Over the deletion mark,
+   * this device leaves as on a sync that reads it ('left'). In every case this device's tokens are
+   * forgotten (the grant is not revoked). A second tap meanwhile gets the same leave.
+   */
+  leave(): Promise<'split' | 'kept' | 'left'> {
+    this.leaving ??= this.leaveOnce().finally(() => (this.leaving = null));
+    return this.leaving;
+  }
+
+  private async leaveOnce(): Promise<'split' | 'kept' | 'left'> {
+    clearTimeout(this.timer);
+    this.pending = false;
+    this.closing = true;
+    let outcome: number | 'kept' | 'deleted' = 'kept';
+    try {
+      await this.running;
+      outcome = await this.leavingWrite();
+    } finally {
+      this.closing = false;
+    }
+    await this.deps.auth.disconnect();
+    if (outcome === 'deleted') this.deps.onLeftAll('deleted', false);
+    else if (outcome !== 'kept') this.deps.onSplit(outcome);
+    this.set('off');
+    return outcome === 'deleted' ? 'left' : outcome === 'kept' ? 'kept' : 'split';
+  }
+
+  /**
+   * The Drive's copy merged into this device's save, then this device's gone mark written into it
+   * when the merged save is shared: the mark's date; 'kept' when not shared, or the read or the
+   * write failed; 'deleted' when the Drive file is the deletion mark (nothing written).
+   */
+  private async leavingWrite(): Promise<number | 'kept' | 'deleted'> {
+    // a first sync still pending: this device's id was never shared, and a plain merge would let
+    // the Drive's reset replace this device's progress unmerged
+    if (!this.deps.auth.connected || this.deps.auth.firstSyncPending) return 'kept';
+    const device = this.deps.device();
+    const now = Date.now();
+    try {
+      const text = await this.deps.remote.read();
+      if (text === null) return 'kept';
+      if (isDeletionMark(text)) return 'deleted';
+      const remote = importSave(text, this.deps.ctx ?? NO_LEVELS);
+      const { merged } = mergeSaves(this.deps.getData(), remote, 'sync');
+      // the local save may predate another device's first sync: the merged one decides (and stays,
+      // so that a kept leave holds the stats back for that device too)
+      if (!sameCloudContent(merged, this.deps.getData())) this.deps.setData(merged);
+      if (!hasOtherDevices(merged.play, device, now)) return 'kept';
+      await this.deps.remote.write(
+        exportCloud({ ...merged, play: markGone(merged.play, device, now) }),
+      );
+      return now;
+    } catch {
+      return 'kept';
+    }
+  }
+
   async disconnect(): Promise<void> {
     clearTimeout(this.timer);
     this.pending = false;
@@ -255,22 +387,37 @@ export class CloudSync {
   }
 
   /**
-   * Options › Delete my Drive save: the remote file removed, then disconnected. No sync may run
-   * meanwhile (a pending change would write the file back).
+   * Options › Delete my Drive save, for every device: the Drive file's content replaced by the
+   * deletion mark (a device that syncs before its access ends reads it and leaves), the grant
+   * revoked at Google (every device loses its access at its next renewal), then this device leaves
+   * (`onLeftAll`). No sync may run meanwhile (a pending change would write the save back). If the
+   * mark cannot be written (offline), nothing else is done: still connected. A second tap
+   * meanwhile gets the same delete.
    */
-  async deleteRemote(): Promise<void> {
+  deleteRemote(): Promise<void> {
+    this.deleting ??= this.deleteOnce().finally(() => (this.deleting = null));
+    return this.deleting;
+  }
+
+  private async deleteOnce(): Promise<void> {
     clearTimeout(this.timer);
     this.pending = false;
     this.closing = true;
     try {
       await this.running;
-      await this.deps.remote.remove();
-      await this.disconnect();
-    } catch (e) {
-      this.fail(e);
+      try {
+        await this.deps.remote.write(deletionMark(Date.now()));
+      } catch (e) {
+        this.fail(e);
+        return;
+      }
+      // still closing: a sync now would read this device's own mark and leave a second time
+      await this.deps.auth.revoke();
     } finally {
       this.closing = false;
     }
+    this.deps.onLeftAll('deleted', true);
+    this.set('off');
   }
 
   /**

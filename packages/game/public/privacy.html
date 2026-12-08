@@ -34,12 +34,14 @@
     <ul>
       <li>
         <strong>On your Google Drive</strong>, in the hidden folder Google gives each app
-        (<em>appDataFolder</em>): one file with your progress, achievements and saved replays. You
-        do not see it among your files; only puzzleCave can read it.
+        (<em>appDataFolder</em>): one file, your Drive save, with your progress, achievements,
+        saved replays and the counters of the anonymous statistics below. You do not see it among
+        your files; only puzzleCave can read it.
       </li>
       <li>
-        <strong>In your browser</strong>: your progress, your settings, and the connection to your
-        Google account (a renewal token and your email address, shown in Options).
+        <strong>In your browser</strong>: your save (the same content), your settings, and the
+        connection to your Google account (a renewal token and your email address, shown in
+        Options).
       </li>
       <li>
         <strong>Nowhere else</strong>, except the rankings and the anonymous statistics below. A
@@ -86,31 +88,37 @@
     </p>
     <h2>Anonymous statistics</h2>
     <p>
-      To tune the levels, the game counts how it is played and sends it to a service of ours: a
-      random id, a random number for each of your devices, the number of launches, the play time,
-      the game version, and, for each level, your progress, the medals and the number of attempts.
+      To tune the levels, the game counts how it is played. The counters are kept in your save
+      (and so in your Drive save, if you are connected), and their totals are sent to a service of
+      ours: a random id, the number of launches, the play time, the game version, and, for each
+      level, your progress, the medals and the number of attempts. No id of your devices is sent.
       Nothing ties this id to you: no IP address is kept, and there is no account and no initials.
     </p>
     <p>
       The id lives as long as your save (until you erase your progress or turn the statistics
-      off), and the data is kept for 25 months after the last time it was sent. Options ›
-      <em>Anonymous statistics</em> turns this off: the id is dropped and the data already stored
-      on the server for it is deleted.
+      off), and the data is kept for 25 months after the last time it was sent. The id also
+      changes when a device leaves a shared save: disconnecting from Drive a device that shares
+      its save with your other devices makes it a separate anonymous player, under a new id
+      (connecting it again brings it back under the shared one), and deleting the Drive save gives
+      each device an id of its own. Options › <em>Anonymous statistics</em> turns this off: nothing
+      is counted or sent while it is off, the id is dropped and the data already stored on the
+      server for it is deleted.
     </p>
     <h2>What is never read</h2>
     <p>
-      puzzleCave asks Google for your email address and for its own hidden folder only. It cannot
+      puzzleCave asks Google for access to its own hidden folder on your Drive only; it reads your email address from Drive, to show which account is connected. It cannot
       see the rest of your Drive, your emails or anything else in your account.
     </p>
     <h2>How to remove it</h2>
     <ul>
       <li>
-        Options › <em>Delete my Drive save</em>: removes the file from your Drive and disconnects
-        this device.
+        Options › <em>Delete my Drive save</em>: removes the save from your Drive (only a deletion
+        date is left in its place), removes puzzleCave's access to your Google account and
+        disconnects every device; your progress stays on each device.
       </li>
       <li>
         Options › <em>Disconnect</em>: stops the copy and forgets the access on this device; the
-        file stays on your Drive, and your other devices stay connected.
+        Drive save stays on your Drive, and your other devices stay connected.
       </li>
       <li>
         Your Google account › Security › Third-party apps: remove puzzleCave's access for all your
@@ -118,6 +126,23 @@
         (<a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>).
       </li>
     </ul>
+    <p>To remove everything, in this order:</p>
+    <ol>
+      <li>
+        Options › Progress › <em>Erase</em>, while connected to Drive, then <em>Continue</em>: your
+        progress is erased on this device, in your Drive save and on your other connected devices
+        (the statistics get a new id, and the old one's data is deleted from the server).
+      </li>
+      <li>Options › <em>Do not take part</em>: your ranking entries are deleted.</li>
+      <li>
+        Options › <em>Anonymous statistics</em> off: the statistics stored for your id are deleted.
+      </li>
+      <li>
+        Open puzzleCave once on each of your other devices, still connected, so that it syncs these
+        choices.
+      </li>
+      <li>Last, Options › <em>Delete my Drive save</em>: the Drive save and the access go.</li>
+    </ol>
 
     <hr />
 
@@ -132,13 +157,14 @@
       <ul>
         <li>
           <strong>Sur ton Google Drive</strong>, dans le dossier caché que Google donne à chaque
-          application (<em>appDataFolder</em>) : un fichier avec ta progression, tes succès et tes
-          replays. Tu ne le vois pas parmi tes fichiers ; seul puzzleCave peut le lire.
+          application (<em>appDataFolder</em>) : un fichier, ta sauvegarde Drive, avec ta
+          progression, tes succès, tes replays et les compteurs des statistiques anonymes
+          ci-dessous. Tu ne le vois pas parmi tes fichiers ; seul puzzleCave peut le lire.
         </li>
         <li>
-          <strong>Dans ton navigateur</strong> : ta progression, tes réglages, et la connexion à ton
-          compte Google (un jeton de renouvellement et ton adresse e-mail, affichée dans les
-          options).
+          <strong>Dans ton navigateur</strong> : ta sauvegarde (le même contenu), tes réglages, et
+          la connexion à ton compte Google (un jeton de renouvellement et ton adresse e-mail,
+          affichée dans les options).
         </li>
         <li>
           <strong>Nulle part ailleurs</strong>, sauf pour les classements et les statistiques
@@ -187,32 +213,39 @@
       </p>
       <h2>Statistiques anonymes</h2>
       <p>
-        Pour ajuster les niveaux, le jeu compte comment il est joué et l'envoie à un service à
-        nous : un identifiant tiré au hasard, un numéro tiré au hasard pour chacun de tes
-        appareils, le nombre de lancements, le temps de jeu, la version du jeu et, pour chaque
-        niveau, ta progression, les médailles et le nombre de tentatives. Rien ne relie cet
+        Pour ajuster les niveaux, le jeu compte comment il est joué. Les compteurs sont gardés dans
+        ta sauvegarde (et donc dans ta sauvegarde Drive, si tu es connecté), et leurs totaux sont
+        envoyés à un service à nous : un identifiant tiré au hasard, le nombre de lancements, le
+        temps de jeu, la version du jeu et, pour chaque niveau, ta progression, les médailles et le
+        nombre de tentatives. Aucun identifiant de tes appareils n'est envoyé. Rien ne relie cet
         identifiant à toi : aucune adresse IP n'est gardée, et il n'y a ni compte ni initiales.
       </p>
       <p>
         L'identifiant dure autant que ta sauvegarde (jusqu'à ce que tu effaces ta progression ou
         que tu désactives les statistiques), et les données sont gardées 25 mois après le dernier
-        envoi. Options › <em>Stats anonymes</em> les désactive : l'identifiant est supprimé
-        et les données déjà stockées sur le serveur pour lui sont effacées.
+        envoi. L'identifiant change aussi quand un appareil quitte une sauvegarde partagée :
+        déconnecter du Drive un appareil qui partage sa sauvegarde avec tes autres appareils en
+        fait un joueur anonyme à part, sous un nouvel identifiant (le reconnecter le ramène sous
+        l'identifiant partagé), et supprimer la sauvegarde Drive donne à chaque appareil un
+        identifiant à lui. Options › <em>Stats anonymes</em> les désactive : rien n'est compté ni
+        envoyé tant qu'elles sont désactivées, l'identifiant est supprimé et les données déjà
+        stockées sur le serveur pour lui sont effacées.
       </p>
       <h2>Ce qui n'est jamais lu</h2>
       <p>
-        puzzleCave ne demande à Google que ton adresse e-mail et son propre dossier caché. Il ne
+        puzzleCave ne demande à Google que l'accès à son propre dossier caché de ton Drive ; il lit ton adresse e-mail depuis Drive, pour afficher le compte connecté. Il ne
         peut voir ni le reste de ton Drive, ni tes e-mails, ni rien d'autre de ton compte.
       </p>
       <h2>Comment le supprimer</h2>
       <ul>
         <li>
-          Options › <em>Supprimer ma sauvegarde du Drive</em> : retire le fichier de ton Drive et
-          déconnecte cet appareil.
+          Options › <em>Supprimer ma sauvegarde Drive</em> : retire la sauvegarde de ton Drive
+          (seule une date de suppression reste à sa place), retire l'accès de puzzleCave à ton
+          compte Google et déconnecte tous tes appareils ; ta progression reste sur chaque appareil.
         </li>
         <li>
-          Options › <em>Déconnecter</em> : arrête la copie et oublie l'accès sur cet appareil ; le
-          fichier reste sur ton Drive, et tes autres appareils restent connectés.
+          Options › <em>Déconnecter</em> : arrête la copie et oublie l'accès sur cet appareil ; la
+          sauvegarde Drive reste sur ton Drive, et tes autres appareils restent connectés.
         </li>
         <li>
           Ton compte Google › Sécurité › Applications tierces : retire l'accès de puzzleCave pour
@@ -220,6 +253,28 @@
           (<a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>).
         </li>
       </ul>
+      <p>Pour tout supprimer, dans cet ordre :</p>
+      <ol>
+        <li>
+          Options › Progression › <em>Effacer</em>, en étant connecté au Drive, puis
+          <em>Continuer</em> : ta progression est effacée sur cet appareil, dans ta sauvegarde
+          Drive et sur tes autres appareils connectés (les statistiques prennent un nouvel
+          identifiant, et les données de l'ancien sont effacées du serveur).
+        </li>
+        <li>Options › <em>Ne pas participer</em> : tes entrées du classement sont supprimées.</li>
+        <li>
+          Options › <em>Stats anonymes</em> désactivées : les statistiques stockées pour ton
+          identifiant sont effacées.
+        </li>
+        <li>
+          Ouvre puzzleCave une fois sur chacun de tes autres appareils, toujours connectés, pour
+          qu'ils synchronisent ces choix.
+        </li>
+        <li>
+          En dernier, Options › <em>Supprimer ma sauvegarde Drive</em> : la sauvegarde Drive et
+          l'accès partent.
+        </li>
+      </ol>
     </div>
   </body>
 </html>

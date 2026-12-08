@@ -19,12 +19,11 @@ const lv = chapters[0]![0]!;
 
 const batch = (over: Record<string, unknown> = {}) => ({
   id: ID,
-  device: 'DDDDDDDDDDDDDDDDDDDDDD',
-  seq: 1,
-  version: '1.1.0',
+  version: '1.1.3',
+  stamp: 1,
   launches: 1,
   playMs: 1000,
-  levels: [{ level: lv, completed: true, medals: {}, attempts: 1, winAt: 1, bestMoves: 5 }],
+  levels: [{ level: lv, completed: true, medals: {}, attempts: 1, firstWin: 1, bestMoves: 5 }],
   ...over,
 });
 const post = (body: unknown, origin = ORIGIN, path = '/stats') =>
@@ -45,7 +44,7 @@ const players = async (db: ReturnType<typeof sqliteD1>) =>
   (await db.prepare('SELECT launches FROM players').all<{ launches: number }>()).results;
 
 describe('POST /stats', () => {
-  it('stores a batch and answers ok', async () => {
+  it('stores totals and answers ok', async () => {
     const { db, stats } = fresh();
     const res = await handle(post(batch()), env, { stats });
     expect(res.status).toBe(200);
@@ -53,21 +52,16 @@ describe('POST /stats', () => {
     expect(await players(db)).toEqual([{ launches: 1 }]);
   });
 
-  it('answers ok to a resent batch without counting it twice', async () => {
+  it('replaces the totals of a resend, and answers ok to a stale send without writing it', async () => {
     const { db, stats } = fresh();
-    await handle(post(batch()), env, { stats });
-    const res = await handle(post(batch()), env, { stats });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true });
-    expect(await players(db)).toEqual([{ launches: 1 }]);
-  });
-
-  it('counts the batches of two devices sharing an id, both numbered 1', async () => {
-    const { db, stats } = fresh();
-    await handle(post(batch()), env, { stats });
-    const res = await handle(post(batch({ device: 'EEEEEEEEEEEEEEEEEEEEEE' })), env, { stats });
-    expect(await res.json()).toEqual({ ok: true });
-    expect(await players(db)).toEqual([{ launches: 2 }]);
+    await handle(post(batch({ stamp: 5, launches: 9 })), env, { stats });
+    const resend = await handle(post(batch({ stamp: 6, launches: 3 })), env, { stats });
+    expect(await resend.json()).toEqual({ ok: true });
+    expect(await players(db)).toEqual([{ launches: 3 }]);
+    const stale = await handle(post(batch({ stamp: 5, launches: 9 })), env, { stats });
+    expect(stale.status).toBe(200);
+    expect(await stale.json()).toEqual({ ok: true });
+    expect(await players(db)).toEqual([{ launches: 3 }]);
   });
 
   it('takes a body up to 64 KB (a full send of a large save)', async () => {
@@ -89,7 +83,12 @@ describe('POST /stats', () => {
 
   it('answers 400 to a malformed body and to a body over 64 KB', async () => {
     const { stats } = fresh();
-    for (const body of ['not json', JSON.stringify(batch({ seq: 0 })), 'x'.repeat(65 * 1024)]) {
+    for (const body of [
+      'not json',
+      JSON.stringify({ ...batch(), seq: 1 }),
+      JSON.stringify(batch({ stamp: -1 })),
+      'x'.repeat(65 * 1024),
+    ]) {
       const res = await handle(post(body), env, { stats });
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ ok: false, reason: 'bad-request' });

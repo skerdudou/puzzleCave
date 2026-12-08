@@ -10,6 +10,7 @@ import {
   exportCloud,
   exportSave,
   importSave,
+  MIGRATIONS,
   migrate,
   parseSave,
   PREVIEW_KEYS,
@@ -417,7 +418,7 @@ test('a plain JSON save is refused: only an exported file imports', () => {
   expect(() => importSave(JSON.stringify(exported(), null, 2))).toThrow();
 });
 
-test.each(['', 'null', '[]', '{"version":1}', '{"version":5,"levels":{}}'])(
+test.each(['', 'null', '[]', '{"version":1}', '{"version":6,"levels":{}}'])(
   'an unusable file is refused: %s',
   (raw) => {
     expect(() => parseSave(raw)).toThrow();
@@ -767,17 +768,49 @@ test('parseSave keeps well-formed ranking and welcomed fields and drops malforme
 });
 
 test('migrates a version 3 save to 4 unchanged (version 4: the ranking and welcome fields, which a v1.1.1 game would drop)', () => {
-  expect(SAVE_VERSION).toBe(4);
   const v3 = { ...defaultSave(), version: 3, trigram: 'ABC' };
   v3.levels = { a: { completed: true, bestMoves: 9, medals: {} } };
-  expect(migrate(structuredClone(v3) as unknown as Record<string, unknown>)).toEqual({
-    ...v3,
-    version: 4,
-  });
+  expect(migrate(structuredClone(v3) as unknown as Record<string, unknown>, MIGRATIONS, 4)).toEqual(
+    { ...v3, version: 4 },
+  );
   const d = parseSave(JSON.stringify(v3));
-  expect(d.version).toBe(4);
+  expect(d.version).toBe(SAVE_VERSION);
   expect(d.levels).toEqual(v3.levels);
   expect(d.trigram).toBe('ABC');
+});
+
+test('version 4 migrates to 5 unchanged (version 5: the play counters, which a v1.1.2 game would drop)', () => {
+  expect(SAVE_VERSION).toBe(5);
+  const v4 = { ...defaultSave(), version: 4, trigram: 'ABC' };
+  v4.levels = { a: { completed: true, bestMoves: 9, medals: {} } };
+  expect(migrate(structuredClone(v4) as unknown as Record<string, unknown>)).toEqual({
+    ...v4,
+    version: 5,
+  });
+  const d = parseSave(JSON.stringify(v4));
+  expect(d.version).toBe(5);
+  expect(d.levels).toEqual(v4.levels);
+  expect('play' in d).toBe(false);
+});
+
+test('version 6 refused', () => {
   // a newer save than this game's is refused, never read as this version
-  expect(() => parseSave(JSON.stringify({ ...defaultSave(), version: 5 }))).toThrow('version');
+  expect(() => parseSave(JSON.stringify({ ...defaultSave(), version: 6 }))).toThrow('version');
+});
+
+test('the play counters are kept; a malformed entry dropped', () => {
+  const A = 'A'.repeat(22);
+  const play = {
+    devices: { [A]: { launches: 2, playMs: 9, attempts: { a: 1 }, changed: 5 } },
+    gone: {},
+    firstWin: { a: 1 },
+  };
+  expect(parseSave(JSON.stringify({ ...defaultSave(), play })).play).toEqual(play);
+  expect(importSave(exportCloud({ ...defaultSave(), play })).play).toEqual(play);
+  expect('play' in parseSave(JSON.stringify({ ...defaultSave(), play: 'x' }))).toBe(false);
+  const bad = { ...play, firstWin: { a: -1 } };
+  expect(parseSave(JSON.stringify({ ...defaultSave(), play: bad })).play).toEqual({
+    ...play,
+    firstWin: {},
+  });
 });

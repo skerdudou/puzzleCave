@@ -1,7 +1,7 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
-import type { Batch } from './statsBatch';
+import type { Totals } from './statsBatch';
 
-export type ApplyResult = 'ok' | 'duplicate' | 'busy';
+export type ApplyResult = 'ok' | 'busy' | 'stale';
 
 /** A histogram: [value, count] pairs, value ascending. */
 type Histogram = [number, number][];
@@ -29,9 +29,12 @@ export interface StatsAggregates {
 }
 
 export interface StatsStore {
-  /** Adds a batch, once (by its device's seq), unless the day's write budget is spent. */
-  apply(b: Batch, now: number, dailyRows: number): Promise<ApplyResult>;
-  /** Deletes the player, its levels and its devices. */
+  /**
+   * Replaces the player's totals, unless the day's write budget is spent ('busy') or the stored
+   * stamp is newer ('stale', nothing written; an equal stamp is applied).
+   */
+  apply(t: Totals, now: number, dailyRows: number): Promise<ApplyResult>;
+  /** Deletes the player and its levels. */
   forget(id: string): Promise<void>;
   /** Deletes the players unseen for a long time, and the old budget days. */
   purge(now: number): Promise<void>;
@@ -58,19 +61,19 @@ const BUDGET_DAYS = 7;
 /** The UTC date, YYYY-MM-DD. */
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
-/** The statistics in D1 (see migrations/0002_stats.sql). */
+/** The statistics in D1 (see migrations/0002_stats.sql, 0004_stats_totals.sql). */
 export class D1StatsStore implements StatsStore {
   constructor(private readonly db: D1Database) {}
 
-  async apply(b: Batch, now: number, dailyRows: number): Promise<ApplyResult> {
-    const seen = await this.db
-      .prepare('SELECT last_seq FROM stats_devices WHERE player = ? AND device = ?')
-      .bind(b.id, b.device)
-      .first<{ last_seq: number }>();
-    if (seen && b.seq <= seen.last_seq) return 'duplicate';
+  async apply(t: Totals, now: number, dailyRows: number): Promise<ApplyResult> {
+    const stored = await this.db
+      .prepare('SELECT stamp FROM players WHERE id = ?')
+      .bind(t.id)
+      .first<{ stamp: number }>();
+    if (stored && t.stamp < stored.stamp) return 'stale';
 
-    // the player row, one row per level, the device row and the budget row
-    const rows = 1 + b.levels.length + 1 + 1;
+    // the player row, one row per level and the budget row
+    const rows = 1 + t.levels.length + 1;
     const day = dayOf(now);
     const today = await this.db
       .prepare('SELECT rows FROM stats_budget WHERE day = ?')
@@ -81,23 +84,15 @@ export class D1StatsStore implements StatsStore {
     const statements: D1PreparedStatement[] = [
       this.db
         .prepare(
-          `INSERT INTO players (id, version, first_seen, last_seen, launches, play_ms)
-           VALUES (?, ?, ?, ?, ?, ?)
+          `INSERT INTO players (id, version, first_seen, last_seen, launches, play_ms, stamp)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (id) DO UPDATE SET
              version = excluded.version, last_seen = excluded.last_seen,
-             launches = launches + excluded.launches, play_ms = play_ms + excluded.play_ms`,
+             launches = excluded.launches, play_ms = excluded.play_ms, stamp = excluded.stamp`,
         )
-        .bind(b.id, b.version, now, now, b.launches, b.playMs),
-      this.db
-        .prepare(
-          `INSERT INTO stats_devices (player, device, last_seq) VALUES (?, ?, ?)
-           ON CONFLICT (player, device) DO UPDATE SET last_seq = excluded.last_seq`,
-        )
-        .bind(b.id, b.device, b.seq),
+        .bind(t.id, t.version, now, now, t.launches, t.playMs, t.stamp),
     ];
-    for (const l of b.levels) {
-      // in the update, a bare column is the old row's: the first win is the attempts before this
-      // batch plus its own win
+    for (const l of t.levels) {
       statements.push(
         this.db
           .prepare(
@@ -112,11 +107,10 @@ export class D1StatsStore implements StatsStore {
                master_best_time_ms = excluded.master_best_time_ms,
                medal_moves = excluded.medal_moves, medal_time = excluded.medal_time,
                medal_master = excluded.medal_master,
-               attempts = attempts + excluded.attempts,
-               first_win_attempts = COALESCE(first_win_attempts, attempts + ?)`,
+               attempts = excluded.attempts, first_win_attempts = excluded.first_win_attempts`,
           )
           .bind(
-            b.id,
+            t.id,
             l.level,
             l.completed ? 1 : 0,
             l.bestMoves ?? null,
@@ -127,8 +121,7 @@ export class D1StatsStore implements StatsStore {
             l.medals.time ?? null,
             l.medals.master ?? null,
             l.attempts,
-            l.winAt ?? null,
-            l.winAt ?? null,
+            l.firstWin ?? null,
           ),
       );
     }
@@ -147,7 +140,6 @@ export class D1StatsStore implements StatsStore {
   async forget(id: string): Promise<void> {
     await this.db.batch([
       this.db.prepare('DELETE FROM player_levels WHERE player = ?').bind(id),
-      this.db.prepare('DELETE FROM stats_devices WHERE player = ?').bind(id),
       this.db.prepare('DELETE FROM players WHERE id = ?').bind(id),
     ]);
   }
@@ -158,12 +150,6 @@ export class D1StatsStore implements StatsStore {
       this.db
         .prepare(
           `DELETE FROM player_levels
-           WHERE player IN (SELECT id FROM players WHERE last_seen < ?)`,
-        )
-        .bind(cutoff),
-      this.db
-        .prepare(
-          `DELETE FROM stats_devices
            WHERE player IN (SELECT id FROM players WHERE last_seen < ?)`,
         )
         .bind(cutoff),

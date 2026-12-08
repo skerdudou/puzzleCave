@@ -133,13 +133,43 @@ test('the ranking: taking part draws an id, "do not take part" drops it', async 
   expect((await ranking())?.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
 
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
-  // leaving deletes the player's entries: a first press asks, the second one leaves
+  // leaving deletes the player's entries: a first press asks (and says so), the second one leaves
   await clickScrolled(page, 'rankOff');
   await expect.poll(async () => (await debug(page)).armed).toBe('rankOff');
+  expect((await debug(page)).notice).toBe('Your places will be deleted');
   expect((await ranking())?.choice).toBe('anonymous');
   await clickScrolled(page, 'rankOff');
   await expect.poll(async () => (await ranking())?.choice).toBe('off');
   expect((await ranking())?.id).toBeNull();
+});
+
+// A choice restarts the scene on the next frame, and the new scene answers clicks only from the
+// frame after: the test hook must not say "Options" in between, or a press lands on the old
+// screen (and its question is dropped with it) or on none.
+test('the ranking: a choice then "do not take part" twice, on slow frames', async ({ page }) => {
+  await page.addInitScript(() => {
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => {
+      setTimeout(() => raf(cb), 300);
+      return 0;
+    };
+  });
+  await page.goto('/');
+  await expect.poll(async () => (await debug(page)).scene, { timeout: 15_000 }).toBe('Menu');
+  await page.mouse.click(640, 360 + 56);
+  await expect.poll(async () => (await debug(page)).scene).toBe('Options');
+  const ranking = async () => (await storedSave(page))?.ranking;
+
+  await clickScrolled(page, 'rankAnonymous');
+  await expect.poll(async () => (await ranking())?.choice).toBe('anonymous');
+  await expect.poll(async () => (await debug(page)).scene).toBe('Options');
+  await clickScrolled(page, 'rankOff');
+  await expect.poll(async () => (await debug(page)).armed).toBe('rankOff');
+  // asked on the screen that stays: a few frames later it still asks
+  await page.waitForTimeout(1000);
+  expect((await debug(page)).armed).toBe('rankOff');
+  await clickScrolled(page, 'rankOff');
+  await expect.poll(async () => (await ranking())?.choice).toBe('off');
 });
 
 test('the ranking: "my initials" always asks for them, a cancel keeps the choice', async ({

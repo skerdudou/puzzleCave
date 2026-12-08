@@ -3,9 +3,12 @@ import { REQUEST_TIMEOUT_MS } from './driveRemote';
 import { RemoteError, type TokenSource } from './remote';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
-/** What the game asks the player's Google account (the email: the account shown, the hint). */
-export const SCOPES = `openid email ${DRIVE_SCOPE}`;
-const USERINFO = 'https://www.googleapis.com/oauth2/v3/userinfo';
+/** What the game asks the player's Google account: the Drive's hidden folder, nothing else. */
+export const SCOPES = DRIVE_SCOPE;
+/** The account's address, read from Drive (no extra scope: Google's page has no checkbox to untick). */
+const ABOUT = 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)';
+/** Ends the grant at Google (Options › Delete my Drive save only). */
+const REVOKE = 'https://oauth2.googleapis.com/revoke';
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
 /** an access token with less than this left is renewed first */
 const MARGIN_MS = 60_000;
@@ -227,12 +230,13 @@ export class GoogleAuth {
 
   private async userEmail(accessToken: string): Promise<string | null> {
     try {
-      const res = await this.fetchFn(USERINFO, {
+      const res = await this.fetchFn(ABOUT, {
         headers: { Authorization: `Bearer ${accessToken}` },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      const j = (await res.json()) as { email?: unknown };
-      return typeof j.email === 'string' ? j.email : null;
+      const j = (await res.json()) as { user?: { emailAddress?: unknown } };
+      const email = j.user?.emailAddress;
+      return typeof email === 'string' ? email : null;
     } catch {
       return null;
     }
@@ -292,10 +296,32 @@ export class GoogleAuth {
   /**
    * Forgets this device's connection, nothing more. No revoke at Google: that ends the grant for
    * the whole account (every other connected device loses its access, and the next connection
-   * shows Google's full consent page again, the Drive's access unticked). The player removes the
-   * access for all devices from their Google account (myaccount.google.com/permissions).
+   * shows Google's full consent page again, the Drive's access unticked): only Options › Delete
+   * my Drive save does it (revoke).
    */
   async disconnect(): Promise<void> {
+    this.write(null);
+  }
+
+  /**
+   * Options › Delete my Drive save only: ends the grant at Google for the whole account (every
+   * other device loses its access at its next renewal), best effort, then forgets this device's
+   * connection. Offline, the grant stays until the player removes it from their Google account.
+   */
+  async revoke(): Promise<void> {
+    const s = this.stored;
+    const token = s?.refreshToken ?? s?.accessToken;
+    if (token) {
+      try {
+        await this.fetchFn(`${REVOKE}?token=${encodeURIComponent(token)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+      } catch {
+        // offline: the grant stays at Google
+      }
+    }
     this.write(null);
   }
 }

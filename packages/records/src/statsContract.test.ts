@@ -1,11 +1,14 @@
-// The contract between the game and the Worker: a batch as the game's StatsTracker builds it
-// passes the Worker's check unchanged (the two packages mirror the Batch type, they share no code).
+// The contract between the game and the Worker: totals as the game's StatsTracker builds them
+// pass the Worker's check unchanged (the two packages mirror the Totals type, they share no code).
 import { describe, expect, it } from 'vitest';
-import type { SaveData } from '../../game/src/save';
+import { defaultSave } from '../../game/src/save';
+import { countAttempt, countFirstWin, countLaunch, countPlay } from '../../game/src/stats/play';
 import { StatsTracker } from '../../game/src/stats/tracker';
-import { parseBatch } from './statsBatch';
+import { parseTotals } from './statsBatch';
 
 const ID = 'AAAAAAAAAAAAAAAAAAAAAA';
+const DEV_1 = 'DDDDDDDDDDDDDDDDDDDDDD';
+const DEV_2 = 'EEEEEEEEEEEEEEEEEEEEEE';
 
 function memory() {
   const map = new Map<string, string>();
@@ -16,38 +19,35 @@ function memory() {
 }
 
 describe('stats contract', () => {
-  it("a full send from the game's tracker, with a first win, passes parseBatch unchanged", () => {
-    const tracker = new StatsTracker(memory(), 'k');
-    tracker.launch();
-    tracker.visible(0);
-    // pc-01: lost once, then won (its first win); pc-02: tried, not won
-    tracker.attempt('pc-01');
-    tracker.endRun();
-    tracker.attempt('pc-01');
-    tracker.finished('pc-01', false, true);
-    tracker.attempt('pc-02');
-    tracker.endRun();
-    const data = {
-      stats: { id: ID, since: 0, changed: 0 },
-      levels: {
-        'pc-01': {
-          completed: true,
-          bestMoves: 42,
-          bestTimeMs: 12_345,
-          masterBestMoves: 44,
-          masterBestTimeMs: 20_000,
-          medals: { moves: 'gold', time: 'silver', master: 'grandMaster' },
-        },
-        'pc-02': { completed: false, medals: {} },
-        // won on another device or before: in the full send, without attempts
-        'pc-03': { completed: true, bestMoves: 10, medals: { moves: 'bronze' } },
+  it("the game's totals, with a first win and two devices, pass parseTotals unchanged", () => {
+    const data = defaultSave();
+    data.stats = { id: ID, since: 0, changed: 0 };
+    data.levels = {
+      'pc-01': {
+        completed: true,
+        bestMoves: 42,
+        bestTimeMs: 12_345,
+        masterBestMoves: 44,
+        masterBestTimeMs: 20_000,
+        medals: { moves: 'gold', time: 'silver', master: 'grandMaster' },
       },
-    } as unknown as SaveData;
+      'pc-02': { completed: false, medals: {} },
+      // won on another device or before: in the full send, without attempts
+      'pc-03': { completed: true, bestMoves: 10, medals: { moves: 'bronze' } },
+    };
+    countLaunch(data, DEV_1, 1000);
+    countPlay(data, DEV_1, 90_000, 2000);
+    // pc-01: lost once on the other device, then won here (its first win); pc-02: tried
+    countAttempt(data, DEV_2, 'pc-01', 500);
+    countAttempt(data, DEV_1, 'pc-01', 3000);
+    countFirstWin(data, 'pc-01');
+    countAttempt(data, DEV_1, 'pc-02', 4000);
 
-    const batch = tracker.next(data, '1.1.0', 90_000)!;
-    expect(batch.levels.map((l) => l.level)).toEqual(['pc-01', 'pc-02', 'pc-03']);
-    expect(batch.levels[0]).toMatchObject({ attempts: 2, winAt: 2 });
-    const wire = JSON.parse(JSON.stringify(batch)) as unknown;
-    expect(parseBatch(wire, () => true)).toEqual(batch);
+    const totals = new StatsTracker(memory(), 'k').next(data, '1.1.3')!;
+    expect(totals).toMatchObject({ stamp: 4000, launches: 1, playMs: 90_000 });
+    expect(totals.levels.map((l) => l.level)).toEqual(['pc-01', 'pc-02', 'pc-03']);
+    expect(totals.levels[0]).toMatchObject({ attempts: 2, firstWin: 2 });
+    const wire = JSON.parse(JSON.stringify(totals)) as unknown;
+    expect(parseTotals(wire, () => true)).toEqual(totals);
   });
 });

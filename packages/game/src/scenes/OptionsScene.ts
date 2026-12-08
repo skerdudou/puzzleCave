@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { app } from '../app';
 import { cloud, connectFailureMessage } from '../cloud';
 import type { CloudStatus } from '../cloud/cloudSync';
-import { confirmCloudOverwrite } from '../cloudPages';
+import { confirmCloudDelete, confirmCloudOverwrite } from '../cloudPages';
 import { setDebug } from '../debug';
 import { LANGS, detectLang, getLang, messages, setLang, t, type Lang } from '../i18n';
 import { canVibrate, vibrate } from '../haptics';
@@ -78,6 +78,8 @@ export class OptionsScene extends Phaser.Scene {
   /** scroll offset, device px */
   private scroll = 0;
   private contentH = 0;
+  /** a scroll set and not drawn yet (see setScroll) */
+  private scrollPending = false;
   private drag: Drag | null = null;
   /** the last pointer pressed has moved: its release is not a tap */
   private dragged = false;
@@ -124,7 +126,7 @@ export class OptionsScene extends Phaser.Scene {
   /**
    * Restarts the scene where it was (scroll and keyboard focus). The restart happens on the next
    * frame and keys can still reach this scene until then: the focus is taken when it stops, and
-   * the tests see none in between, so they wait for the new scene's.
+   * the tests see none in between (nor the screen's name), so they wait for the new scene's.
    */
   private rebuild(): void {
     const data: { scroll: number; focus: string | null } = { scroll: this.scroll, focus: null };
@@ -132,7 +134,7 @@ export class OptionsScene extends Phaser.Scene {
       data.scroll = this.scroll;
       data.focus = this.focus?.focused?.id ?? null;
     });
-    setDebug({ focus: undefined });
+    setDebug({ focus: undefined, scene: null });
     this.scene.restart(data);
   }
 
@@ -142,6 +144,7 @@ export class OptionsScene extends Phaser.Scene {
     // labels can be long in some languages: each option takes two lines (label, then controls)
     const wrap = Math.min(this.scale.width - px(32), px(420));
     this.buttons = {};
+    this.scrollPending = false;
     this.menuButtons = {};
     this.langMenu = [];
     this.trigram = null;
@@ -530,29 +533,36 @@ export class OptionsScene extends Phaser.Scene {
           .catch((e) => showNotice(t(connectFailureMessage(e)), '#ff8080'))
           .finally(() => this.rebuild());
       const items: [id: string, label: string, fn: () => void][] = [];
-      if (!connected) items.push(['cloudConnect', t('cloudConnect'), connect]);
+      // Google refused the access: connecting again is a reconnection, as on the menu
+      if (!connected)
+        items.push([
+          'cloudConnect',
+          t(shown === 'lost' ? 'cloudReconnect' : 'cloudConnect'),
+          connect,
+        ]);
       else {
         // the access could not be renewed silently: this button reconnects (Google's popup)
         if (shown === 'click')
-          items.push(['cloudConnect', t('cloudConnect'), () => void c.reconnect()]);
+          items.push(['cloudConnect', t('cloudReconnect'), () => void c.reconnect()]);
         items.push(
           [
             'cloudDisconnect',
             t('cloudDisconnect'),
-            () => void c.disconnect().then(() => this.rebuild()),
+            () => void c.leave().then(() => this.rebuild()),
           ],
           [
             'cloudDelete',
             t('cloudDelete'),
-            () => {
-              if (this.confirmed('cloudDelete', del!, t('cloudDelete')))
-                void c.deleteRemote().then(() => this.rebuild());
-            },
+            () =>
+              void confirmCloudDelete().then(async (ok) => {
+                if (!ok) return;
+                await c.deleteRemote();
+                this.rebuild();
+              }),
           ],
         );
       }
       lastRow = row(items, [14, 13, 12]);
-      const del = connected ? lastRow.at(-1) : undefined;
       // the status in place as it changes; the buttons drawn again when they change
       this.events.once(
         'shutdown',
@@ -582,8 +592,15 @@ export class OptionsScene extends Phaser.Scene {
           // choice is made once they are confirmed, a cancel keeps the current one
           if (choice === 'initials') return this.openTrigram();
           if (rankingNow === choice) return;
-          // leaving deletes the player's entries on the server: a first press asks
-          if (choice === 'off' && !this.confirmed(id, radios[i]!, text)) return;
+          // leaving deletes the player's entries on the server: a first press asks, and says so
+          // while it asks
+          if (choice === 'off') {
+            let hide = () => {};
+            if (!this.confirmed(id, radios[i]!, text, () => hide())) {
+              hide = showNotice(t('rankingOffConfirm'), '#ff8080');
+              return;
+            }
+          }
           change(() => chooseRanking(app.data, choice, undefined, Date.now()));
         };
         return [id, text, pick];
@@ -613,7 +630,15 @@ export class OptionsScene extends Phaser.Scene {
         () => change(() => setStatsEnabled(app.data.stats?.id === null)),
       ],
     ]);
-    this.contentH = Math.max(...lastRow.map((b) => b.getBounds().bottom)) + px(24);
+    // what they are for, under the switch (as on the welcome screen)
+    const statsHelp = this.add
+      .text(cx, lastRow[0]!.getBounds().bottom + px(4), t('statsHelp'), {
+        ...textStyle(13, COLORS.dim),
+        align: 'center',
+        wordWrap: { width: wrap },
+      })
+      .setOrigin(0.5, 0);
+    this.contentH = statsHelp.getBounds().bottom + px(24);
 
     // the band at the top, fixed: back to the menu (last in the keyboard's order), its left side
     // lined up with the content's column, and the screen's name
@@ -633,7 +658,15 @@ export class OptionsScene extends Phaser.Scene {
     const onResize = () => this.rebuild();
     this.scale.on('resize', onResize);
     this.events.once('shutdown', () => this.scale.off('resize', onResize));
-    setDebug({ scene: 'Options', lang: getLang(), langMenuOpen: false, settings: { ...s } });
+    setDebug({ lang: getLang(), langMenuOpen: false, settings: { ...s } });
+    // Phaser hit-tests the new buttons only once its next pre-update has taken them in: the tests
+    // learn that the screen is here once it has been drawn (a rebuild cleared the name meanwhile,
+    // so a press cannot land on the screen being replaced, whose question would go with it)
+    this.events.once(Phaser.Scenes.Events.PRE_UPDATE, () =>
+      this.events.once(Phaser.Scenes.Events.RENDER, () => {
+        if (this.sys.isActive()) setDebug({ scene: 'Options' });
+      }),
+    );
   }
 
   /** After an update's reload: where the options were scrolled to (pwa.ts). */
@@ -678,6 +711,16 @@ export class OptionsScene extends Phaser.Scene {
         .fillRoundedRect(x, top + thumb.top * k, w, thumb.length * k, w / 2);
     }
     this.publishButtons();
+    // the camera's scroll reaches Phaser's hit-testing when it is drawn: until then a click
+    // lands where the controls were, and the tests wait for this
+    if (!this.scrollPending) {
+      this.scrollPending = true;
+      setDebug({ scrollDrawn: false });
+      this.events.once(Phaser.Scenes.Events.RENDER, () => {
+        this.scrollPending = false;
+        setDebug({ scrollDrawn: true });
+      });
+    }
   }
 
   private listenScroll(): void {
@@ -803,9 +846,17 @@ export class OptionsScene extends Phaser.Scene {
     setDebug({ exported: a.download });
   }
 
-  /** Import, Erase, leaving the ranking: a first press asks ("Sure?", twoPress.ts), true on the second one. */
-  private confirmed(id: string, button: Phaser.GameObjects.Text, label: string): boolean {
-    return this.confirm.arm(id, button, label);
+  /**
+   * Import, Erase, leaving the ranking: a first press asks ("Sure?", twoPress.ts), true on the
+   * second one; `onEnd` once it stops asking.
+   */
+  private confirmed(
+    id: string,
+    button: Phaser.GameObjects.Text,
+    label: string,
+    onEnd?: () => void,
+  ): boolean {
+    return this.confirm.arm(id, button, label, onEnd);
   }
 
   /**
@@ -818,7 +869,7 @@ export class OptionsScene extends Phaser.Scene {
     if (!c || c.status === 'off') return act(false);
     void confirmCloudOverwrite().then(async (choice) => {
       if (choice === 'cancel') return;
-      if (choice === 'disconnect') await c.disconnect();
+      if (choice === 'disconnect') await c.leave();
       act(choice === 'continue');
       this.rebuild();
     });
@@ -896,6 +947,8 @@ export class OptionsScene extends Phaser.Scene {
     app.data.achievements = {};
     app.data.replays = {};
     app.data.replayDeletions = {};
+    // the play counters go with the progress (the new id starts from nothing)
+    delete app.data.play;
     renewOnErase(app.data, Date.now());
     app.persist();
     showNotice(t('progressReset'));

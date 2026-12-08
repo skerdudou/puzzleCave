@@ -6,6 +6,7 @@ import { replayText } from './replayText';
 
 const CONFLICT_PAGE = 'cloud-conflicts';
 const OVERWRITE_PAGE = 'cloud-overwrite';
+const DELETE_PAGE = 'cloud-delete';
 
 /** A level's name for the player, its id when the game no longer has it. */
 function nameOf(id: string): string {
@@ -67,6 +68,25 @@ export function confirmCloudOverwrite(): Promise<'continue' | 'disconnect' | 'ca
         { label: t('cloudContinue'), press: () => close('continue') },
         { label: t('cloudDisconnectFirst'), press: () => close('disconnect') },
         { label: t('cloudCancel'), press: () => close('cancel') },
+      ],
+    });
+  });
+}
+
+/** Options › Delete my Drive save: every device disconnected, the progress kept on each. */
+export function confirmCloudDelete(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const close = (ok: boolean) => {
+      hideChoicePage(DELETE_PAGE);
+      resolve(ok);
+    };
+    showChoicePage({
+      id: DELETE_PAGE,
+      title: t('cloudDelete'),
+      text: t('cloudDeleteConfirm'),
+      buttons: [
+        { label: t('cloudContinue'), press: () => close(true) },
+        { label: t('cloudCancel'), press: () => close(false) },
       ],
     });
   });

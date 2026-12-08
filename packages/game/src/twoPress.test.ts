@@ -146,3 +146,29 @@ test('the button keeps its size while it asks, and its padding once put back', (
   press.reset();
   expect(s.width).toBe(sw);
 });
+
+test('onEnd: called once when the button stops asking, whatever ends it', () => {
+  vi.useFakeTimers();
+  try {
+    const press = new TwoPress('rest');
+    const a = fakeButton('Leave');
+    const b = fakeButton('Save');
+    const ends: string[] = [];
+    const end = (why: string) => () => ends.push(why);
+    // the second press
+    press.arm('a', asText(a), 'Leave', end('second'));
+    expect(ends).toEqual([]);
+    press.arm('a', asText(a), 'Leave');
+    // another button asking
+    press.arm('a', asText(a), 'Leave', end('other'));
+    press.arm('b', asText(b), 'Save');
+    press.reset();
+    // the expiry, then a reset that finds nothing asking
+    press.arm('a', asText(a), 'Leave', end('expiry'));
+    vi.advanceTimersByTime(CONFIRM_MS);
+    press.reset();
+    expect(ends).toEqual(['second', 'other', 'expiry']);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { parseSolution } from '@puzzlecave/core';
 import { defaultSave, exportCloud, importSave } from '../src/save';
+import { deletionMark, isDeletionMark } from '../src/cloud/cloudSync';
 import { standIns, type Drive } from './cloudStandIns';
 import { clickScrolled } from './options';
 import { storedSave } from './storedSave';
@@ -68,7 +69,7 @@ test("title screen: the Drive's access left unticked at Google says to tick it",
   await connectFromMenu(page);
   await expect
     .poll(async () => (await debug(page)).notice)
-    .toBe("Tick the Google Drive access in Google's window");
+    .toBe("Allow the Google Drive access in Google's window");
   expect((await debug(page)).cloudStatus).toBe('off');
   expect((await debug(page)).cloudMenu).toBe('menuCloudConnect');
   expect(drive.text).toBeNull();
@@ -181,6 +182,110 @@ test('Options shows the account email and Disconnect', async ({ page }) => {
   await clickScrolled(page, 'cloudDisconnect');
   await expect.poll(async () => (await debug(page)).cloudStatus).toBe('off');
   await expect.poll(async () => (await debug(page)).buttons?.cloudConnect).toBeTruthy();
+});
+
+test('Delete my Drive save: a confirm page, then the deletion mark, the grant revoked, a new stats id', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const drive: Drive = { text: null };
+  await standIns(page, drive);
+  await toMenu(page);
+  await connectFromMenu(page);
+  await expect.poll(async () => (await debug(page)).cloudStatus).toBe('synced');
+  const shared = (await storedSave(page))!.stats!.id;
+  await toOptions(page);
+  // Cancel: nothing happens
+  await clickScrolled(page, 'cloudDelete');
+  const confirm = page.locator('#cloud-delete');
+  await expect(confirm).toContainText('disconnects all your devices');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toBeHidden();
+  expect((await debug(page)).cloudStatus).toBe('synced');
+  expect(drive.revoked).toBeUndefined();
+  // Continue: the page fits the small screen, its buttons in view
+  await clickScrolled(page, 'cloudDelete');
+  const go = confirm.getByRole('button', { name: 'Continue' });
+  const box = (await go.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(568);
+  expect(box.x + box.width).toBeLessThanOrEqual(320);
+  await go.click();
+  await expect.poll(async () => (await debug(page)).cloudStatus).toBe('off');
+  expect(isDeletionMark(drive.text!)).toBe(true);
+  expect(drive.revoked).toEqual(['rt']);
+  const local = (await storedSave(page))!;
+  // a lone device: its new id is not split (it sends its whole progress)
+  expect(local.stats!.split).toBeUndefined();
+  expect(local.stats!.changed).toBeGreaterThan(0);
+  expect(local.stats!.id).not.toBe(shared);
+  // the player saw the confirm page: no notice
+  expect((await debug(page)).notice).toBeUndefined();
+  await expect.poll(async () => (await debug(page)).buttons?.cloudConnect).toBeTruthy();
+});
+
+test('a device that syncs over the deletion mark leaves without writing, with a notice', async ({
+  page,
+}) => {
+  const drive: Drive = { text: null };
+  await standIns(page, drive);
+  await toMenu(page);
+  await connectFromMenu(page);
+  await expect.poll(async () => (await debug(page)).cloudStatus).toBe('synced');
+  // deleted from another device
+  const mark = deletionMark(Date.now());
+  drive.text = mark;
+  await page.reload();
+  await expect.poll(async () => (await debug(page)).cloudStatus).toBe('off');
+  expect(drive.text).toBe(mark);
+  expect((await debug(page)).notice).toBe(
+    'Google Drive disconnected: the Drive save was deleted or the access removed',
+  );
+  // a new id of its own; a lone device: not split
+  const left = (await storedSave(page))!.stats!;
+  expect(left.changed).toBeGreaterThan(0);
+  expect(left.split).toBeUndefined();
+  // a later connection is a deliberate one: it writes this device's save again
+  await expect.poll(async () => (await debug(page)).cloudMenu).toBe('menuCloudConnect');
+  await connectFromMenu(page);
+  await expect.poll(async () => (await debug(page)).cloudStatus).toBe('synced');
+  expect(drive.text).not.toBe(mark);
+  expect(() => driveSave(drive)).not.toThrow();
+});
+
+test("Disconnect with a second device in the Drive's save marks this one gone and splits it off", async ({
+  page,
+}) => {
+  const other = 'OOOOOOOOOOOOOOOOOOOOOO';
+  const shared = 'SSSSSSSSSSSSSSSSSSSSSS';
+  const drive: Drive = {
+    text: exportCloud({
+      ...defaultSave(),
+      stats: { id: shared, since: 1, changed: 1 },
+      play: {
+        devices: { [other]: { launches: 3, playMs: 0, attempts: {}, changed: Date.now() } },
+        gone: {},
+        firstWin: {},
+      },
+    }),
+  };
+  await standIns(page, drive);
+  await toMenu(page);
+  await connectFromMenu(page);
+  await expect.poll(async () => (await debug(page)).cloudStatus).toBe('synced');
+  await expect.poll(async () => (await storedSave(page))!.stats?.id).toBe(shared);
+  const device = Object.keys((await storedSave(page))!.play!.devices).find((d) => d !== other)!;
+  expect(device).toBeTruthy();
+  await toOptions(page);
+  await clickScrolled(page, 'cloudDisconnect');
+  await expect.poll(async () => (await debug(page)).cloudStatus).toBe('off');
+  const left = driveSave(drive).play!;
+  expect(left.gone[device]).toBeGreaterThan(0);
+  expect(Object.keys(left.devices)).toEqual([other]);
+  // this device: a temporary id of its own, its own compartment only
+  const local = (await storedSave(page))!;
+  expect(local.stats).toMatchObject({ changed: -1, split: true });
+  expect(local.stats!.id).not.toBe(shared);
+  expect(Object.keys(local.play!.devices)).toEqual([device]);
 });
 
 test('access revoked at Google: Reconnect on the title screen, only Connect in Options', async ({

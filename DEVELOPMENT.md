@@ -176,7 +176,7 @@ The player's save can follow them on their Google Drive, in its hidden `appDataF
 
 - **The Google OAuth client** (Google Cloud project `puzzleCave` › Google Auth Platform): a "Web
   application" client whose authorised JavaScript origins are `https://skerdudou.github.io` and
-  `http://localhost:5199`; scopes `openid email …/auth/drive.appdata` (Data access). Branding:
+  `http://localhost:5199`; the one scope `…/auth/drive.appdata` (Data access; the account's address is read from Drive's `about`). Branding:
   home page `https://skerdudou.github.io/puzzleCave/`, privacy policy
   `https://skerdudou.github.io/puzzleCave/privacy.html` (`packages/game/public/privacy.html`), the
   authorised domain `skerdudou.github.io` verified in Google Search Console. In testing mode
@@ -199,12 +199,50 @@ publish a release: `.github/scripts/build-site.sh` builds the release without th
 fails if the release bundles the Worker's URL anyway). The dev server and the e2e tests run
 without them (the e2e tests turn the cloud on with stand-ins, `e2e/cloud.spec.ts`).
 
-The game never revokes the player's Google grant: Disconnect (and a connection refused for want
-of the Drive's access) forgets this device's tokens only. A revoke ends the grant for the whole
-Google account: every other connected device loses its Drive access, and the next connection
-shows Google's full consent page again, the Drive's access unticked. The player removes the access
-for all devices from their Google account (`https://myaccount.google.com/permissions`), as the
-privacy page says.
+Options › Disconnect (`CloudSync.leave`) forgets this device's tokens only, as does a connection
+refused for want of the Drive's access: the grant is revoked by nothing but Options › Delete my
+Drive save. Disconnect first reads the Drive's save and merges it (kept locally, as a sync would:
+the local save may predate another device's first sync). When the merged save is shared with
+another device (a compartment in `play` not marked gone and changed within the last 60 days,
+`hasOtherDevices`), it makes the leaving write: this device marked gone in `play` (its compartment
+removed), written to the Drive. Only if that write succeeds does the device split off
+(`splitStatsOff`): a new temporary stats id (`changed: -1`, `split: true`) and its own compartment
+only, dated after the mark; the shared id is not forgotten on the server (the other devices still
+send for it). Offline or on any error the tokens are forgotten anyway and the device keeps the
+shared id (no split); it then sends no statistics while its save still holds another live device
+(`CloudState` 'off' in `src/stats/index.ts`): its counts wait in its compartment until it
+reconnects and merges, or until the other device becomes an orphan. A Drive file that is the
+deletion mark leaves all instead (`onLeftAll('deleted')`, below). A later reconnection merges
+back: the shared id wins, the compartment returns, and the temporary id is forgotten on the server
+through the usual id change. The Welcome's undone connection and a refused conflict page
+disconnect without a split (the device's id was never shared).
+
+A revoke ends the grant for the whole Google account: every other connected device loses its
+Drive access, and the next connection shows Google's full consent page again, the Drive's access
+unticked. Only Options › Delete my Drive save does it (`CloudSync.deleteRemote`, after a confirm
+page): it writes a deletion mark over the Drive file (`deletionMark`: `{"version": 1000,
+"deleted": <ms>}` in the save's export framing, so that an older game reads it as a newer
+version, 'updateNeeded', and writes nothing; `isDeletionMark` checks it before any migration), then
+revokes the grant (`GoogleAuth.revoke`, best effort, the tokens forgotten), so that every device
+leaves, none writing its save back:
+
+- a device that syncs while its access token still lasts (up to an hour) reads the mark and
+  leaves without writing (its tokens forgotten);
+- a device whose renewal Google then refuses (`invalid_grant`: the grant revoked, or the player
+  removed it from their account) leaves the same way, once;
+- a later connection is a deliberate one (the grant is gone): its first sync takes the mark as
+  no file and writes this device's save.
+
+Leaving (`onLeftAll`, `leaveStatsAll`) keeps the progress; the device becomes a separate stats
+player: a new id for good (`changed`: now; `split: true` only if the save was shared with another
+device, else the new id sends the whole progress), its own compartment only. Only the device that
+deleted the Drive save has the old id forgotten on the server; the others only drop its
+acknowledgement (a lost access may be this device's alone, e.g. removed from the Google account,
+and the other devices would not send their unchanged levels again). A device that left through
+the mark or a lost access shows the notice `cloudLeftAll` once; the one that deleted it does not
+(it saw the confirm page). If the mark cannot be written (offline), nothing is revoked and the
+device stays connected. Disconnect and Delete each run once: a second tap meanwhile gets the same
+promise.
 
 The OAuth consent screen's home page is `packages/game/public/about.html` (a presentation page,
 left out of the PWA's precache), its privacy policy `packages/game/public/privacy.html`; both are
@@ -266,7 +304,9 @@ Players and sending (since v1.1.2, design `docs/superpowers/specs/2026-12-07-ran
   anonymously (`???`), or not at all. A participant has a random **ranking id** in the save (22
   characters, separate from the statistics id and never sent with it); runs that enter a top 10
   are sent **automatically** with it. The Worker keeps only its SHA-256 (column `entries.owner`,
-  never published).
+  never published). Two saves merged keep the choice changed last, except on a **first
+  connection** to a Drive save that was welcomed: its choice wins, the one made on the other
+  devices (since v1.1.3; `cloud/merge.ts` `withIdentity`).
 - **One place per player and level**: a worse or equal run answers `not-better`; a better one
   replaces the player's entry. `POST /rename {id, by}` renames all of a player's entries,
   `POST /forget-ranking {id}` deletes them (leaving the ranking), `POST /adopt-ranking {from, to}`
@@ -287,6 +327,11 @@ Players and sending (since v1.1.2, design `docs/superpowers/specs/2026-12-07-ran
 - Migration `0003_owner.sql` **empties `entries`** (the switch to owned entries, agreed on
   2026-12-07). Apply it remotely, then deploy at once (a v1.1.1 Worker would insert rows without an
   owner).
+- Migration `0004_stats_totals.sql` (v1.1.3) **empties `players`, `player_levels` and
+  `stats_cache`**, drops `stats_devices` and adds `players.stamp` (the statistics now arrive as
+  stamped totals, see "Play statistics"). Apply it remotely, then deploy the Worker at once. v1.1.2
+  games then get 400 for their per-device delta batches (`device`, `seq`) and drop them; v1.1.3
+  games send stamped totals.
 
 One-time setup, from `packages/records`:
 
@@ -362,11 +407,21 @@ Cleaning the ranking by hand (a test entry, an unwanted one): list the ids, then
 
 The same Worker (`packages/records`) receives anonymous play statistics: per level, whether it was
 completed, the best scores and medals, the number of attempts and the attempt of the first win; per
-player, the launches and the play time. Nothing else (no initials, no solutions). The game sends a
-batch (`POST /stats`, text/plain JSON) at launch and when the page is hidden (at most every
-15 minutes); the Options screen has the switch, and switching off has the Worker delete the player's
-rows. The POST routes (`/stats`, `/stats/forget`) take the allowed origins only; `GET /stats` (the aggregates) needs the key. What is sent, how it is counted
-and the privacy rules: `docs/superpowers/specs/2026-12-06-analytics-design.md`. The e2e builds send
+player, the launches and the play time. Nothing else (no initials, no solutions). The counters live
+in the save (`play`, save version 5, `src/stats/play.ts`): one compartment per device, keyed by the
+device id kept in the `puzzlecave.stats.v1` storage key, so the Drive merge keeps every device's
+counts; nothing is counted while the player opted out. The game sends the save's totals with a
+freshness stamp (`POST /stats`, text/plain JSON; the levels that changed since the last acknowledged
+send) at launch and when the page is hidden (at most every 15 minutes), and nothing while connected
+to Drive but not in sync, nor while disconnected from Drive with a save another device still shares
+(a Disconnect that could not split this device off: its counts wait in its compartment until it
+reconnects); the Worker replaces its values unless its stamp is newer. A body of per-device batches
+(`device`, `seq`: a v1.1.2 game) is refused with 400. The Options
+screen has the switch, and switching off has the Worker delete the player's rows. The POST routes
+(`/stats`, `/stats/forget`) take the allowed origins only; `GET /stats` (the aggregates) needs the
+key. What is sent, how it is counted and the privacy rules:
+`docs/superpowers/specs/2026-12-06-analytics-design.md`, with the counters in the save per
+`docs/superpowers/specs/2026-12-08-stats-in-save-design.md`. The e2e builds send
 nothing unless the page sets the storage flag `puzzlecave.e2e.stats` to `1`
 (`e2e/stats.spec.ts` mocks `http://records.test/stats`).
 
@@ -386,14 +441,17 @@ Going live: the remote migration **before** the deploy, from `packages/records`:
     npm run deploy
 
 (`0002_stats.sql` creates `players`, `player_levels`, `stats_devices`, `stats_budget` and
-`stats_cache`; the deploy
-also registers the cron.) Deploying first would make the new routes fail on missing tables.
+`stats_cache`; `0004_stats_totals.sql`, for v1.1.3, empties `players`, `player_levels` and
+`stats_cache`, drops `stats_devices` and adds `players.stamp`; the deploy also registers the cron.)
+Deploying first would make the routes fail on missing tables or columns. Deploy right after 0004:
+from then on v1.1.2 games get 400 for their delta batches and drop them, and v1.1.3 games send
+stamped totals.
 
 - **Cron**: `17 3 * * *` (daily, UTC) deletes the players unseen for 760 days and the old budget
   days.
 - **Budget**: the statistics may write at most 60,000 D1 rows a day (`STATS_DAILY_ROWS`), the rest
-  of the free quota being left to the rankings. Past it the Worker answers busy and the games keep
-  their batches and send them again later; nothing is lost.
+  of the free quota being left to the rankings. Past it the Worker answers busy and the games send
+  their totals again later; nothing is lost.
 - **Aggregates cache**: `GET /stats` keeps its result 10 minutes in the D1 row `stats_cache`
   (the Cache API does nothing on `*.workers.dev`), so a page load scans the tables at most once
   per 10 minutes; each refresh writes that row and counts it in the budget.
@@ -403,7 +461,6 @@ also registers the cron.) Deploying first would make the new routes fail on miss
   `packages/records`:
 
       npx wrangler d1 execute puzzlecave-records --remote --command "DELETE FROM player_levels WHERE player = 'ID'"
-      npx wrangler d1 execute puzzlecave-records --remote --command "DELETE FROM stats_devices WHERE player = 'ID'"
       npx wrangler d1 execute puzzlecave-records --remote --command "DELETE FROM players WHERE id = 'ID'"
 
 ## Creating levels with Tiled

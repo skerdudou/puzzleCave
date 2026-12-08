@@ -29,8 +29,8 @@ function fakeGis() {
   return { gis, seen };
 }
 
-/** A fake network: the Worker and userinfo. `refresh` answers the Worker's /refresh. */
-const GRANTED = 'openid email https://www.googleapis.com/auth/drive.appdata';
+/** A fake network: the Worker and Drive's about. `refresh` answers the Worker's /refresh. */
+const GRANTED = 'https://www.googleapis.com/auth/drive.appdata';
 function fakeNet(
   refresh: () => Response = () => Response.json({ access_token: 'at2', expires_in: 3599 }),
   exchange: Record<string, unknown> = {
@@ -41,9 +41,16 @@ function fakeNet(
   },
 ) {
   const calls: string[] = [];
+  /** the revoke requests' methods (the token is in the URL, in calls) */
+  const revokes: string[] = [];
   const fetchFn = async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = String(input);
     calls.push(url);
+    if (url.startsWith('https://oauth2.googleapis.com/revoke?')) {
+      revokes.push(init.method ?? 'GET');
+      if (revokeOffline) throw new TypeError('offline');
+      return new Response('{}');
+    }
     if (url === `${WORKER}/exchange`) {
       expect(JSON.parse(String(init.body))).toEqual({ code: 'c0de' });
       return Response.json(exchange);
@@ -52,11 +59,17 @@ function fakeNet(
       expect(JSON.parse(String(init.body))).toEqual({ refresh_token: 'rt' });
       return refresh();
     }
-    if (url.startsWith('https://www.googleapis.com/oauth2/v3/userinfo'))
-      return Response.json({ email: 'me@example.com' });
+    if (url.startsWith('https://www.googleapis.com/drive/v3/about'))
+      return Response.json({ user: { emailAddress: 'me@example.com' } });
     throw new Error(`unexpected ${url}`);
   };
-  return { calls, fetchFn: fetchFn as typeof fetch };
+  let revokeOffline = false;
+  return {
+    calls,
+    revokes,
+    fetchFn: fetchFn as typeof fetch,
+    offlineRevoke: () => void (revokeOffline = true),
+  };
 }
 
 function make(net = fakeNet(), storage = mem(), gis = fakeGis()) {
@@ -79,12 +92,41 @@ test('connect stores the tokens and the email', async () => {
   await auth.connect();
   expect(auth.connected).toBe(true);
   expect(auth.email).toBe('me@example.com');
-  expect(gis.seen[0]!.scope).toBe('openid email https://www.googleapis.com/auth/drive.appdata');
+  expect(gis.seen[0]!.scope).toBe('https://www.googleapis.com/auth/drive.appdata');
   expect(JSON.parse(storage.data.cloud!)).toMatchObject({
     refreshToken: 'rt',
     email: 'me@example.com',
   });
   expect(await auth.token()).toBe('at1');
+});
+
+test('the code client asks the Drive scope only', async () => {
+  const { auth, gis } = make();
+  await auth.connect();
+  expect(gis.seen[0]!.scope).toBe('https://www.googleapis.com/auth/drive.appdata');
+});
+
+test("the account address comes from Drive's about", async () => {
+  const net = fakeNet();
+  const { auth } = make(net);
+  await auth.connect();
+  expect(auth.email).toBe('me@example.com');
+  expect(net.calls).toContain(
+    'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',
+  );
+});
+
+test('an about failure leaves the address empty and still connects', async () => {
+  const net = fakeNet();
+  const base = net.fetchFn;
+  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).includes('/drive/v3/about')) throw new Error('boom');
+    return base(input, init);
+  }) as typeof fetch;
+  const { auth } = make({ ...net, fetchFn });
+  await auth.connect();
+  expect(auth.connected).toBe(true);
+  expect(auth.email).toBeNull();
 });
 
 test('token reuses a token with more than 60 s left', async () => {
@@ -210,6 +252,28 @@ test('disconnect forgets this device only, without a revoke', async () => {
   expect(net.calls.length).toBe(calls);
   expect(storage.data.cloud).toBe('');
   await expect(auth.token()).rejects.toBeInstanceOf(NeedsClick);
+});
+
+test('revoke posts the refresh token and forgets', async () => {
+  const { auth, net, storage } = make();
+  await auth.connect();
+  await auth.revoke();
+  expect(net.calls.at(-1)).toBe('https://oauth2.googleapis.com/revoke?token=rt');
+  expect(net.revokes).toEqual(['POST']);
+  expect(auth.connected).toBe(false);
+  expect(auth.accessLost).toBe(false);
+  expect(auth.email).toBeNull();
+  expect(storage.data.cloud).toBe('');
+});
+
+test('revoke offline still forgets the tokens', async () => {
+  const { auth, net, storage } = make();
+  await auth.connect();
+  net.offlineRevoke();
+  await auth.revoke();
+  expect(net.revokes).toHaveLength(1);
+  expect(auth.connected).toBe(false);
+  expect(storage.data.cloud).toBe('');
 });
 
 test('connected survives a new instance on the same storage', async () => {

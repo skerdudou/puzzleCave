@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { type Dir, parseSolution } from '@puzzlecave/core';
 import { loadPack } from '@puzzlecave/tiled';
+import { clickScrolled } from './options';
 import { goToLevel } from './select';
 import { encodedSave } from './storedSave';
 
@@ -214,6 +215,10 @@ for (const { width, height, touch, langs } of VIEWS) {
         await check('options top');
         await page.keyboard.press('End');
         await check('options bottom');
+        // leaving the ranking asks first ("Sure?" in the button's place): the screen still fits
+        await clickScrolled(page, 'rankOff');
+        await expect.poll(() => field(page, 'armed')).toBe('rankOff');
+        await check('options leaving the ranking');
         await page.keyboard.press('Escape');
         await sceneIs(page, 'Menu');
 

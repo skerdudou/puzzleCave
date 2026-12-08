@@ -1,8 +1,8 @@
 // The statistics routes (design: docs/superpowers/specs/2026-12-06-analytics-design.md): POST
-// /stats takes a player's batch, POST /stats/forget deletes a player, GET /stats gives the
+// /stats takes a player's totals, POST /stats/forget deletes a player, GET /stats gives the
 // aggregates to the owner's page.
 import { chapters, levels } from './levelsData';
-import { ID_RE, parseBatch } from './statsBatch';
+import { ID_RE, parseTotals } from './statsBatch';
 import { STATS_DAILY_ROWS, type StatsAggregates, type StatsStore } from './statsStore';
 
 /** The largest body of POST /stats (a full send of every level of a large save is below). */
@@ -24,13 +24,13 @@ async function readJson(request: Request): Promise<{ input: unknown } | undefine
 export type StatsAnswer =
   { ok: true } | { ok: false; reason: 'bad-request' } | { ok: false; reason: 'busy' };
 
-/** POST /stats: a duplicate batch (a resend) is answered ok too. */
+/** POST /stats: a stale send (older stamp than the stored) is answered ok too, so no retry. */
 export async function postStats(request: Request, store: StatsStore): Promise<StatsAnswer> {
   const body = await readJson(request);
   if (!body) return { ok: false, reason: 'bad-request' };
-  const batch = parseBatch(body.input, (id) => Object.hasOwn(levels, id));
-  if (!batch) return { ok: false, reason: 'bad-request' };
-  const result = await store.apply(batch, Date.now(), STATS_DAILY_ROWS);
+  const totals = parseTotals(body.input, (id) => Object.hasOwn(levels, id));
+  if (!totals) return { ok: false, reason: 'bad-request' };
+  const result = await store.apply(totals, Date.now(), STATS_DAILY_ROWS);
   return result === 'busy' ? { ok: false, reason: 'busy' } : { ok: true };
 }
 
