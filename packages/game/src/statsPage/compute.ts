@@ -24,6 +24,145 @@ export interface StatsAggregates {
     }
   >;
   chapters: { first: string; any: number; all: number }[];
+  // the three below can be missing: a result cached by an older Worker (up to 10 minutes)
+  /** over the players active in 30 days: 7 counts, in the order of LAUNCH_BUCKETS */
+  launchesHist?: number[];
+  /** over the players active in 30 days: 7 counts, in the order of PLAY_BUCKETS */
+  playHist?: number[];
+  /** setting key → value (as a string) → players active in 30 days; includes 'platform' */
+  settings?: Record<string, Record<string, number>>;
+}
+
+/** The buckets of launchesHist (an edge belongs to the bucket it opens). */
+export const LAUNCH_BUCKETS = ['1', '2', '3–5', '6–10', '11–20', '21–50', '51+'] as const;
+/** The buckets of playHist. */
+export const PLAY_BUCKETS = [
+  '< 5 min',
+  '5–15 min',
+  '15–30 min',
+  '30 min–1 h',
+  '1–2 h',
+  '2–5 h',
+  '5 h+',
+] as const;
+
+/** A value of a setting and its share of the players who sent that setting. */
+export interface Share {
+  value: string;
+  label: string;
+  count: number;
+  share: number;
+}
+
+/**
+ * The shares of a setting's values over the players counted for it (those who sent it), the
+ * largest first; null when nobody did.
+ */
+export function settingShares(
+  counts: Record<string, number> | undefined,
+  label: (value: string) => string = (v) => v,
+): Share[] | null {
+  if (!counts) return null;
+  const entries = Object.entries(counts).filter(([, c]) => c > 0);
+  const n = entries.reduce((s, [, c]) => s + c, 0);
+  if (n === 0) return null;
+  return entries
+    .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0))
+    .map(([value, count]) => ({ value, label: label(value), count, share: count / n }));
+}
+
+/** A setting the page shows: its key in GET /stats, its French name, its values' names. */
+export interface SettingDef {
+  key: string;
+  name: string;
+  label?: (value: string) => string;
+}
+
+const named =
+  (names: Record<string, string>) =>
+  (v: string): string =>
+    names[v] ?? v;
+const yesNo = named({ true: 'oui', false: 'non' });
+const percent = (v: string) => `${v} %`;
+
+/** The settings of the page's compact block (the ranking: its choice only, never initials). */
+export const SUMMARY_SETTINGS: readonly SettingDef[] = [
+  {
+    key: 'lang',
+    name: 'Langue',
+    label: named({ en: 'anglais', fr: 'français', de: 'allemand', es: 'espagnol', it: 'italien' }),
+  },
+  { key: 'repeatRate', name: 'Répétition', label: (v) => `${v} coups/s` },
+  { key: 'cloud', name: 'Drive', label: named({ true: 'connecté', false: 'non connecté' }) },
+  {
+    key: 'ranking',
+    name: 'Classement',
+    label: named({
+      initials: 'initiales',
+      anonymous: 'anonyme',
+      off: 'ne participe pas',
+      none: 'sans réponse',
+    }),
+  },
+];
+
+/** Every other setting and the platform, for the details dialog. */
+export const DETAIL_SETTINGS: readonly SettingDef[] = [
+  { key: 'music', name: 'Musique', label: yesNo },
+  { key: 'musicVolume', name: 'Volume musique', label: percent },
+  { key: 'sfx', name: 'Bruitages', label: yesNo },
+  { key: 'sfxVolume', name: 'Volume bruitages', label: percent },
+  { key: 'vibration', name: 'Vibrations', label: yesNo },
+  {
+    key: 'touchControl',
+    name: 'Contrôle tactile',
+    label: named({ drag: 'glisser', tap: 'zones de toucher' }),
+  },
+  { key: 'dragMode', name: 'Glissé', label: named({ dynamic: 'dynamique', fixed: 'fixe' }) },
+  { key: 'dragStep', name: 'Glissé fixe', label: (v) => `${v} px/coup` },
+  { key: 'torchlight', name: 'Lueur', label: yesNo },
+  { key: 'dust', name: 'Poussière', label: yesNo },
+  { key: 'vignette', name: 'Vignettage', label: yesNo },
+  { key: 'smoothing', name: 'Lissage', label: yesNo },
+  { key: 'floatingBlocks', name: 'Tonneaux à flot', label: yesNo },
+  { key: 'platform', name: 'Plateforme' },
+];
+
+/** A setting's row: its name and its values' shares. */
+export interface SettingRow {
+  key: string;
+  name: string;
+  /** The players counted for it: those who sent it. */
+  base: number;
+  shares: Share[];
+}
+
+const sum = (counts: Record<string, number> | undefined): number =>
+  Object.values(counts ?? {}).reduce((s, c) => s + (c > 0 ? c : 0), 0);
+
+/**
+ * The players the settings note counts: those who sent their ranking choice, or else their
+ * language; 0 when neither.
+ */
+export function settingsBase(settings: StatsAggregates['settings']): number {
+  return sum(settings?.ranking) || sum(settings?.lang);
+}
+
+/**
+ * The rows of the settings `defs` that have counts, in their order; null when the aggregates have
+ * no settings at all (an older Worker).
+ */
+export function settingRows(
+  settings: StatsAggregates['settings'],
+  defs: readonly SettingDef[],
+): SettingRow[] | null {
+  if (!settings) return null;
+  const rows: SettingRow[] = [];
+  for (const d of defs) {
+    const shares = settingShares(settings[d.key], d.label);
+    if (shares) rows.push({ key: d.key, name: d.name, base: sum(settings[d.key]), shares });
+  }
+  return rows;
 }
 
 export interface LevelRow {

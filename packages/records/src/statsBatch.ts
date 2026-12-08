@@ -18,6 +18,27 @@ export interface LevelTotals {
   firstWin?: number;
 }
 
+/** The game's settings worth counting; every key is optional, a bad one is dropped on parsing. */
+export interface StatsSettings {
+  lang?: string;
+  repeatRate?: number;
+  cloud?: boolean;
+  ranking?: 'initials' | 'anonymous' | 'off' | 'none';
+  music?: boolean;
+  musicVolume?: number;
+  sfx?: boolean;
+  sfxVolume?: number;
+  vibration?: boolean;
+  touchControl?: string;
+  dragMode?: string;
+  dragStep?: number;
+  torchlight?: boolean;
+  dust?: boolean;
+  vignette?: boolean;
+  smoothing?: boolean;
+  floatingBlocks?: boolean;
+}
+
 /** The totals of a stats id: they replace the stored ones, unless the stored stamp is newer. */
 export interface Totals {
   id: string;
@@ -27,6 +48,9 @@ export interface Totals {
   launches: number;
   playMs: number;
   levels: LevelTotals[];
+  /** absent from older clients */
+  settings?: StatsSettings;
+  platform?: string;
 }
 
 export const ID_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -38,6 +62,30 @@ const MAX_VERSION = 32;
 const MEDALS = ['gold', 'silver', 'bronze'];
 const MASTER_MEDALS = ['master', 'grandMaster'];
 const NUMBERS = ['bestMoves', 'bestTimeMs', 'masterBestMoves', 'masterBestTimeMs'] as const;
+
+const MAX_SETTING_STRING = 16;
+const MAX_SETTING_NUMBER = 1000;
+const PLATFORM_RE = /^[a-z0-9-]{1,16}$/;
+const RANKINGS = ['initials', 'anonymous', 'off', 'none'];
+const SETTING_TYPES: Record<keyof StatsSettings, 'string' | 'number' | 'boolean' | 'ranking'> = {
+  lang: 'string',
+  repeatRate: 'number',
+  cloud: 'boolean',
+  ranking: 'ranking',
+  music: 'boolean',
+  musicVolume: 'number',
+  sfx: 'boolean',
+  sfxVolume: 'number',
+  vibration: 'boolean',
+  touchControl: 'string',
+  dragMode: 'string',
+  dragStep: 'number',
+  torchlight: 'boolean',
+  dust: 'boolean',
+  vignette: 'boolean',
+  smoothing: 'boolean',
+  floatingBlocks: 'boolean',
+};
 
 type Obj = Record<string, unknown>;
 
@@ -78,6 +126,25 @@ function parseLevel(raw: unknown): LevelTotals | null {
   return level;
 }
 
+/** The settings that are known keys of the right type and size; the others are dropped. */
+function parseSettings(raw: unknown): StatsSettings | undefined {
+  if (!isObj(raw)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [key, type] of Object.entries(SETTING_TYPES)) {
+    const v = raw[key];
+    const ok =
+      type === 'boolean'
+        ? typeof v === 'boolean'
+        : type === 'number'
+          ? typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_SETTING_NUMBER
+          : type === 'ranking'
+            ? typeof v === 'string' && RANKINGS.includes(v)
+            : typeof v === 'string' && v.length <= MAX_SETTING_STRING;
+    if (ok) out[key] = v;
+  }
+  return out as StatsSettings;
+}
+
 /**
  * The totals, or null for a bad shape. A level `known` does not tell of is dropped and the rest
  * kept: a new level reaches the preview before the Worker is redeployed.
@@ -99,7 +166,7 @@ export function parseTotals(raw: unknown, known: (level: string) => boolean): To
     seen.add(l.level);
     if (known(l.level)) levels.push(l);
   }
-  return {
+  const totals: Totals = {
     id: raw.id,
     version: raw.version,
     stamp: raw.stamp,
@@ -107,4 +174,11 @@ export function parseTotals(raw: unknown, known: (level: string) => boolean): To
     playMs: raw.playMs,
     levels,
   };
+  // the settings and platform are extras: bad ones are dropped, the totals kept
+  const settings = parseSettings(raw.settings);
+  if (settings) totals.settings = settings;
+  if (typeof raw.platform === 'string' && PLATFORM_RE.test(raw.platform)) {
+    totals.platform = raw.platform;
+  }
+  return totals;
 }

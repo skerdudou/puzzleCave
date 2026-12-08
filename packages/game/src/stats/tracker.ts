@@ -1,6 +1,13 @@
 import type { LevelRecord } from '@puzzlecave/core';
 import type { KV, SaveData } from '../save';
-import { MAX_ATTEMPTS, MAX_LAUNCHES, MAX_PLAY_MS, type LevelTotals, type Totals } from './api';
+import {
+  MAX_ATTEMPTS,
+  MAX_LAUNCHES,
+  MAX_PLAY_MS,
+  type LevelTotals,
+  type StatsSettings,
+  type Totals,
+} from './api';
 import { ID_SHAPE, newStatsId } from './identity';
 import { playStamp, playTotals } from './play';
 
@@ -21,6 +28,18 @@ interface Acked {
   playMs: number;
   /** level id → fingerprint of the values sent */
   levels: Record<string, string>;
+  /** fingerprint of the settings and platform sent (absent: none acknowledged yet) */
+  setup?: string;
+}
+
+/** What a send says about this device beside the save (settingsOf). */
+export interface SendEnv {
+  /** the language the UI uses (the setting, else the detected one) */
+  lang: string;
+  /** this device is connected to the Drive save */
+  cloud: boolean;
+  /** the build's platform (VITE_PLATFORM, 'web' by default) */
+  platform: string;
 }
 
 interface State {
@@ -45,7 +64,15 @@ function parseAcked(raw: unknown): Acked | null {
     if (typeof f !== 'string') return null;
     levels[l] = f;
   }
-  return { id: raw.id, stamp: raw.stamp, launches: raw.launches, playMs: raw.playMs, levels };
+  const acked: Acked = {
+    id: raw.id,
+    stamp: raw.stamp,
+    launches: raw.launches,
+    playMs: raw.playMs,
+    levels,
+  };
+  if (typeof raw.setup === 'string') acked.setup = raw.setup;
+  return acked;
 }
 
 /**
@@ -68,9 +95,9 @@ function parseState(raw: string | null): State | null {
   }
 }
 
-/** A short fingerprint of a level's values as sent (FNV-1a, 32 bits). */
-function fingerprint(l: LevelTotals): string {
-  const text = JSON.stringify(l);
+/** A short fingerprint of values as sent (FNV-1a, 32 bits). */
+function fingerprint(v: unknown): string {
+  const text = JSON.stringify(v);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i);
@@ -78,6 +105,39 @@ function fingerprint(l: LevelTotals): string {
   }
   return (h >>> 0).toString(36);
 }
+
+/**
+ * The device's settings worth counting, as the save and `env` have them. The ranking is the
+ * save's choice only ('none' before the player answered), never the initials.
+ */
+export function settingsOf(data: SaveData, env: SendEnv): StatsSettings {
+  const s = data.settings;
+  return {
+    lang: env.lang,
+    repeatRate: s.repeatRate,
+    cloud: env.cloud,
+    ranking: data.ranking?.choice ?? 'none',
+    music: s.sound,
+    musicVolume: s.musicVolume,
+    sfx: s.sfx,
+    sfxVolume: s.sfxVolume,
+    vibration: s.vibration,
+    touchControl: s.touchControl,
+    dragMode: s.dragMode,
+    dragStep: s.dragStep,
+    torchlight: s.torchlight,
+    dust: s.dust,
+    vignette: s.vignette,
+    smoothing: s.smoothing,
+    floatingBlocks: s.floatingBlocks,
+  };
+}
+
+/** The fingerprint of what totals say about the device, undefined when they say nothing. */
+const setupOf = (t: Totals): string | undefined =>
+  t.settings === undefined && t.platform === undefined
+    ? undefined
+    : fingerprint({ settings: t.settings, platform: t.platform });
 
 /** A level's progress as the save has it, with its total attempts and its first win. */
 function levelTotals(
@@ -183,9 +243,10 @@ export class StatsTracker {
    * out). An id the Worker has not acknowledged gets every level; else only the levels whose
    * values changed since, with the totals. A split id (a device that left a shared save) only
    * ever sends the levels with attempts in the save's compartments: its inherited progress is
-   * counted under the shared id.
+   * counted under the shared id. With `env`, every send carries the device's settings and the
+   * platform (settingsOf): a change of them alone is something new to send.
    */
-  next(data: SaveData, version: string): Totals | null {
+  next(data: SaveData, version: string, env?: SendEnv): Totals | null {
     const id = data.stats?.id ?? null;
     if (id === null) return null;
     const totals = playTotals(data.play);
@@ -204,12 +265,17 @@ export class StatsTracker {
         .map((l) => levelTotals(l, data.levels[l], totals.attempts[l] ?? 0, firstWin[l]))
         .filter((l) => !acked || acked.levels[l.level] !== fingerprint(l)),
     };
+    if (env) {
+      body.settings = settingsOf(data, env);
+      body.platform = env.platform;
+    }
     if (
       acked &&
       body.levels.length === 0 &&
       body.stamp === acked.stamp &&
       body.launches === acked.launches &&
-      body.playMs === acked.playMs
+      body.playMs === acked.playMs &&
+      setupOf(body) === acked.setup
     )
       return null;
     if (JSON.stringify(body) === this.refusedBody) return null;
@@ -227,6 +293,8 @@ export class StatsTracker {
       playMs: t.playMs,
       levels,
     };
+    const setup = setupOf(t);
+    if (setup !== undefined) this.state.acked.setup = setup;
     this.refusedBody = null;
     this.write();
   }

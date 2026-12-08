@@ -1,7 +1,16 @@
 import { chapters, levelById } from '../levels';
 import { fetchStatsResult } from '../stats/api';
-import { chartIcon, openCharts } from './charts';
-import { levelRows, type LevelRow, type StatsAggregates } from './compute';
+import { chartIcon, histogramSpec, openChart, openCharts, openDialog } from './charts';
+import {
+  DETAIL_SETTINGS,
+  levelRows,
+  settingRows,
+  settingsBase,
+  SUMMARY_SETTINGS,
+  type LevelRow,
+  type SettingRow,
+  type StatsAggregates,
+} from './compute';
 import './style.css';
 
 // The preview's Stats page: aggregates of the anonymous statistics, never a player's row.
@@ -30,19 +39,89 @@ function say(message: string): void {
   root.replaceChildren(el('h1', undefined, 'Statistiques'), el('p', undefined, message));
 }
 
+/** A button with the chart icon that opens a chart. */
+function chartButton(label: string, onClick: () => void): HTMLButtonElement {
+  const b = el('button', 'chart-btn');
+  b.type = 'button';
+  b.setAttribute('aria-label', label);
+  b.title = 'Répartition';
+  b.append(chartIcon());
+  b.addEventListener('click', onClick);
+  return b;
+}
+
 function counts(agg: StatsAggregates): HTMLElement {
   const ul = el('ul', 'counts');
-  const add = (value: string, label: string) => {
+  const add = (
+    value: string,
+    label: string,
+    chart?: [string, ReturnType<typeof histogramSpec>],
+  ) => {
     const li = el('li');
-    li.append(el('b', undefined, value), el('span', undefined, label));
+    const b = el('b', undefined, value);
+    // the histogram, when the Worker gave it (a result cached by an older one has none)
+    const [title, spec] = chart ?? [];
+    if (title && spec)
+      b.append(chartButton(`Répartition – ${title}`, () => openChart(title, spec)));
+    li.append(b, el('span', undefined, label));
     ul.append(li);
   };
   add(String(agg.players.active7), 'actifs sur 7 jours');
   add(String(agg.players.active30), 'actifs sur 30 jours');
   add(String(agg.players.total), 'joueurs au total');
-  add(num(agg.medianLaunches), 'lancements (médiane, actifs 30 j)');
-  add(minutes(agg.medianPlayMs), 'temps de jeu (médiane, actifs 30 j)');
+  add(num(agg.medianLaunches), 'lancements (médiane, actifs 30 j)', [
+    'Lancements',
+    histogramSpec(agg, 'launches'),
+  ]);
+  add(minutes(agg.medianPlayMs), 'temps de jeu (médiane, actifs 30 j)', [
+    'Temps de jeu',
+    histogramSpec(agg, 'play'),
+  ]);
   return ul;
+}
+
+/** The settings' rows: each value's share, the largest first; "(sur N)" when the base is not `base`. */
+function settingList(rows: SettingRow[], base: number): HTMLElement {
+  if (rows.length === 0) return el('p', undefined, 'Pas encore de données.');
+  const dl = el('dl', 'settings');
+  for (const r of rows) {
+    const dd = el('dd');
+    for (const s of r.shares) {
+      const item = el('span', 'share');
+      item.title = `${s.count} ${s.count <= 1 ? 'joueur' : 'joueurs'}`;
+      item.append(el('b', undefined, pct(s.share)), document.createTextNode(` ${s.label}`));
+      dd.append(item);
+    }
+    if (r.base !== base) dd.append(el('span', 'base', `(sur ${r.base})`));
+    dl.append(el('dt', undefined, r.name), dd);
+  }
+  return dl;
+}
+
+/** The compact settings block, or null when the aggregates have no settings (older Worker). */
+function settingsBlock(agg: StatsAggregates): HTMLElement | null {
+  const rows = settingRows(agg.settings, SUMMARY_SETTINGS);
+  const details = settingRows(agg.settings, DETAIL_SETTINGS);
+  if (!rows || !details) return null;
+  const base = settingsBase(agg.settings);
+  const note = () =>
+    el(
+      'p',
+      'note',
+      `${base} des ${agg.players.active30} joueurs actifs sur 30 jours envoient leurs réglages (le dernier envoi de chacun).`,
+    );
+  const box = el('div');
+  box.append(settingList(rows, base));
+  if (details.length > 0) {
+    const more = el('button', 'details-btn', 'Détails');
+    more.type = 'button';
+    more.addEventListener('click', () =>
+      openDialog('Réglages : détails', () => [settingList(details, base), note()]),
+    );
+    box.append(more);
+  }
+  box.append(note());
+  return box;
 }
 
 /** One bar per chapter: players with at least one level (dim), and with all of them (bright). */
@@ -141,17 +220,6 @@ const columns: Column[] = [
   },
 ];
 
-/** The button of a level row that opens the level's distribution charts. */
-function chartButton(r: LevelRow, onChart: (r: LevelRow) => void): HTMLButtonElement {
-  const b = el('button', 'chart-btn');
-  b.type = 'button';
-  b.setAttribute('aria-label', `Répartition – ${r.title}`);
-  b.title = 'Répartition';
-  b.append(chartIcon());
-  b.addEventListener('click', () => onChart(r));
-  return b;
-}
-
 function chapterTable(rows: LevelRow[], onChart: (r: LevelRow) => void): HTMLElement {
   const wrap = el('div', 'table-wrap');
   const table = el('table');
@@ -180,7 +248,8 @@ function chapterTable(rows: LevelRow[], onChart: (r: LevelRow) => void): HTMLEle
           const td = el('td', undefined, c.warn?.(r) ? `⚠ ${text}` : text);
           if (c.warn?.(r)) td.classList.add('warn');
           else if (i > 0 && c.value(r) === null) td.classList.add('none');
-          if (i === 0 && r.finished > 0) td.append(chartButton(r, onChart));
+          if (i === 0 && r.finished > 0)
+            td.append(chartButton(`Répartition – ${r.title}`, () => onChart(r)));
           if (i === 0 && r.fewData) td.append(el('span', 'few', 'peu de données'));
           tr.append(td);
         });
@@ -215,6 +284,8 @@ function show(agg: StatsAggregates): void {
   root.replaceChildren(el('h1', undefined, 'Statistiques'));
   root.append(el('h2', undefined, 'Joueurs'), counts(agg));
   root.append(el('h2', undefined, 'Avancement'), chapterBars(agg));
+  const settings = settingsBlock(agg);
+  if (settings) root.append(el('h2', undefined, 'Réglages'), settings);
   for (const chapter of chapters) {
     const onChart = (r: LevelRow) => openCharts(agg.levels[r.id]!, levelById(r.id), r.title);
     root.append(

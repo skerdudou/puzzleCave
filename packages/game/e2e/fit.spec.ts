@@ -168,6 +168,16 @@ for (const { width, height, touch, langs } of [
         await page.keyboard.press('Enter');
         await expect.poll(() => field(page, 'trigramOpen')).toBe(false);
         await check('welcome initials chosen', false, true);
+        // Options with the cloud on: the Drive section and its hint, off the buttons
+        await page.keyboard.press('ArrowUp');
+        await expect.poll(() => field(page, 'focus')).toBe('go');
+        await page.keyboard.press('Enter');
+        await sceneIs(page, 'Menu');
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('Enter');
+        await sceneIs(page, 'Options');
+        await check('options drive', true);
         expect(failures).toEqual([]);
       });
     }

@@ -563,6 +563,20 @@ export class OptionsScene extends Phaser.Scene {
         );
       }
       lastRow = row(items, [14, 13, 12]);
+      // what Drive does with a save already played here, under the buttons
+      const hint = this.add
+        .text(
+          cx,
+          Math.max(...lastRow.map((b) => b.getBounds().bottom)) + px(6),
+          t('cloudMergeHint'),
+          {
+            ...textStyle(12, COLORS.dim),
+            align: 'center',
+            wordWrap: { width: wrap },
+          },
+        )
+        .setOrigin(0.5, 0);
+      y = hint.getBounds().bottom + px(22);
       // the status in place as it changes; the buttons drawn again when they change
       this.events.once(
         'shutdown',

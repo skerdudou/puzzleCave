@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { Chapter, LevelData } from '@puzzlecave/core';
 import {
+  DETAIL_SETTINGS,
   FEW_DATA,
+  SUMMARY_SETTINGS,
   binHistogram,
   displayCap,
   goldTimeLimitDs,
   levelRows,
   median,
   quantile,
+  settingRows,
+  settingShares,
+  settingsBase,
   shareAtMost,
   type Binned,
   type Histogram,
@@ -301,5 +306,101 @@ describe('displayCap', () => {
     ];
     expect(displayCap(tight, 12)).toBeUndefined();
     expect(displayCap([], 12)).toBeUndefined();
+  });
+});
+
+describe('settingShares', () => {
+  it('settings shares are computed over the counted players', () => {
+    // 4 players sent a language (the active ones who did not are not counted)
+    expect(settingShares({ en: 1, fr: 3 })).toEqual([
+      { value: 'fr', label: 'fr', count: 3, share: 0.75 },
+      { value: 'en', label: 'en', count: 1, share: 0.25 },
+    ]);
+    expect(settingShares({ true: 1, false: 1 }, (v) => (v === 'true' ? 'oui' : 'non'))).toEqual([
+      { value: 'false', label: 'non', count: 1, share: 0.5 },
+      { value: 'true', label: 'oui', count: 1, share: 0.5 },
+    ]);
+  });
+
+  it('is null without a count', () => {
+    expect(settingShares(undefined)).toBeNull();
+    expect(settingShares({})).toBeNull();
+  });
+});
+
+describe('settingsBase', () => {
+  it('counts the players who sent the ranking, else the language', () => {
+    expect(settingsBase({ ranking: { off: 2, none: 1 }, lang: { fr: 5 } })).toBe(3);
+    expect(settingsBase({ lang: { fr: 2, en: 1 } })).toBe(3);
+    expect(settingsBase({})).toBe(0);
+    expect(settingsBase(undefined)).toBe(0);
+  });
+
+  it('rows carry their own base', () => {
+    const rows = settingRows({ lang: { fr: 3 }, cloud: { true: 1, false: 1 } }, SUMMARY_SETTINGS)!;
+    expect(rows.map((r) => [r.key, r.base])).toEqual([
+      ['lang', 3],
+      ['cloud', 2],
+    ]);
+  });
+});
+
+describe('settingRows', () => {
+  it('names the values of the summary settings, never more than the ranking choice', () => {
+    const rows = settingRows(
+      { lang: { fr: 2 }, cloud: { true: 1, false: 3 }, ranking: { initials: 1, none: 1, off: 2 } },
+      SUMMARY_SETTINGS,
+    )!;
+    expect(rows.map((r) => r.name)).toEqual(['Langue', 'Drive', 'Classement']);
+    expect(rows[1]!.shares.map((s) => s.label)).toEqual(['non connecté', 'connecté']);
+    expect(rows[2]!.shares.map((s) => s.label)).toEqual([
+      'ne participe pas',
+      'initiales',
+      'sans réponse',
+    ]);
+    expect(settingRows({ ranking: { anonymous: 1 } }, SUMMARY_SETTINGS)![0]!.shares[0]!.label).toBe(
+      'anonyme',
+    );
+  });
+
+  it('puts every other setting and the platform in the details', () => {
+    const keys = [...SUMMARY_SETTINGS, ...DETAIL_SETTINGS].map((d) => d.key);
+    expect(keys.sort()).toEqual(
+      [
+        'lang',
+        'repeatRate',
+        'cloud',
+        'ranking',
+        'music',
+        'musicVolume',
+        'sfx',
+        'sfxVolume',
+        'vibration',
+        'touchControl',
+        'dragMode',
+        'dragStep',
+        'torchlight',
+        'dust',
+        'vignette',
+        'smoothing',
+        'floatingBlocks',
+        'platform',
+      ].sort(),
+    );
+    expect(settingRows({ platform: { web: 5 } }, DETAIL_SETTINGS)).toEqual([
+      {
+        key: 'platform',
+        name: 'Plateforme',
+        base: 5,
+        shares: [{ value: 'web', label: 'web', count: 5, share: 1 }],
+      },
+    ]);
+  });
+
+  it('a missing histogram or settings block is hidden', () => {
+    // an older Worker's cached result has no settings: no block at all
+    expect(settingRows(undefined, SUMMARY_SETTINGS)).toBeNull();
+    // a setting nobody sent yet: no row
+    expect(settingRows({}, DETAIL_SETTINGS)).toEqual([]);
   });
 });

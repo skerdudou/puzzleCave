@@ -3,7 +3,9 @@ import {
   binHistogram,
   displayCap,
   goldTimeLimitDs,
+  LAUNCH_BUCKETS,
   median,
+  PLAY_BUCKETS,
   shareAtMost,
   type Histogram,
   type StatsAggregates,
@@ -67,6 +69,10 @@ interface ChartSpec {
   /** discrete values (ticks at the middle of a value) or tenths (ticks at whole seconds) */
   time: boolean;
   summary: string;
+  /** values the bins cover even without data (default: from the markers) */
+  extent?: [number, number];
+  /** a value's axis label (default: the value); every value gets one when it fits */
+  tick?: (v: number) => string;
 }
 
 /** The markers, those at the same place merged into one label. */
@@ -186,6 +192,42 @@ export function chartSpecs(s: LevelStats, level: LevelData): ChartSpec[] {
   return specs;
 }
 
+/**
+ * The chart of the launches or the play time of the players active in 30 days: one bar per
+ * bucket (the value is the bucket's index); null when the aggregates lack it (an older Worker).
+ */
+export function histogramSpec(agg: StatsAggregates, kind: 'launches' | 'play'): ChartSpec | null {
+  const counts = kind === 'launches' ? agg.launchesHist : agg.playHist;
+  const labels: readonly string[] = kind === 'launches' ? LAUNCH_BUCKETS : PLAY_BUCKETS;
+  if (!Array.isArray(counts) || counts.length !== labels.length) return null;
+  const n = counts.reduce((s, c) => s + c, 0);
+  const label = (i: number) =>
+    kind === 'launches'
+      ? `${labels[i]} ${i === 0 ? 'lancement' : 'lancements'}`
+      : (labels[i] ?? '');
+  const median =
+    kind === 'launches'
+      ? agg.medianLaunches === null
+        ? null
+        : plural(agg.medianLaunches, 'lancement', 'lancements')
+      : agg.medianPlayMs === null
+        ? null
+        : `${Math.round(agg.medianPlayMs / 60000)} min`;
+  return {
+    title: kind === 'launches' ? 'Lancements (actifs 30 j)' : 'Temps de jeu (actifs 30 j)',
+    h: counts.map((c, i): [number, number] => [i, c]),
+    minStep: 1,
+    anchor: 0,
+    markers: [],
+    range: label,
+    overLabel: () => '',
+    time: false,
+    summary: [players(n), median && `médiane ${median}`].filter(Boolean).join(' · '),
+    extent: [0, labels.length - 1],
+    tick: (i) => labels[i] ?? '',
+  };
+}
+
 /** The smallest 1-2-5 step from `min` up that cuts `span` into at most `count` parts. */
 function niceStep(span: number, count: number, min = 1): number {
   for (let p = 1; ; p *= 10) {
@@ -211,7 +253,8 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
 
   const W = Math.max(260, width);
   const extent: [number, number] | undefined =
-    spec.markers.length > 0 ? [spec.markers[0]!.x - 1, spec.markers.at(-1)!.x] : undefined;
+    spec.extent ??
+    (spec.markers.length > 0 ? [spec.markers[0]!.x - 1, spec.markers.at(-1)!.x] : undefined);
   const cap = displayCap(spec.h, extent?.[1] ?? -Infinity);
   const plotW = W - LEFT - RIGHT - (cap === undefined ? 0 : OVER_W);
   const b = binHistogram(spec.h, {
@@ -258,13 +301,18 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
 
   // the value axis: whole values (at their middle) or whole seconds
   const span = (u1 - u0) / (spec.time ? 10 : 1);
-  const tStep = niceStep(span, Math.floor(plotW / 44)) * (spec.time ? 10 : 1);
+  let tStep = niceStep(span, Math.floor(plotW / 44)) * (spec.time ? 10 : 1);
+  if (spec.tick) {
+    // named values: every one, or every other… so that the widest label fits its room
+    const widest = Math.max(...b.bins.map((bin) => spec.tick!(bin.lo).length)) * CHAR_W + 6;
+    tStep = Math.max(1, Math.ceil(widest / px));
+  }
   const offset = spec.time ? 0 : 0.5;
   // (not under the overflow bin's label)
   const lastX = LEFT + plotW - (b.over ? 14 : 0);
   for (let v = Math.ceil(u0 / tStep) * tStep; x(v + offset) <= lastX; v += tStep) {
     const t = svg('text', { x: x(v + offset), y: base + 15, 'text-anchor': 'middle' }, 'tick');
-    t.textContent = spec.time ? fr(v / 10) : String(v);
+    t.textContent = spec.tick ? spec.tick(v) : spec.time ? fr(v / 10) : String(v);
     root.append(t);
   }
 
@@ -317,7 +365,8 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
     // the hit target: the whole column of the bin
     const hit = svg('rect', { x: bar.x0, y: top, width: slot, height: PLOT_H }, 'hit');
     const text = `${bar.label} : `;
-    hit.addEventListener('pointerenter', () => {
+    const show = () => {
+      hideTip(tip);
       mark?.classList.add('hot');
       const strong = el('b', undefined, players(bar.count));
       tip.replaceChildren(document.createTextNode(text), strong);
@@ -330,11 +379,18 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
       const left = Math.min(Math.max(cx - tip.offsetWidth / 2, 0), box.width - tip.offsetWidth);
       tip.style.left = `${left}px`;
       tip.style.top = `${plot.top - box.top + y(bar.count) - tip.offsetHeight - 6}px`;
+    };
+    // a mouse shows the bar while over it; a touch shows it from the tap until a tap elsewhere
+    // (a touch leaves the bar as soon as the finger lifts)
+    hit.addEventListener('pointerenter', (e) => {
+      if (e.pointerType !== 'touch') show();
     });
-    hit.addEventListener('pointerleave', () => {
-      mark?.classList.remove('hot');
-      tip.hidden = true;
+    hit.addEventListener('pointerdown', show);
+    hit.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'touch') hideTip(tip);
     });
+    // a long press neither opens the context menu nor selects
+    hit.addEventListener('contextmenu', (e) => e.preventDefault());
     hits.append(hit);
   }
   root.append(svg('line', { x1: LEFT, x2: W - RIGHT, y1: base + 0.5, y2: base + 0.5 }, 'axis'));
@@ -371,8 +427,20 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
   return fig;
 }
 
+/** Hides the tooltip and unhighlights its bar. */
+function hideTip(tip: HTMLElement): void {
+  tip.hidden = true;
+  tip
+    .closest('dialog')
+    ?.querySelectorAll('.chart .bar.hot')
+    .forEach((m) => m.classList.remove('hot'));
+}
+
+/** What the dialog shows, drawn for the body's width (the charts share the one tooltip). */
+type Content = (width: number, tip: HTMLElement) => Node[];
+
 let dialog: HTMLDialogElement | null = null;
-let current: { stats: LevelStats; level: LevelData; title: string } | null = null;
+let current: Content | null = null;
 /** the body's width at the last render */
 let renderedWidth = -1;
 
@@ -380,14 +448,12 @@ function render(): void {
   if (!dialog || !current) return;
   const body = dialog.querySelector<HTMLElement>('.charts-body')!;
   const tip = dialog.querySelector<HTMLElement>('.tip')!;
-  tip.hidden = true;
+  hideTip(tip);
   body.replaceChildren();
   dialog.append(tip);
   const width = body.clientWidth;
   renderedWidth = width;
-  const specs = chartSpecs(current.stats, current.level);
-  if (specs.length === 0) body.append(el('p', undefined, 'Pas encore de données.'));
-  for (const spec of specs) body.append(chart(spec, width, tip));
+  body.append(...current(width, tip));
 }
 
 function ensureDialog(): HTMLDialogElement {
@@ -410,6 +476,10 @@ function ensureDialog(): HTMLDialogElement {
   d.addEventListener('click', (e) => {
     if (e.target === d) d.close();
   });
+  // a tap outside the bars hides the tooltip a tap showed
+  d.addEventListener('pointerdown', (e) => {
+    if (!(e.target instanceof Element && e.target.closest('.hit'))) hideTip(tip);
+  });
   d.addEventListener('close', () => {
     current = null;
   });
@@ -424,13 +494,27 @@ function ensureDialog(): HTMLDialogElement {
   return d;
 }
 
-/** Opens the dialog on a level's charts (in place of the one shown, if any). */
-export function openCharts(stats: LevelStats, level: LevelData, title: string): void {
+/** Opens the dialog on some content (in place of the one shown, if any). */
+export function openDialog(title: string, content: Content): void {
   const d = ensureDialog();
-  current = { stats, level, title };
+  current = content;
   d.querySelector('h2')!.textContent = title;
   if (!d.open) d.showModal();
   render();
+}
+
+/** Opens the dialog on a level's charts. */
+export function openCharts(stats: LevelStats, level: LevelData, title: string): void {
+  openDialog(title, (width, tip) => {
+    const specs = chartSpecs(stats, level);
+    if (specs.length === 0) return [el('p', undefined, 'Pas encore de données.')];
+    return specs.map((spec) => chart(spec, width, tip));
+  });
+}
+
+/** Opens the dialog on one chart (a histogram of the players). */
+export function openChart(title: string, spec: ChartSpec): void {
+  openDialog(title, (width, tip) => [chart(spec, width, tip)]);
 }
 
 /** The small chart icon of a level row's button (three columns, in the text colour). */

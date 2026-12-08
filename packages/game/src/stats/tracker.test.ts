@@ -231,3 +231,77 @@ describe('StatsTracker', () => {
     expect(new TextEncoder().encode(JSON.stringify(b)).length).toBeLessThan(64 * 1024);
   });
 });
+
+describe('stats tracker settings', () => {
+  const ENV = { lang: 'fr', cloud: true, platform: 'web' };
+
+  test('the send carries the settings and platform', () => {
+    const data = save();
+    data.settings.sound = false;
+    data.settings.musicVolume = 40;
+    data.settings.dragStep = 24;
+    const b = new StatsTracker(memory(), KEY).next(data, 'v', ENV)!;
+    const s = data.settings;
+    expect(b.platform).toBe('web');
+    expect(b.settings).toEqual({
+      lang: 'fr',
+      repeatRate: s.repeatRate,
+      cloud: true,
+      ranking: 'none',
+      music: false,
+      musicVolume: 40,
+      sfx: s.sfx,
+      sfxVolume: s.sfxVolume,
+      vibration: s.vibration,
+      touchControl: s.touchControl,
+      dragMode: s.dragMode,
+      dragStep: 24,
+      torchlight: s.torchlight,
+      dust: s.dust,
+      vignette: s.vignette,
+      smoothing: s.smoothing,
+      floatingBlocks: s.floatingBlocks,
+    });
+  });
+
+  test("ranking is the save's choice or none, never initials", () => {
+    const data = save();
+    data.trigram = 'XYZ';
+    data.ranking = { choice: 'initials', id: 'RRRRRRRRRRRRRRRRRRRRRR', changed: 1 };
+    const b = new StatsTracker(memory(), KEY).next(data, 'v', ENV)!;
+    expect(b.settings!.ranking).toBe('initials');
+    expect(JSON.stringify(b)).not.toContain('XYZ');
+    data.ranking = { choice: 'off', id: null, changed: 2 };
+    expect(new StatsTracker(memory(), KEY).next(data, 'v', ENV)!.settings!.ranking).toBe('off');
+    delete data.ranking;
+    expect(new StatsTracker(memory(), KEY).next(data, 'v', ENV)!.settings!.ranking).toBe('none');
+  });
+
+  test('a settings change alone sends', () => {
+    const data = save(ID_A, { '1-1': { completed: true, bestMoves: 10, medals: {} } });
+    const kv = memory();
+    const t = new StatsTracker(kv, KEY);
+    t.acknowledged(t.next(data, 'v', ENV)!);
+    expect(t.next(data, 'v', ENV)).toBeNull();
+    data.settings.vibration = !data.settings.vibration;
+    const b = t.next(data, 'v', ENV)!;
+    expect(b).toMatchObject({ levels: [], settings: { vibration: data.settings.vibration } });
+    t.acknowledged(b);
+    // kept across a reload
+    const again = new StatsTracker(kv, KEY);
+    expect(again.next(data, 'v', ENV)).toBeNull();
+    // the cloud, the language or the platform alone too
+    expect(again.next(data, 'v', { ...ENV, cloud: false })).not.toBeNull();
+    expect(again.next(data, 'v', { ...ENV, lang: 'en' })).not.toBeNull();
+    expect(again.next(data, 'v', { ...ENV, platform: 'armor' })).not.toBeNull();
+  });
+
+  test('a state acknowledged before the settings sends them once', () => {
+    const data = save();
+    const kv = memory();
+    const t = new StatsTracker(kv, KEY);
+    t.acknowledged(t.next(data, 'v')!);
+    expect(t.next(data, 'v')).toBeNull();
+    expect(new StatsTracker(kv, KEY).next(data, 'v', ENV)).toMatchObject({ platform: 'web' });
+  });
+});

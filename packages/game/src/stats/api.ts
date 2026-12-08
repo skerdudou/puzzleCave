@@ -21,6 +21,27 @@ export interface LevelTotals {
   firstWin?: number;
 }
 
+/** The game's settings worth counting; every key is optional, a bad one is dropped by the Worker. */
+export interface StatsSettings {
+  lang?: string;
+  repeatRate?: number;
+  cloud?: boolean;
+  ranking?: 'initials' | 'anonymous' | 'off' | 'none';
+  music?: boolean;
+  musicVolume?: number;
+  sfx?: boolean;
+  sfxVolume?: number;
+  vibration?: boolean;
+  touchControl?: string;
+  dragMode?: string;
+  dragStep?: number;
+  torchlight?: boolean;
+  dust?: boolean;
+  vignette?: boolean;
+  smoothing?: boolean;
+  floatingBlocks?: boolean;
+}
+
 /** The totals of a stats id: they replace the stored ones, unless the stored stamp is newer. */
 export interface Totals {
   id: string;
@@ -30,6 +51,10 @@ export interface Totals {
   launches: number;
   playMs: number;
   levels: LevelTotals[];
+  /** this device's settings (absent from older clients) */
+  settings?: StatsSettings;
+  /** the build's platform (`[a-z0-9-]{1,16}`; absent from older clients) */
+  platform?: string;
 }
 
 /** The Worker's caps on totals: beyond them it refuses the whole body. */

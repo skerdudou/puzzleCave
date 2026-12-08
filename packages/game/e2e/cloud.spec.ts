@@ -184,6 +184,23 @@ test('Options shows the account email and Disconnect', async ({ page }) => {
   await expect.poll(async () => (await debug(page)).buttons?.cloudConnect).toBeTruthy();
 });
 
+test("the menu's cloud icon opens Options at the Drive section", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const drive: Drive = { text: null };
+  await standIns(page, drive);
+  await toMenu(page);
+  await connectFromMenu(page);
+  await expect.poll(async () => (await debug(page)).cloudMenu).toBe('menuCloudOk');
+  await pressMenu(page, 'cloud');
+  await expect.poll(() => scene(page)).toBe('Options');
+  expect((await debug(page)).focus).toBe('cloudDisconnect');
+  await expect.poll(async () => (await debug(page)).scrollDrawn).toBe(true);
+  // scrolled down to it: on the screen, below the band at the top
+  const [, y] = (await debug(page)).buttons!.cloudDisconnect!;
+  expect(y).toBeGreaterThan(48);
+  expect(y).toBeLessThan(568 - 20);
+});
+
 test('Delete my Drive save: a confirm page, then the deletion mark, the grant revoked, a new stats id', async ({
   page,
 }) => {

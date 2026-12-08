@@ -113,7 +113,8 @@ export class MenuScene extends Phaser.Scene {
           ? () => void c.connect().catch((e) => showNotice(t(connectFailureMessage(e)), '#ff8080'))
           : cloudMenu === 'menuCloudReconnect'
             ? () => void c.reconnect()
-            : options;
+            : // connected: Options, focused (so scrolled) on the Drive section's first button
+              () => this.scene.start('Options', { focus: 'cloudDisconnect' });
       const cornerButton = (
         items.find((i) => i.id === 'stats') ?? items.find((i) => i.id === 'journal')
       )?.button;

@@ -254,6 +254,9 @@ describe('D1StatsStore', () => {
         { first: 'a', any: 2, all: 1 },
         { first: 'c', any: 0, all: 0 },
       ],
+      launchesHist: [0, 0, 1, 1, 0, 0, 0],
+      playHist: [2, 0, 0, 0, 0, 0, 0],
+      settings: {},
     });
   });
 
@@ -302,6 +305,96 @@ describe('D1StatsStore', () => {
       medianPlayMs: null,
       levels: {},
       chapters: [{ first: 'a', any: 0, all: 0 }],
+      launchesHist: [0, 0, 0, 0, 0, 0, 0],
+      playHist: [0, 0, 0, 0, 0, 0, 0],
+      settings: {},
+    });
+  });
+
+  it('apply stores settings and platform', async () => {
+    await store.apply(
+      batch({ settings: { lang: 'fr', music: false }, platform: 'android' }),
+      NOW,
+      STATS_DAILY_ROWS,
+    );
+    const row = await player();
+    expect(JSON.parse(row!.settings as string)).toEqual({ lang: 'fr', music: false });
+    expect(row!.platform).toBe('android');
+    // new ones replace the old
+    await store.apply(
+      batch({ stamp: 2, settings: { lang: 'en' }, platform: 'web' }),
+      NOW,
+      STATS_DAILY_ROWS,
+    );
+    const next = await player();
+    expect(JSON.parse(next!.settings as string)).toEqual({ lang: 'en' });
+    expect(next!.platform).toBe('web');
+    // a later send without them (an older client) keeps the stored ones
+    await store.apply(batch({ stamp: 3 }), NOW, STATS_DAILY_ROWS);
+    const kept = await player();
+    expect(JSON.parse(kept!.settings as string)).toEqual({ lang: 'en' });
+    expect(kept!.platform).toBe('web');
+  });
+
+  it('aggregates give the launch and play-time histograms over players active in 30 days', async () => {
+    const MIN = 60_000;
+    const cases: [number, number][] = [
+      [1, 0],
+      [2, 5 * MIN - 1],
+      [3, 5 * MIN],
+      [5, 15 * MIN],
+      [6, 30 * MIN],
+      [10, 60 * MIN],
+      [11, 120 * MIN],
+      [20, 300 * MIN - 1],
+      [21, 300 * MIN],
+      [50, 600 * MIN],
+      [51, 600 * MIN],
+      [100, 600 * MIN],
+    ];
+    for (const [i, [launches, playMs]] of cases.entries()) {
+      const id = 'PPPPPPPPPPPPPPPPPPPP' + String(i).padStart(2, '0');
+      await store.apply(batch({ id, launches, playMs }), NOW, STATS_DAILY_ROWS);
+    }
+    // unseen for 31 days: left out
+    await store.apply(
+      batch({ id: 'PPPPPPPPPPPPPPPPPPPP99', launches: 1, playMs: 0 }),
+      NOW - 31 * DAY,
+      STATS_DAILY_ROWS,
+    );
+    const out = await store.aggregates(NOW, []);
+    expect(out.launchesHist).toEqual([1, 1, 2, 2, 2, 2, 2]);
+    expect(out.playHist).toEqual([2, 1, 1, 1, 1, 2, 4]);
+  });
+
+  it('aggregates count settings values, platform included, skipping null settings', async () => {
+    const at = (n: number) => 'PPPPPPPPPPPPPPPPPPPP0' + n;
+    await store.apply(
+      batch({
+        id: at(1),
+        settings: { lang: 'fr', music: true, musicVolume: 0.5 },
+        platform: 'web',
+      }),
+      NOW,
+      STATS_DAILY_ROWS,
+    );
+    await store.apply(
+      batch({ id: at(2), settings: { lang: 'fr', music: false }, platform: 'android' }),
+      NOW,
+      STATS_DAILY_ROWS,
+    );
+    await store.apply(batch({ id: at(3), settings: { lang: 'en' } }), NOW, STATS_DAILY_ROWS);
+    await store.apply(batch({ id: at(4) }), NOW, STATS_DAILY_ROWS);
+    await store.apply(
+      batch({ id: at(5), settings: { lang: 'de' }, platform: 'web' }),
+      NOW - 31 * DAY,
+      STATS_DAILY_ROWS,
+    );
+    expect((await store.aggregates(NOW, [])).settings).toEqual({
+      lang: { fr: 2, en: 1 },
+      music: { true: 1, false: 1 },
+      musicVolume: { '0.5': 1 },
+      platform: { web: 1, android: 1 },
     });
   });
 });

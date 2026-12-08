@@ -26,6 +26,12 @@ export interface StatsAggregates {
     }
   >;
   chapters: { first: string; any: number; all: number }[];
+  /** over the players active in 30 days: 7 counts, in the order of the launch buckets */
+  launchesHist: number[];
+  /** over the players active in 30 days: 7 counts, in the order of the play-time buckets */
+  playHist: number[];
+  /** setting key → value (as a string) → players active in 30 days; includes 'platform' */
+  settings: Record<string, Record<string, number>>;
 }
 
 export interface StatsStore {
@@ -84,13 +90,26 @@ export class D1StatsStore implements StatsStore {
     const statements: D1PreparedStatement[] = [
       this.db
         .prepare(
-          `INSERT INTO players (id, version, first_seen, last_seen, launches, play_ms, stamp)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO players (id, version, first_seen, last_seen, launches, play_ms, stamp,
+             settings, platform)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (id) DO UPDATE SET
              version = excluded.version, last_seen = excluded.last_seen,
-             launches = excluded.launches, play_ms = excluded.play_ms, stamp = excluded.stamp`,
+             launches = excluded.launches, play_ms = excluded.play_ms, stamp = excluded.stamp,
+             settings = COALESCE(excluded.settings, players.settings),
+             platform = COALESCE(excluded.platform, players.platform)`,
         )
-        .bind(t.id, t.version, now, now, t.launches, t.playMs, t.stamp),
+        .bind(
+          t.id,
+          t.version,
+          now,
+          now,
+          t.launches,
+          t.playMs,
+          t.stamp,
+          t.settings ? JSON.stringify(t.settings) : null,
+          t.platform ?? null,
+        ),
     ];
     for (const l of t.levels) {
       statements.push(
@@ -247,12 +266,52 @@ export class D1StatsStore implements StatsStore {
       chapterRows.push({ first: ids[0]!, any: row?.some ?? 0, all: row?.every ?? 0 });
     }
 
+    // the buckets: launches 1, 2, 3-5, 6-10, 11-20, 21-50, 51+; play time < 5 min, 5-15 min,
+    // 15-30 min, 30 min-1 h, 1-2 h, 2-5 h, 5 h+ (an edge belongs to the bucket it opens)
+    const MIN = 60_000;
+    const bucketed = async (column: string, edges: number[]): Promise<number[]> => {
+      const index = edges.map((e) => `(${column} >= ${e})`).join(' + ');
+      const { results } = await this.db
+        .prepare(`SELECT ${index} AS b, COUNT(*) AS n FROM players WHERE last_seen >= ? GROUP BY b`)
+        .bind(since30)
+        .all<{ b: number; n: number }>();
+      const out = new Array<number>(7).fill(0);
+      for (const r of results) out[r.b] = r.n;
+      return out;
+    };
+    const launchesHist = await bucketed('launches', [2, 3, 6, 11, 21, 51]);
+    const playHist = await bucketed(
+      'play_ms',
+      [5, 15, 30, 60, 120, 300].map((m) => m * MIN),
+    );
+
+    const settings: StatsAggregates['settings'] = {};
+    const settingRows = await this.db
+      .prepare(
+        `SELECT j.key AS k,
+                CASE j.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
+                  ELSE CAST(j.value AS TEXT) END AS v,
+                COUNT(*) AS n
+         FROM players p, json_each(p.settings) j
+         WHERE p.last_seen >= ? AND p.settings IS NOT NULL
+         GROUP BY k, v
+         UNION ALL
+         SELECT 'platform', platform, COUNT(*) FROM players
+         WHERE last_seen >= ? AND platform IS NOT NULL GROUP BY platform`,
+      )
+      .bind(since30, since30)
+      .all<{ k: string; v: string; n: number }>();
+    for (const r of settingRows.results) (settings[r.k] ??= {})[r.v] = r.n;
+
     return {
       players: { active7, active30, total },
       medianLaunches: await median('launches'),
       medianPlayMs: await median('play_ms'),
       levels,
       chapters: chapterRows,
+      launchesHist,
+      playHist,
+      settings,
     };
   }
 

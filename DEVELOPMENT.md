@@ -332,6 +332,10 @@ Players and sending (since v1.1.2, design `docs/superpowers/specs/2026-12-07-ran
   stamped totals, see "Play statistics"). Apply it remotely, then deploy the Worker at once. v1.1.2
   games then get 400 for their per-device delta batches (`device`, `seq`) and drop them; v1.1.3
   games send stamped totals.
+- Migration `0005_stats_settings.sql` adds `players.settings` and `players.platform` (the game's
+  settings and platform, sent with the totals) and empties `stats_cache`. Apply it remotely before
+  deploying the Worker. Additive: any game version may come before or after (an older client sends
+  none, and the stored ones are kept).
 
 One-time setup, from `packages/records`:
 
@@ -421,7 +425,11 @@ screen has the switch, and switching off has the Worker delete the player's rows
 (`/stats`, `/stats/forget`) take the allowed origins only; `GET /stats` (the aggregates) needs the
 key. What is sent, how it is counted and the privacy rules:
 `docs/superpowers/specs/2026-12-06-analytics-design.md`, with the counters in the save per
-`docs/superpowers/specs/2026-12-08-stats-in-save-design.md`. The e2e builds send
+`docs/superpowers/specs/2026-12-08-stats-in-save-design.md`. Each send also carries the device's
+settings (never the initials: the ranking choice only) and the platform, which is the build-time
+`VITE_PLATFORM` (`[a-z0-9-]{1,16}`, default `web`: the GitHub Pages build sets none; a portal build
+would set its own, e.g. `VITE_PLATFORM=armor`); a change of them alone is sent at the next send
+(`docs/superpowers/specs/2026-12-09-stats-settings-design.md`). The e2e builds send
 nothing unless the page sets the storage flag `puzzlecave.e2e.stats` to `1`
 (`e2e/stats.spec.ts` mocks `http://records.test/stats`).
 
@@ -445,7 +453,9 @@ Going live: the remote migration **before** the deploy, from `packages/records`:
 `stats_cache`, drops `stats_devices` and adds `players.stamp`; the deploy also registers the cron.)
 Deploying first would make the routes fail on missing tables or columns. Deploy right after 0004:
 from then on v1.1.2 games get 400 for their delta batches and drop them, and v1.1.3 games send
-stamped totals.
+stamped totals. `0005_stats_settings.sql` adds `players.settings` and `players.platform` and
+empties `stats_cache`; apply it before deploying the Worker. It is additive, so any game version
+may come before or after.
 
 - **Cron**: `17 3 * * *` (daily, UTC) deletes the players unseen for 760 days and the old budget
   days.

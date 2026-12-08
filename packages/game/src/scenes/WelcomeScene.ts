@@ -237,6 +237,8 @@ export class WelcomeScene extends Phaser.Scene {
         12,
         true,
       );
+      // what Drive does with a save already played here
+      y = label(cx, y + px(8), t('cloudMergeHint'), 12).getBounds().bottom;
     } else if (this.step === 'waiting') {
       y = label(cx, y, t('welcomeWaiting'), 14).getBounds().bottom + gap;
       // a way on without waiting: this device's save, here

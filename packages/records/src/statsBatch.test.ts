@@ -28,6 +28,46 @@ describe('parseTotals', () => {
     expect(parseTotals(totals(), all)).toEqual(totals());
   });
 
+  it('totals without settings are accepted', () => {
+    const parsed = parseTotals(totals(), all);
+    expect(parsed).not.toBeNull();
+    expect(parsed).not.toHaveProperty('settings');
+    expect(parsed).not.toHaveProperty('platform');
+  });
+
+  it('keeps good settings and platform', () => {
+    const settings = { lang: 'fr', musicVolume: 0.5, cloud: true, ranking: 'anonymous' };
+    expect(parseTotals(totals({ settings, platform: 'android' }), all)).toMatchObject({
+      settings,
+      platform: 'android',
+    });
+  });
+
+  it('bad settings are dropped, the totals kept', () => {
+    const settings = {
+      lang: 'fr',
+      unknown: 'x',
+      touchControl: 'x'.repeat(17),
+      repeatRate: 1001,
+      dragStep: -1,
+      sfxVolume: 'loud',
+      music: 'yes',
+      ranking: 'everyone',
+      sfx: true,
+    };
+    const parsed = parseTotals(totals({ settings }), all);
+    expect(parsed?.settings).toEqual({ lang: 'fr', sfx: true });
+    expect(parsed?.launches).toBe(2);
+    expect(parseTotals(totals({ settings: 'x' }), all)).not.toHaveProperty('settings');
+  });
+
+  it('platform must match [a-z0-9-]{1,16}', () => {
+    for (const platform of ['Web', '', 'a'.repeat(17), 'we b', 3]) {
+      expect(parseTotals(totals({ platform }), all)).not.toHaveProperty('platform');
+    }
+    expect(parseTotals(totals({ platform: 'a-1' }), all)?.platform).toBe('a-1');
+  });
+
   it('drops unknown levels and keeps the rest', () => {
     const t = totals({ levels: [level({ level: 'a' }), level({ level: 'new' })] });
     const parsed = parseTotals(t, (l) => l === 'a');

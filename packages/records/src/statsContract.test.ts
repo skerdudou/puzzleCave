@@ -50,4 +50,20 @@ describe('stats contract', () => {
     const wire = JSON.parse(JSON.stringify(totals)) as unknown;
     expect(parseTotals(wire, () => true)).toEqual(totals);
   });
+
+  it("the game's settings and platform, with every ranking choice, pass parseTotals unchanged", () => {
+    const data = defaultSave();
+    data.stats = { id: ID, since: 0, changed: 0 };
+    data.trigram = 'ABC';
+    const env = { lang: 'fr', cloud: true, platform: 'web' };
+    for (const choice of ['initials', 'anonymous', 'off', undefined] as const) {
+      if (choice === undefined) delete data.ranking;
+      else data.ranking = { choice, id: choice === 'off' ? null : ID, changed: 1 };
+      const totals = new StatsTracker(memory(), 'k').next(data, '1.1.4', env)!;
+      expect(Object.keys(totals.settings!)).toHaveLength(17);
+      expect(totals.settings!.ranking).toBe(choice ?? 'none');
+      const wire = JSON.parse(JSON.stringify(totals)) as unknown;
+      expect(parseTotals(wire, () => true)).toEqual(totals);
+    }
+  });
 });

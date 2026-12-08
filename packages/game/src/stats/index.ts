@@ -1,4 +1,5 @@
 import { version as gameVersion } from '../../package.json';
+import { getLang } from '../i18n';
 import { PREVIEW } from '../preview';
 import { browserStorage, type KV, type SaveData } from '../save';
 import { postForget, postTotals } from './api';
@@ -36,6 +37,10 @@ export interface StatsDeps {
   doc: StatsDoc | null;
   /** where the save stands with the cloud (see CloudState). Default: 'off'. */
   cloud?: () => CloudState;
+  /** the language the UI uses, sent with the settings. Default: i18n's getLang. */
+  lang?: () => string;
+  /** the build's platform, sent with the settings. Default: 'web'. */
+  platform?: string;
 }
 
 /**
@@ -56,6 +61,8 @@ export function makeStats(deps: StatsDeps) {
   const tracker = new StatsTracker(deps.kv, deps.key);
   const device = tracker.device;
   const cloud = deps.cloud ?? (() => 'off');
+  const lang = deps.lang ?? getLang;
+  const platform = deps.platform ?? 'web';
   /** whether the save's totals may be sent now (CloudState) */
   function maySend(): boolean {
     const state = cloud();
@@ -133,7 +140,12 @@ export function makeStats(deps: StatsDeps) {
     if (sending) return inflight;
     flushPlay(tracker.takePlay(deps.now()));
     if (!maySend()) return inflight;
-    const totals = tracker.next(deps.data(), deps.version);
+    // a send goes only 'synced' (connected) or 'off' (not connected): the Drive connection
+    const totals = tracker.next(deps.data(), deps.version, {
+      lang: lang(),
+      cloud: cloud() === 'synced',
+      platform,
+    });
     if (!totals) return inflight;
     sending = true;
     lastAttempt = deps.now();
@@ -308,6 +320,8 @@ export function startStats(
     version: gameVersion,
     doc: typeof document === 'undefined' ? null : document,
     cloud,
+    // a portal build sets its own (DEVELOPMENT.md); GitHub Pages sets none
+    platform: import.meta.env.VITE_PLATFORM || 'web',
   });
   bound.start();
 }

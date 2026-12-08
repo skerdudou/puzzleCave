@@ -75,7 +75,7 @@ function withId(id: string | null = ID_A): SaveData {
   return d;
 }
 
-function setup(data: SaveData = defaultSave(), kv = memory()) {
+function setup(data: SaveData = defaultSave(), kv = memory(), opts: { platform?: string } = {}) {
   let now = 0;
   let cloud: CloudState = 'synced';
   const doc = fakeDoc();
@@ -89,6 +89,8 @@ function setup(data: SaveData = defaultSave(), kv = memory()) {
     version: '9.9.9',
     doc,
     cloud: () => cloud,
+    lang: () => 'de',
+    platform: opts.platform ?? 'web',
   });
   return {
     stats,
@@ -226,8 +228,46 @@ describe('stats', () => {
             firstWin: 2,
           },
         ],
+        settings: expect.objectContaining({ lang: 'de', cloud: true, ranking: 'none' }),
+        platform: 'web',
       },
     ]);
+  });
+
+  test('the send carries the settings and platform; cloud is the Drive connection', async () => {
+    const data = withId();
+    const { stats, cloudAs } = setup(data, memory(), { platform: 'armor' });
+    cloudAs('off');
+    stats.start();
+    await settle();
+    expect(sends()[0]!.body).toMatchObject({
+      platform: 'armor',
+      settings: { lang: 'de', cloud: false, music: data.settings.sound },
+    });
+  });
+
+  test('a settings change alone sends at the next send point', async () => {
+    const data = withId();
+    const { stats, doc, at } = setup(data);
+    stats.start();
+    await settle();
+    // hidden at once: no play time to count from here
+    doc.set(true);
+    expect(sends()).toHaveLength(1);
+    /** shown and hidden at once, 15 minutes after the send: a send point with no play time */
+    const blink = async () => {
+      doc.set(false);
+      doc.set(true);
+      await settle();
+    };
+    at(16 * MIN);
+    await blink();
+    // nothing new: nothing sent
+    expect(sends()).toHaveLength(1);
+    data.settings.dust = !data.settings.dust;
+    await blink();
+    expect(sends()).toHaveLength(2);
+    expect(sends()[1]!.body).toMatchObject({ settings: { dust: data.settings.dust } });
   });
 
   test('a second send carries only the changed levels and the totals', async () => {
