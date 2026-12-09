@@ -13,7 +13,7 @@ export interface StoredEntry {
   at: number;
   /** the submitted moves, U/D/L/R letters */
   solution: string;
-  /** the fingerprint of the layout it was played on */
+  /** the fingerprint of the layout when it was stored (information only) */
   fp: string;
   /**
    * The hex SHA-256 of the player's ranking id (owner.ts): one entry per owner and level, never

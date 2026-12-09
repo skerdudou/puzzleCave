@@ -12,7 +12,6 @@ import type { StoredEntry } from './store';
 export type Reason =
   | 'bad-request'
   | 'unknown-level'
-  | 'version'
   // the level's chapter has no ranking
   | 'no-ranking'
   | 'bad-trigram'
@@ -43,6 +42,7 @@ export interface Submission {
   id?: string;
   /** a trigram, or ANONYMOUS; required with `id`, ignored without (v1.1.1 sends one) */
   by?: string;
+  /** the layout's fingerprint on the player's side: stored as information, never checked */
   fp: string;
 }
 
@@ -88,7 +88,6 @@ export function checkSubmission(
 ): CheckResult {
   if (!isSubmission(input)) return { ok: false, reason: 'bad-request' };
   if (!entry) return { ok: false, reason: 'unknown-level' };
-  if (input.fp !== entry.fp) return { ok: false, reason: 'version' };
   if (!entry.ranked) return { ok: false, reason: 'no-ranking' };
   const ranked = input.id !== undefined;
   if (ranked && input.by !== ANONYMOUS && !isTrigramAllowed(input.by!))
@@ -110,9 +109,8 @@ export function checkSubmission(
   const end = replay(entry.level, parseMoves(input.moves), input.mode);
   if (end.status !== 'won') return { ok: false, reason: 'not-won' };
   if (cutoff !== null && end.moves >= cutoff) return { ok: false, reason: 'not-ranked', cutoff };
-  // one place per player: an entry of an older layout is no longer listed and simply replaced
-  if (own && own.fp === entry.fp && own.moves <= end.moves)
-    return { ok: false, reason: 'not-better' };
+  // one place per player
+  if (own && own.moves <= end.moves) return { ok: false, reason: 'not-better' };
   return { ok: true, moves: end.moves, record: !previous || end.moves < previous.moves, previous };
 }
 

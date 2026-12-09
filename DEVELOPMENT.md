@@ -289,11 +289,14 @@ The ranking:
   253 `PFO+`).
 - A player entry with the same author and moves as a listed repository solution is the same
   solution, listed once (as the player's entry).
-- Entries are kept only for the current layout (fingerprint) and only while in the top 10.
+- Entries are kept only while in the top 10. The layout fingerprint is stored with each entry and
+  sent by `/best` (v1.1.x games show a live record only when it matches theirs), but nothing is
+  refused or hidden on it: the Worker replays every run on the level it bundles, and a released
+  level does not change its play (see the rules of thumb below).
 - Initials: `ABC`, or one separator (`.` or `-`) in the middle or last position (`J.P`, `JP-`), a
   letter first; a blocklist refuses some. A player who does not sign is `???`.
 - `ABC+` is an optimized solution (see `# by ... optimized` below). Any repository row shown `ABC+`
-  is hidden once a player entry for the current layout equals or beats its moves; a row `ABC` stays.
+  is hidden once a player entry equals or beats its moves; a row `ABC` stays.
 - The game's "doable in N (by ABC)" after the grand master limit shows whenever the record (the
   built-in one or `/best`'s) beats that limit, **grand master held or not** (the ranking shows the
   record to everyone anyway).
@@ -372,17 +375,18 @@ Release: `npm run deploy -w @puzzlecave/records` with each release (see "Publish
 One Worker and one database serve both the release and the preview of `main` (same origin, same
 default URL). Rules of thumb:
 
-- **Additive changes** (new levels, new chapters, new or better `.sol`, new `# by` lines): deploy
-  the Worker from `main` as soon as they land. The preview can use them at once; the release never
-  sends runs for levels it does not have, and existing levels keep their fingerprint, so nothing
-  conflicts.
-- **Changing an existing level's layout**: deploy the Worker **at the release**, not before.
-  Otherwise the release's runs on that level are refused as another version and stay pending until
-  the release ships. The level's ranking entries are dropped (they belong to the old puzzle).
+- **Additive changes** (new levels, new chapters, new or better `.sol`, new `# by` lines) and
+  **layout changes that keep the play** (a wall frame added or cropped): deploy the Worker from
+  `main` as soon as they land. The preview can use them at once; the release never sends runs for
+  levels it does not have, and a run played on the older layout replays the same on the new one.
+  A v1.1.x game ignores the live record of a level whose layout changed until it gets the release.
+- **A released level does not change its play.** If it ever must, deploy the Worker at the
+  release with a migration that empties that level's ranking (its entries belong to the old
+  puzzle): the Worker no longer tells layouts apart.
 - **The preview plays for real**: runs sent from the preview enter the real ranking, and a real
   record opens a real issue. Choose anonymous or not taking part when testing, or accept your
   initials in the ranking.
-- A forgotten deploy breaks nothing: runs on unknown or changed levels stay pending on the player's
+- A forgotten deploy breaks nothing: runs on unknown levels stay pending on the player's
   side until the Worker knows them.
 
 Bringing a record in: write the solution into `levels/solutions/<id>.sol` with a

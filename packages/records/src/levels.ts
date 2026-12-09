@@ -21,7 +21,10 @@ export interface FixedRow {
 
 export interface LevelEntry {
   level: LevelData;
-  /** levelFingerprint(level): a submission or stored record of another layout does not count */
+  /**
+   * levelFingerprint(level): stored with each entry and sent by /best (v1.1.x games show a live
+   * record only when it matches theirs); nothing is refused or hidden on it
+   */
   fp: string;
   /**
    * the saved solution's moves (bestKnownMoves): the record reference, which a new record must

@@ -75,7 +75,7 @@ describe('GET /best', () => {
   it("gives each bundled level's first, cutoff and count, the baseline included, cacheable", async () => {
     const store = await storeWith([
       row(50, { by: 'ABC' }),
-      row(60, { level: 'pc-07', fp: 'deadbeef' }), // an older layout
+      row(60, { level: 'pc-07', fp: 'deadbeef' }), // an older layout: counts too
       row(70, { level: 'pc-gone', fp: 'cafebabe' }), // a level no longer bundled
     ]);
     const res = await handle(get('/best'), env, { store });
@@ -92,9 +92,9 @@ describe('GET /best', () => {
     const pc07 = levels['pc-07']!;
     expect(pc07.by).toBeUndefined();
     expect(body['pc-07']).toEqual({
-      top: { moves: pc07.best, by: null },
+      top: pc07.best! < 60 ? { moves: pc07.best, by: null } : { moves: 60, by: 'XYZ' },
       cutoff: null,
-      count: 0,
+      count: 1,
       fp: pc07.fp,
     });
     expect(body).not.toHaveProperty('pc-gone');
@@ -344,7 +344,7 @@ describe('POST /submit', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('prunes to 10 entries: the one pushed out and the older layouts go', async () => {
+  it('prunes to 10 entries, whatever their layout: the ones pushed out go', async () => {
     const store = await storeWith([
       ...Array.from({ length: 8 }, (_, i) => row(N - 8 + i)),
       row(N + 1),
@@ -356,14 +356,14 @@ describe('POST /submit', () => {
     expect(await res.json()).toEqual({
       ok: true,
       moves: N,
-      rank: 9,
+      rank: 10,
       record: false,
       at: expect.any(Number),
     });
     const left = await store.list('pc-04');
     expect(left).toHaveLength(10);
     expect(left.map((e) => e.by)).not.toContain('OUT');
-    expect(left.map((e) => e.by)).not.toContain('OLD');
+    expect(left.map((e) => e.by)).toContain('OLD');
     expect(await store.list('pc-07')).toHaveLength(1);
   });
 
@@ -441,11 +441,13 @@ describe('POST /submit with a ranking id: one place per player', () => {
     expect((await store.list('pc-04')).map((e) => e.by).sort()).toEqual(['ABC', 'XYZ']);
   });
 
-  it('same owner, an entry of an older layout: replaced, whatever its moves', async () => {
+  it('same owner, an entry of an older layout: kept when better, like any other', async () => {
     const store = await storeWith([row(1, { owner: sha256(ID), fp: 'deadbeef' })]);
     const res = await handle(submit(run), env, { store, fetchImpl: github() });
-    expect(await res.json()).toMatchObject({ ok: true, moves: N });
-    expect(await store.list('pc-04')).toEqual([expect.objectContaining({ moves: N, fp: pc04.fp })]);
+    expect(await res.json()).toMatchObject({ ok: false, reason: 'not-better' });
+    expect(await store.list('pc-04')).toEqual([
+      expect.objectContaining({ moves: 1, fp: 'deadbeef' }),
+    ]);
   });
 
   it('refuses an id without a signature', async () => {

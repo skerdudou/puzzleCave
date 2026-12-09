@@ -145,9 +145,9 @@ describe('rankingFor', () => {
     expect(ranking.some((r) => r.by === 'LAT')).toBe(false);
   });
 
-  it('drops the entries of another layout', () => {
+  it('keeps the entries of another layout (a level does not change its play)', () => {
     const ranking = rankingFor(entry, [stored(10, { fp: 'old' }), stored(55)]);
-    expect(ranking.map((r) => r.moves)).toEqual([50, 55]);
+    expect(ranking.map((r) => r.moves)).toEqual([10, 50, 55]);
   });
 
   it('lists a baseline already present as a player entry once', () => {
@@ -166,8 +166,8 @@ describe('rankingFor', () => {
       expect(rankingFor(optimized, [stored(moves)]).map((r) => r.by)).toEqual(['ABC']);
     }
     expect(rankingFor(optimized, [stored(254)]).map((r) => r.by)).toEqual(['PFO+', 'ABC']);
-    // an entry of another layout does not count
-    expect(rankingFor(optimized, [stored(200, { fp: 'old' })]).map((r) => r.by)).toEqual(['PFO+']);
+    // an entry of another layout counts too
+    expect(rankingFor(optimized, [stored(200, { fp: 'old' })]).map((r) => r.by)).toEqual(['ABC']);
   });
 
   it('keeps a plain baseline in place', () => {

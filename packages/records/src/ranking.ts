@@ -35,8 +35,9 @@ export function fixedRows(entry: LevelEntry): FixedRow[] {
 
 /** The ranking with the stored entries' ids (the router prunes the others). */
 export function rankedRows(entry: LevelEntry, stored: readonly StoredEntry[]): RankedRow[] {
-  const current = stored.filter((e) => e.fp === entry.fp);
-  const rows: Omit<RankedRow, 'rank'>[] = current.map(({ id, moves, by, at, mode }) => ({
+  // every stored entry counts, whatever layout it was played on: a level does not change its play
+  // once released (a migration empties its ranking if it ever must)
+  const rows: Omit<RankedRow, 'rank'>[] = stored.map(({ id, moves, by, at, mode }) => ({
     id,
     moves,
     by,
@@ -48,7 +49,7 @@ export function rankedRows(entry: LevelEntry, stored: readonly StoredEntry[]): R
     // repository); an optimized one (ABC+) makes way once a player entry equals or beats it
     const optimized = f.by.endsWith('+');
     if (
-      current.some(
+      stored.some(
         (e) => (e.by === f.by && e.moves === f.moves) || (optimized && e.moves <= f.moves),
       )
     )

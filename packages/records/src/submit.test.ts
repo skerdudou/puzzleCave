@@ -108,11 +108,8 @@ describe('checkSubmission', () => {
     });
   });
 
-  it('3. version: another fingerprint', () => {
-    expect(checkSubmission(input({ fp: '00000000' }), beatable, [])).toEqual({
-      ok: false,
-      reason: 'version',
-    });
+  it('3. another fingerprint is not refused: the replay decides', () => {
+    expect(checkSubmission(input({ fp: '00000000' }), beatable, [])).toMatchObject({ ok: true });
   });
 
   it('4. no-ranking: the level is in a chapter without ranking', () => {
@@ -195,13 +192,12 @@ describe('checkSubmission', () => {
     });
   });
 
-  it('6. entries of another layout do not fill the ranking', () => {
+  it('6. entries of another layout count like any other', () => {
     const stale = range(1, 9, { fp: 'deadbeef' });
-    expect(checkSubmission(input(), beatable, stale)).toEqual({
+    expect(checkSubmission(input(), beatable, stale)).toMatchObject({
       ok: true,
       moves: best,
-      record: true,
-      previous: { moves: best + 10, by: 'PFO' },
+      record: false,
     });
   });
 
@@ -345,9 +341,12 @@ describe('one place per player', () => {
     });
   });
 
-  it("the player's entry of an older layout does not count", () => {
+  it("the player's entry of an older layout counts too", () => {
     const own = stored({ moves: 1, owner: 'me', fp: 'deadbeef' });
-    expect(checkSubmission(input(), beatable, [own], own)).toMatchObject({ ok: true });
+    expect(checkSubmission(input(), beatable, [own], own)).toEqual({
+      ok: false,
+      reason: 'not-better',
+    });
   });
 });
 
@@ -389,11 +388,7 @@ describe('without an id (a non-participant, or a game still on v1.1.1): records 
       });
   });
 
-  it('still checks the layout and the replay', () => {
-    expect(checkSubmission({ ...bare, fp: '00000000' }, beatable, [])).toEqual({
-      ok: false,
-      reason: 'version',
-    });
+  it('still checks the replay', () => {
     expect(checkSubmission({ ...bare, moves: 'U' }, beatable, [])).toEqual({
       ok: false,
       reason: 'not-won',

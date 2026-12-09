@@ -1,5 +1,3 @@
-import { levelFingerprint } from '@puzzlecave/core';
-import { levelById } from '../levels';
 import { PREVIEW } from '../preview';
 import { browserStorage, type KV } from '../save';
 import { ID_SHAPE } from '../stats/identity';
@@ -53,12 +51,11 @@ function load(storage: KV | null, key: string): Submission[] {
 
 /**
  * Submissions not delivered yet (offline, a Worker error), one per level (the shortest): in
- * memory, mirrored to `storage` (null: memory only). `fpOf` gives a level's current fingerprint.
+ * memory, mirrored to `storage` (null: memory only).
  */
 export function makePending(
   storage: KV | null,
   key: string,
-  fpOf: (id: string) => string | undefined,
   /** called with each accepted listed submission, to show it as the live record at once */
   onAccepted: (s: Submission, answer: Accepted) => void = () => {},
   /** called with the level and the time of each accepted listed submission (the player's own entries) */
@@ -105,18 +102,18 @@ export function makePending(
       save();
     },
     take: (): Submission[] => [...list],
-    /** Drops what no longer matches its level or the player's id, sends the rest, keeps what may succeed later. */
+    /** Drops what no longer matches the player's id or beats no record, sends the rest, keeps what may succeed later. */
     async flush(send: Send): Promise<void> {
       const done: Submission[] = [];
       const id = currentId?.();
       const todo = list.filter((p) => {
-        // another level now, or another ranking id (the player left the ranking, or the cloud
+        // another ranking id (the player left the ranking, or the cloud
         // save brought another device's id): dropped without a message
         const otherId = p.id !== undefined && id !== undefined && p.id !== id;
         // a record only, no longer one: dropped too
         const record = p.id === undefined ? recordOf(p.level) : undefined;
         const beaten = record !== undefined && p.moves.length >= record.moves;
-        if (p.fp === fpOf(p.level) && !otherId && !beaten) return true;
+        if (!otherId && !beaten) return true;
         done.push(p);
         return false;
       });
@@ -143,17 +140,9 @@ export function makePending(
   };
 }
 
-const fpOf = (id: string) => {
-  try {
-    return levelFingerprint(levelById(id));
-  } catch {
-    return undefined;
-  }
-};
 const pending = makePending(
   browserStorage(),
   PENDING_KEY,
-  fpOf,
   (s, a) => applyAccepted(s.level, s.fp, s.by ?? ANONYMOUS, a.moves, a.record),
   markSent,
   () => rankingSave()?.ranking?.id ?? null,

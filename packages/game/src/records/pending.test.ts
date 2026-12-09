@@ -13,7 +13,6 @@ const sub = (moves: string, level = 'a', fp = 'fp-a'): Submission => ({
   by: 'ABC',
   fp,
 });
-const fpOf = (id: string) => `fp-${id}`;
 function memory() {
   const m = new Map<string, string>();
   return {
@@ -23,7 +22,7 @@ function memory() {
 }
 
 test('two adds for one level keep the shorter', () => {
-  const p = makePending(memory(), 'k', fpOf);
+  const p = makePending(memory(), 'k');
   p.add(sub('UUUU'));
   p.add(sub('UU'));
   p.add(sub('UUU'));
@@ -47,9 +46,9 @@ test('malformed stored entries are dropped at load', () => {
       { ...good, fp: undefined },
     ]),
   );
-  expect(makePending(kv, 'k', fpOf).take()).toEqual([good]);
+  expect(makePending(kv, 'k').take()).toEqual([good]);
   kv.setItem('k', JSON.stringify({ not: 'a list' }));
-  expect(makePending(kv, 'k', fpOf).take()).toEqual([]);
+  expect(makePending(kv, 'k').take()).toEqual([]);
 });
 
 test.each([
@@ -60,7 +59,7 @@ test.each([
   ['not-ranked', 0],
   ['no-ranking', 0],
 ])('flush with %s keeps %i entries', async (answer, kept) => {
-  const p = makePending(memory(), 'k', fpOf);
+  const p = makePending(memory(), 'k');
   p.add(sub('UU'));
   const send = vi
     .fn()
@@ -71,23 +70,23 @@ test.each([
 });
 
 test('flush with ok removes the entry', async () => {
-  const p = makePending(memory(), 'k', fpOf);
+  const p = makePending(memory(), 'k');
   p.add(sub('UU'));
   await p.flush(async () => ({ ok: true, moves: 2, rank: 1, record: true, at: 111 }));
   expect(p.take()).toEqual([]);
 });
 
-test('an entry whose fp no longer matches is dropped without send', async () => {
-  const p = makePending(memory(), 'k', fpOf);
+test('an entry played on another layout is still sent', async () => {
+  const p = makePending(memory(), 'k');
   p.add(sub('UU', 'a', 'old'));
-  const send = vi.fn();
+  const send = vi.fn(async () => ({ ok: true, moves: 2, rank: 1, record: true, at: 111 }) as const);
   await p.flush(send);
-  expect(send).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(1);
   expect(p.take()).toEqual([]);
 });
 
 test('flush survives a send that throws, keeping the entry', async () => {
-  const p = makePending(memory(), 'k', fpOf);
+  const p = makePending(memory(), 'k');
   p.add(sub('UU'));
   await p.flush(async () => {
     throw new Error('boom');
@@ -97,16 +96,16 @@ test('flush survives a send that throws, keeping the entry', async () => {
 
 test('storage persists across instances; null storage does not', () => {
   const st = memory();
-  makePending(st, 'k', fpOf).add(sub('UU'));
-  expect(makePending(st, 'k', fpOf).take()).toHaveLength(1);
-  makePending(null, 'k', fpOf).add(sub('UU'));
-  expect(makePending(null, 'k', fpOf).take()).toEqual([]);
+  makePending(st, 'k').add(sub('UU'));
+  expect(makePending(st, 'k').take()).toHaveLength(1);
+  makePending(null, 'k').add(sub('UU'));
+  expect(makePending(null, 'k').take()).toEqual([]);
 });
 
 test('an accepted entry is handed to onAccepted and marked as sent; a refusal is not', async () => {
   const onAccepted = vi.fn();
   const onSent = vi.fn();
-  const p = makePending(memory(), 'k', fpOf, onAccepted, onSent);
+  const p = makePending(memory(), 'k', onAccepted, onSent);
   p.add(signed('UU'));
   const answer = { ok: true as const, moves: 2, rank: 3, record: false, at: 777 };
   await p.flush(async () => answer);
@@ -141,12 +140,12 @@ test('stored entries may carry an id (with a signature) or neither', () => {
       { ...signed('UR'), level: 'd', by: undefined },
     ]),
   );
-  expect(makePending(kv, 'k', fpOf).take()).toEqual([signed('UU'), unsigned('UD', 'b')]);
+  expect(makePending(kv, 'k').take()).toEqual([signed('UU'), unsigned('UD', 'b')]);
 });
 
 test("an entry of another ranking id than the save's (or of none) is dropped unsent", async () => {
   let current: string | null = OTHER;
-  const p = makePending(memory(), 'k', fpOf, undefined, undefined, () => current);
+  const p = makePending(memory(), 'k', undefined, undefined, () => current);
   p.add(signed('UU'));
   p.add(unsigned('UD', 'b'));
   const send = vi.fn().mockResolvedValue('network');
@@ -172,7 +171,7 @@ test.each([
   ['origin', 1],
   ['not-better', 0],
 ])('flush with %s keeps %i entries', async (reason, kept) => {
-  const p = makePending(memory(), 'k', fpOf);
+  const p = makePending(memory(), 'k');
   p.add(signed('UU'));
   await p.flush(async () => ({ ok: false, reason }) as never);
   expect(p.take()).toHaveLength(kept);
@@ -181,7 +180,7 @@ test.each([
 test('an accepted record sent without an id is neither the live record nor an own entry', async () => {
   const onAccepted = vi.fn();
   const onSent = vi.fn();
-  const p = makePending(memory(), 'k', fpOf, onAccepted, onSent);
+  const p = makePending(memory(), 'k', onAccepted, onSent);
   p.add(unsigned('UU'));
   await p.flush(async () => ({ ok: true, moves: 2, rank: null, record: true, at: 5 }));
   expect(p.take()).toEqual([]);
@@ -194,7 +193,6 @@ test("an entry of the save's id is sent with the save's signature now, not the o
   const p = makePending(
     memory(),
     'k',
-    fpOf,
     undefined,
     undefined,
     () => ID,
@@ -210,7 +208,7 @@ test("an entry of the save's id is sent with the save's signature now, not the o
 });
 
 test('an id-less entry (one of v1.1.1 too, signed) is sent without a signature', async () => {
-  const p = makePending(memory(), 'k', fpOf, undefined, undefined, () => null);
+  const p = makePending(memory(), 'k', undefined, undefined, () => null);
   p.add(sub('UU'));
   const send = vi.fn().mockResolvedValue('network');
   await p.flush(send);
@@ -223,7 +221,6 @@ test('an id-less entry no longer strictly below the best known is dropped unsent
   const p = makePending(
     memory(),
     'k',
-    fpOf,
     undefined,
     undefined,
     () => null,

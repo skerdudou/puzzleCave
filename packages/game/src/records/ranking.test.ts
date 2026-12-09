@@ -7,7 +7,6 @@ import { makeEffectiveRecord, makeEntersRanking, makeLiveRecords } from './liveR
 import { makeSent } from './sent';
 import { defaultSave, parseSave, SENT_MAX, type SaveData } from '../save';
 
-const fpOf = (id: string) => `fp-${id}`;
 const live = (
   moves: number,
   by: string | null,
@@ -19,7 +18,7 @@ const live = (
 afterEach(() => vi.unstubAllGlobals());
 
 test('a null author is shown as no author', () => {
-  const eff = makeEffectiveRecord({ a: 20 }, { a: 'ABC' }, fpOf, () => ({ a: live(18, null) }));
+  const eff = makeEffectiveRecord({ a: 20 }, { a: 'ABC' }, () => ({ a: live(18, null) }));
   expect(eff('a')).toEqual({ moves: 18, by: undefined });
 });
 
@@ -29,7 +28,6 @@ const enters = (
 ) =>
   makeEntersRanking(
     builtIn,
-    fpOf,
     () => table,
     (id) => id !== 'plain',
   );
@@ -46,10 +44,10 @@ test('entersRanking: without live data, only a run below the built-in record', (
   expect(enters({}, {})('a', 5)).toBeUndefined();
 });
 
-test('entersRanking: a live entry with another fp is as no live data', () => {
+test('entersRanking: a live entry of another layout still counts', () => {
   const e = enters({ a: live(10, 'X', 'old', 12) });
   expect(e('a', 25)).toBeUndefined();
-  expect(e('a', 19)).toEqual({ record: true });
+  expect(e('a', 11)).toEqual({ record: false });
 });
 
 test('entersRanking: below the cutoff enters, at or above does not; record is below top', () => {
@@ -84,11 +82,11 @@ test('applyAccepted: keeps the cutoff, caps the count, ignores a non-record', as
   expect(lr.table().a).toEqual(live(8, 'ABC', 'fp-a', 14, 10));
 });
 
-test('applyAccepted: another layout is replaced by a one-entry ranking', async () => {
+test('applyAccepted: a cached entry of another layout is updated like any other', async () => {
   const lr = makeLiveRecords(null, 'k');
   await lr.refresh(async () => ({ a: live(10, 'X', 'old', 14, 9) }));
   lr.applyAccepted('a', 'fp-a', 'ABC', 8, true);
-  expect(lr.table().a).toEqual(live(8, 'ABC', 'fp-a', null, 1));
+  expect(lr.table().a).toEqual(live(8, 'ABC', 'old', 14, 10));
 });
 
 test('fetchBoard: valid rows kept, bad ones dropped, failures give null', async () => {
