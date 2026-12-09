@@ -13,6 +13,7 @@ import {
   texturePixels,
 } from '../render/smoothing';
 import { t } from '../i18n';
+import { prefetchMusic } from '../music';
 import { makeButton, px, textStyle } from '../ui';
 
 export const TEXTURES = [
@@ -52,7 +53,6 @@ export class BootScene extends Phaser.Scene {
   preload(): void {
     for (const t of TEXTURES) this.load.image(t, `textures/${t}.png`);
     this.load.audio('music-menu', 'music/RPG-Battle-Climax.mp3');
-    this.load.audio('music-game', 'music/Self-Destruct-Sequence.mp3');
     this.load.on('loaderror', (file: Phaser.Loader.File) => this.failed.push(file.key));
   }
   create(): void {
@@ -106,6 +106,8 @@ export class BootScene extends Phaser.Scene {
     // a new version found at start-up is applied before any screen shows (the page reloads);
     // else the screen the game was on before an update, the welcome screen (once per player), or
     // the main menu (pwa.ts startScreen)
+    // the chapters' musics, downloaded meanwhile (music.ts)
+    prefetchMusic(this);
     void afterStartCheck().then((applying) => {
       if (applying) return;
       const { scene, data } = startScreen();

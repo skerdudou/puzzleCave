@@ -23,7 +23,7 @@ import { keepAwake } from '../wakeLock';
 import { directionLabels } from '../input/keyboardLabels';
 import { hasMaster, levelById, levelTitle } from '../levels';
 import { introLines } from '../levelIntro';
-import { syncMusic } from '../music';
+import { levelMusic, syncMusic } from '../music';
 import { chapterTint } from '../render/ambience';
 import { AnimClock } from '../render/animTiming';
 import { AmbienceView, HUD_DEPTH } from '../render/AmbienceView';
@@ -319,7 +319,7 @@ export class GameScene extends Phaser.Scene {
       this.ambience.destroy();
       this.board.destroy();
     });
-    syncMusic(this, app.data.settings.sound, 'music-game');
+    syncMusic(this, app.data.settings.sound, levelMusic(this.level.id));
     setDebug({
       scene: 'Game',
       levelId: this.level.id,
@@ -1061,7 +1061,7 @@ export class GameScene extends Phaser.Scene {
     s.sound = on;
     s.sfx = on;
     app.persist();
-    syncMusic(this, on, 'music-game');
+    syncMusic(this, on, levelMusic(this.level.id));
     this.muteButton?.setText(muteIcon());
     showNotice(t(on ? 'unmuted' : 'muted'));
     setDebug({ settings: { ...s } });

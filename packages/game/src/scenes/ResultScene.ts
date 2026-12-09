@@ -35,6 +35,7 @@ import {
 import { planReveal, prefersReducedMotion, type RevealSlot } from '../medalReveal';
 import { showToast } from '../notice';
 import { runSubmission, sendRun, type SendOutcome } from '../records/autoSend';
+import { levelMusic, preloadMusic } from '../music';
 import { MedalReveal, type MedalSpot } from '../render/MedalReveal';
 import {
   COLORS,
@@ -282,6 +283,8 @@ export class ResultScene extends Phaser.Scene {
     // the bottom of the records' column (a low screen: the outcome line goes under it)
     const contentBottom = y;
     const next = this.nextLevel(levelId);
+    // the next level's chapter music, ready before Next (a new chapter's first level)
+    if (next && app.data.settings.sound) preloadMusic(this, levelMusic(next));
     const replay = () => this.scene.start('Game', { levelId, mode });
     const goNext = () => next && this.scene.start('Game', { levelId: next, mode: 'normal' });
     const menu = () => this.scene.start('Select', { levelId });

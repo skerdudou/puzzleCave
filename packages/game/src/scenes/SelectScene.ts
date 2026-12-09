@@ -37,7 +37,7 @@ import {
   thresholdRows,
   type MedalKind,
 } from '../medalInfo';
-import { syncMusic } from '../music';
+import { chapterMusic, preloadMusic, syncMusic } from '../music';
 import { arrowLevels, arrowTargetOpen } from '../selectNav';
 import {
   COLORS,
@@ -162,6 +162,7 @@ export class SelectScene extends Phaser.Scene {
       this.clipMask = undefined;
     });
     syncMusic(this, app.data.settings.sound, 'music-menu');
+    this.preloadChapterMusic();
     setDebug({ scene: 'Select', chapter: chapters[this.ci]?.id, levelId: this.currentId() });
   }
 
@@ -901,6 +902,11 @@ export class SelectScene extends Phaser.Scene {
     });
   }
 
+  /** the shown chapter's music, downloaded ahead so its levels start with it */
+  private preloadChapterMusic(): void {
+    if (app.data.settings.sound) preloadMusic(this, chapterMusic(this.ci));
+  }
+
   private switchChapter(delta: number, li = 0): void {
     const ci = this.ci + delta;
     if (ci < 0 || ci >= chapters.length) return;
@@ -912,6 +918,7 @@ export class SelectScene extends Phaser.Scene {
     this.pageShift = 0;
     setDebug({ pageShift: 0 });
     this.redraw();
+    this.preloadChapterMusic();
   }
 
   private play(mode: Mode): void {
