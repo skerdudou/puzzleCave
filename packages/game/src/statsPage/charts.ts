@@ -73,6 +73,8 @@ interface ChartSpec {
   extent?: [number, number];
   /** a value's axis label (default: the value); every value gets one when it fits */
   tick?: (v: number) => string;
+  /** without data: this text in place of the chart */
+  empty?: string;
 }
 
 /** The markers, those at the same place merged into one label. */
@@ -87,7 +89,7 @@ function markers(list: (Marker | null)[]): Marker[] {
   return out.sort((a, b) => a.x - b.x);
 }
 
-/** The specs of a level's charts, those without data left out. */
+/** The specs of a level's charts, those without data left out but the first-win one. */
 export function chartSpecs(s: LevelStats, level: LevelData): ChartSpec[] {
   const th = resolveThresholds(level.thresholds);
   const specs: ChartSpec[] = [];
@@ -172,23 +174,28 @@ export function chartSpecs(s: LevelStats, level: LevelData): ChartSpec[] {
     });
   }
 
-  if (s.firstWin.length > 0) {
-    specs.push({
-      title: 'Essais avant la 1re victoire',
-      h: s.firstWin,
-      minStep: 1,
-      anchor: 1,
-      markers: [],
-      range: (lo, hi) => (lo === hi ? plural(lo, 'essai', 'essais') : `${lo}–${hi} essais`),
-      overLabel: (from) => `≥ ${from}`,
-      time: false,
-      summary: [
-        players(total(s.firstWin)),
-        `médiane ${plural(median(s.firstWin)!, 'essai', 'essais')}`,
-        `${pct(shareAtMost(s.firstWin, 1))} du premier coup`,
-      ].join(' · '),
-    });
-  }
+  // shown even without data: it is only counted since version 1.1.3
+  const hasFirstWin = s.firstWin.length > 0;
+  specs.push({
+    title: 'Essais avant la 1re victoire',
+    h: s.firstWin,
+    minStep: 1,
+    anchor: 1,
+    markers: [],
+    range: (lo, hi) => (lo === hi ? plural(lo, 'essai', 'essais') : `${lo}–${hi} essais`),
+    overLabel: (from) => `≥ ${from}`,
+    time: false,
+    summary: hasFirstWin
+      ? [
+          players(total(s.firstWin)),
+          `médiane ${plural(median(s.firstWin)!, 'essai', 'essais')}`,
+          `${pct(shareAtMost(s.firstWin, 1))} du premier coup`,
+        ].join(' · ')
+      : '',
+    empty: hasFirstWin
+      ? undefined
+      : 'Pas encore de données : comptée pour les niveaux gagnés pour la première fois depuis la version 1.1.3.',
+  });
   return specs;
 }
 
@@ -228,6 +235,66 @@ export function histogramSpec(agg: StatsAggregates, kind: 'launches' | 'play'): 
   };
 }
 
+const MONTHS = [
+  'janv.',
+  'févr.',
+  'mars',
+  'avr.',
+  'mai',
+  'juin',
+  'juil.',
+  'août',
+  'sept.',
+  'oct.',
+  'nov.',
+  'déc.',
+] as const;
+
+/** A UTC day (YYYY-MM-DD) as its short French date: "9 déc.". */
+function shortDay(day: string): [day: number, month: string] {
+  const [, m, d] = day.split('-').map(Number);
+  return [d ?? 0, MONTHS[(m ?? 1) - 1] ?? ''];
+}
+
+/**
+ * The chart of the players active each day of the last 30 (the value is the day's index, oldest
+ * first); null when the aggregates lack it (an older Worker).
+ */
+export function activeDaysSpec(agg: StatsAggregates): ChartSpec | null {
+  const days = agg.activeDays;
+  if (!Array.isArray(days) || days.length === 0) return null;
+  const label = (i: number) => {
+    const day = days[i]?.[0];
+    if (day === undefined) return '';
+    const [d, m] = shortDay(day);
+    return `${d} ${m}`;
+  };
+  const counts = days.map(([, c]) => c);
+  const today = counts.at(-1) ?? 0;
+  return {
+    title: 'Joueurs actifs par jour',
+    h: counts.map((c, i): [number, number] => [i, c]),
+    minStep: 1,
+    anchor: 0,
+    markers: [],
+    // merged days, on a narrow screen: "8–9 déc.", "30 nov.–3 déc."
+    range: (lo, hi) => {
+      if (lo === hi) return label(lo);
+      const [d0, m0] = shortDay(days[lo]?.[0] ?? '');
+      const [, m1] = shortDay(days[Math.min(hi, days.length - 1)]?.[0] ?? '');
+      const end = label(Math.min(hi, days.length - 1));
+      return m0 === m1 ? `${d0}–${end}` : `${label(lo)}–${end}`;
+    },
+    overLabel: () => '',
+    time: false,
+    summary: [`max ${players(Math.max(...counts))} par jour`, `aujourd’hui ${players(today)}`].join(
+      ' · ',
+    ),
+    extent: [0, days.length - 1],
+    tick: label,
+  };
+}
+
 /** The smallest 1-2-5 step from `min` up that cuts `span` into at most `count` parts. */
 function niceStep(span: number, count: number, min = 1): number {
   for (let p = 1; ; p *= 10) {
@@ -250,6 +317,10 @@ const CHAR_W = 6.2;
 function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
   const fig = el('figure', 'chart');
   fig.append(el('figcaption', undefined, spec.title));
+  if (spec.empty !== undefined) {
+    fig.append(el('p', 'chart-sum', spec.empty));
+    return fig;
+  }
 
   const W = Math.max(260, width);
   const extent: [number, number] | undefined =
@@ -505,16 +576,18 @@ export function openDialog(title: string, content: Content): void {
 
 /** Opens the dialog on a level's charts. */
 export function openCharts(stats: LevelStats, level: LevelData, title: string): void {
-  openDialog(title, (width, tip) => {
-    const specs = chartSpecs(stats, level);
-    if (specs.length === 0) return [el('p', undefined, 'Pas encore de données.')];
-    return specs.map((spec) => chart(spec, width, tip));
-  });
+  // (never empty: the first-win section is always there)
+  openDialog(title, (width, tip) =>
+    chartSpecs(stats, level).map((spec) => chart(spec, width, tip)),
+  );
 }
 
-/** Opens the dialog on one chart (a histogram of the players). */
-export function openChart(title: string, spec: ChartSpec): void {
-  openDialog(title, (width, tip) => [chart(spec, width, tip)]);
+/** Opens the dialog on one chart (a histogram of the players), with a note under it. */
+export function openChart(title: string, spec: ChartSpec, note?: string): void {
+  openDialog(title, (width, tip) => [
+    chart(spec, width, tip),
+    ...(note === undefined ? [] : [el('p', 'note', note)]),
+  ]);
 }
 
 /** The small chart icon of a level row's button (three columns, in the text colour). */

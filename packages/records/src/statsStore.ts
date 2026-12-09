@@ -32,6 +32,8 @@ export interface StatsAggregates {
   playHist: number[];
   /** setting key → value (as a string) → players active in 30 days; includes 'platform' */
   settings: Record<string, Record<string, number>>;
+  /** the players active each UTC day: the last 30 days ending today, oldest first (0 if none) */
+  activeDays: [string, number][];
 }
 
 export interface StatsStore {
@@ -42,7 +44,7 @@ export interface StatsStore {
   apply(t: Totals, now: number, dailyRows: number): Promise<ApplyResult>;
   /** Deletes the player and its levels. */
   forget(id: string): Promise<void>;
-  /** Deletes the players unseen for a long time, and the old budget days. */
+  /** Deletes the players unseen for a long time, the old budget days and the old active days. */
   purge(now: number): Promise<void>;
   /** The aggregates for the stats page; `chapters` are the level ids of each chapter. */
   aggregates(now: number, chapters: readonly (readonly string[])[]): Promise<StatsAggregates>;
@@ -63,24 +65,33 @@ export const STATS_DAILY_ROWS = 60_000;
 const DAY_MS = 24 * 3600 * 1000;
 const RETENTION_DAYS = 760;
 const BUDGET_DAYS = 7;
+/** How long the daily active counts are kept. */
+const ACTIVE_DAYS_KEPT = 400;
+/** The days of `activeDays` in the aggregates. */
+const ACTIVE_DAYS_SHOWN = 30;
 
 /** The UTC date, YYYY-MM-DD. */
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
-/** The statistics in D1 (see migrations/0002_stats.sql, 0004_stats_totals.sql). */
+/**
+ * The statistics in D1 (see migrations/0002_stats.sql, 0004_stats_totals.sql,
+ * 0006_stats_days.sql).
+ */
 export class D1StatsStore implements StatsStore {
   constructor(private readonly db: D1Database) {}
 
   async apply(t: Totals, now: number, dailyRows: number): Promise<ApplyResult> {
     const stored = await this.db
-      .prepare('SELECT stamp FROM players WHERE id = ?')
+      .prepare('SELECT stamp, last_seen FROM players WHERE id = ?')
       .bind(t.id)
-      .first<{ stamp: number }>();
+      .first<{ stamp: number; last_seen: number }>();
     if (stored && t.stamp < stored.stamp) return 'stale';
 
-    // the player row, one row per level and the budget row
-    const rows = 1 + t.levels.length + 1;
     const day = dayOf(now);
+    // the player's first send applied today: they count among the day's actives
+    const firstToday = !stored || dayOf(stored.last_seen) < day;
+    // the player row, one row per level, the day's actives (when counted) and the budget row
+    const rows = 1 + t.levels.length + (firstToday ? 1 : 0) + 1;
     const today = await this.db
       .prepare('SELECT rows FROM stats_budget WHERE day = ?')
       .bind(day)
@@ -144,6 +155,16 @@ export class D1StatsStore implements StatsStore {
           ),
       );
     }
+    if (firstToday) {
+      statements.push(
+        this.db
+          .prepare(
+            `INSERT INTO stats_days (day, players) VALUES (?, 1)
+             ON CONFLICT (day) DO UPDATE SET players = players + 1`,
+          )
+          .bind(day),
+      );
+    }
     statements.push(
       this.db
         .prepare(
@@ -176,6 +197,9 @@ export class D1StatsStore implements StatsStore {
       this.db
         .prepare('DELETE FROM stats_budget WHERE day < ?')
         .bind(dayOf(now - BUDGET_DAYS * DAY_MS)),
+      this.db
+        .prepare('DELETE FROM stats_days WHERE day < ?')
+        .bind(dayOf(now - ACTIVE_DAYS_KEPT * DAY_MS)),
     ]);
   }
 
@@ -303,6 +327,17 @@ export class D1StatsStore implements StatsStore {
       .all<{ k: string; v: string; n: number }>();
     for (const r of settingRows.results) (settings[r.k] ??= {})[r.v] = r.n;
 
+    // the last 30 UTC days ending today, oldest first, 0 for a day without a row
+    const days = Array.from({ length: ACTIVE_DAYS_SHOWN }, (_, i) =>
+      dayOf(now - (ACTIVE_DAYS_SHOWN - 1 - i) * DAY_MS),
+    );
+    const dayRows = await this.db
+      .prepare('SELECT day, players FROM stats_days WHERE day >= ? AND day <= ?')
+      .bind(days[0], days.at(-1))
+      .all<{ day: string; players: number }>();
+    const byDay = new Map(dayRows.results.map((r) => [r.day, r.players]));
+    const activeDays = days.map((d): [string, number] => [d, byDay.get(d) ?? 0]);
+
     return {
       players: { active7, active30, total },
       medianLaunches: await median('launches'),
@@ -312,6 +347,7 @@ export class D1StatsStore implements StatsStore {
       launchesHist,
       playHist,
       settings,
+      activeDays,
     };
   }
 

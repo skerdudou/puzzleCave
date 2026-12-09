@@ -339,6 +339,9 @@ Players and sending (since v1.1.2, design `docs/superpowers/specs/2026-12-07-ran
   settings and platform, sent with the totals) and empties `stats_cache`. Apply it remotely before
   deploying the Worker. Additive: any game version may come before or after (an older client sends
   none, and the stored ones are kept).
+- Migration `0006_stats_days.sql` adds `stats_days` (the players active each UTC day) and empties
+  `stats_cache`. Apply it remotely before deploying the Worker. Additive: any game version may come
+  before or after (the counting is on the Worker's side).
 
 One-time setup, from `packages/records`:
 
@@ -433,7 +436,11 @@ key. What is sent, how it is counted and the privacy rules:
 settings (never the initials: the ranking choice only) and the platform, which is the build-time
 `VITE_PLATFORM` (`[a-z0-9-]{1,16}`, default `web`: the GitHub Pages build sets none; a portal build
 would set its own, e.g. `VITE_PLATFORM=armor`); a change of them alone is sent at the next send
-(`docs/superpowers/specs/2026-12-09-stats-settings-design.md`). The e2e builds send
+(`docs/superpowers/specs/2026-12-09-stats-settings-design.md`). The Worker also counts the players
+active each UTC day (`stats_days`: a player counts on a day with the first send of theirs applied
+that day; a stale send does not count), and `GET /stats` gives the last 30 days (`activeDays`),
+charted on the Stats page beside "actifs sur 30 jours" (counted from migration 0006 on: earlier
+days read 0). The e2e builds send
 nothing unless the page sets the storage flag `puzzlecave.e2e.stats` to `1`
 (`e2e/stats.spec.ts` mocks `http://records.test/stats`).
 
@@ -459,10 +466,11 @@ Deploying first would make the routes fail on missing tables or columns. Deploy 
 from then on v1.1.2 games get 400 for their delta batches and drop them, and v1.1.3 games send
 stamped totals. `0005_stats_settings.sql` adds `players.settings` and `players.platform` and
 empties `stats_cache`; apply it before deploying the Worker. It is additive, so any game version
-may come before or after.
+may come before or after. `0006_stats_days.sql` adds `stats_days` and empties `stats_cache`; the
+same: apply it before deploying the Worker, additive.
 
-- **Cron**: `17 3 * * *` (daily, UTC) deletes the players unseen for 760 days and the old budget
-  days.
+- **Cron**: `17 3 * * *` (daily, UTC) deletes the players unseen for 760 days, the old budget
+  days and the daily active counts older than 400 days.
 - **Budget**: the statistics may write at most 60,000 D1 rows a day (`STATS_DAILY_ROWS`), the rest
   of the free quota being left to the rankings. Past it the Worker answers busy and the games send
   their totals again later; nothing is lost.

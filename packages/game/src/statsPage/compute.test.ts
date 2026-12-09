@@ -12,7 +12,6 @@ import {
   quantile,
   settingRows,
   settingShares,
-  settingsBase,
   shareAtMost,
   type Binned,
   type Histogram,
@@ -328,23 +327,6 @@ describe('settingShares', () => {
   });
 });
 
-describe('settingsBase', () => {
-  it('counts the players who sent the ranking, else the language', () => {
-    expect(settingsBase({ ranking: { off: 2, none: 1 }, lang: { fr: 5 } })).toBe(3);
-    expect(settingsBase({ lang: { fr: 2, en: 1 } })).toBe(3);
-    expect(settingsBase({})).toBe(0);
-    expect(settingsBase(undefined)).toBe(0);
-  });
-
-  it('rows carry their own base', () => {
-    const rows = settingRows({ lang: { fr: 3 }, cloud: { true: 1, false: 1 } }, SUMMARY_SETTINGS)!;
-    expect(rows.map((r) => [r.key, r.base])).toEqual([
-      ['lang', 3],
-      ['cloud', 2],
-    ]);
-  });
-});
-
 describe('settingRows', () => {
   it('names the values of the summary settings, never more than the ranking choice', () => {
     const rows = settingRows(
@@ -391,7 +373,6 @@ describe('settingRows', () => {
       {
         key: 'platform',
         name: 'Plateforme',
-        base: 5,
         shares: [{ value: 'web', label: 'web', count: 5, share: 1 }],
       },
     ]);

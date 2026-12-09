@@ -1,11 +1,17 @@
 import { chapters, levelById } from '../levels';
 import { fetchStatsResult } from '../stats/api';
-import { chartIcon, histogramSpec, openChart, openCharts, openDialog } from './charts';
+import {
+  activeDaysSpec,
+  chartIcon,
+  histogramSpec,
+  openChart,
+  openCharts,
+  openDialog,
+} from './charts';
 import {
   DETAIL_SETTINGS,
   levelRows,
   settingRows,
-  settingsBase,
   SUMMARY_SETTINGS,
   type LevelRow,
   type SettingRow,
@@ -55,19 +61,23 @@ function counts(agg: StatsAggregates): HTMLElement {
   const add = (
     value: string,
     label: string,
-    chart?: [string, ReturnType<typeof histogramSpec>],
+    chart?: [string, ReturnType<typeof histogramSpec>, string?],
   ) => {
     const li = el('li');
     const b = el('b', undefined, value);
-    // the histogram, when the Worker gave it (a result cached by an older one has none)
-    const [title, spec] = chart ?? [];
+    // the chart, when the Worker gave it (a result cached by an older one has none)
+    const [title, spec, note] = chart ?? [];
     if (title && spec)
-      b.append(chartButton(`Répartition – ${title}`, () => openChart(title, spec)));
+      b.append(chartButton(`Répartition – ${title}`, () => openChart(title, spec, note)));
     li.append(b, el('span', undefined, label));
     ul.append(li);
   };
   add(String(agg.players.active7), 'actifs sur 7 jours');
-  add(String(agg.players.active30), 'actifs sur 30 jours');
+  add(String(agg.players.active30), 'actifs sur 30 jours', [
+    'Joueurs actifs par jour (30 derniers jours)',
+    activeDaysSpec(agg),
+    'Le comptage par jour a commencé avec cette version : les jours d’avant affichent 0.',
+  ]);
   add(String(agg.players.total), 'joueurs au total');
   add(num(agg.medianLaunches), 'lancements (médiane, actifs 30 j)', [
     'Lancements',
@@ -80,8 +90,8 @@ function counts(agg: StatsAggregates): HTMLElement {
   return ul;
 }
 
-/** The settings' rows: each value's share, the largest first; "(sur N)" when the base is not `base`. */
-function settingList(rows: SettingRow[], base: number): HTMLElement {
+/** The settings' rows: each value's share, the largest first. */
+function settingList(rows: SettingRow[]): HTMLElement {
   if (rows.length === 0) return el('p', undefined, 'Pas encore de données.');
   const dl = el('dl', 'settings');
   for (const r of rows) {
@@ -92,7 +102,6 @@ function settingList(rows: SettingRow[], base: number): HTMLElement {
       item.append(el('b', undefined, pct(s.share)), document.createTextNode(` ${s.label}`));
       dd.append(item);
     }
-    if (r.base !== base) dd.append(el('span', 'base', `(sur ${r.base})`));
     dl.append(el('dt', undefined, r.name), dd);
   }
   return dl;
@@ -103,24 +112,16 @@ function settingsBlock(agg: StatsAggregates): HTMLElement | null {
   const rows = settingRows(agg.settings, SUMMARY_SETTINGS);
   const details = settingRows(agg.settings, DETAIL_SETTINGS);
   if (!rows || !details) return null;
-  const base = settingsBase(agg.settings);
-  const note = () =>
-    el(
-      'p',
-      'note',
-      `${base} des ${agg.players.active30} joueurs actifs sur 30 jours envoient leurs réglages (le dernier envoi de chacun).`,
-    );
   const box = el('div');
-  box.append(settingList(rows, base));
+  box.append(settingList(rows));
   if (details.length > 0) {
     const more = el('button', 'details-btn', 'Détails');
     more.type = 'button';
     more.addEventListener('click', () =>
-      openDialog('Réglages : détails', () => [settingList(details, base), note()]),
+      openDialog('Réglages : détails', () => [settingList(details)]),
     );
     box.append(more);
   }
-  box.append(note());
   return box;
 }
 

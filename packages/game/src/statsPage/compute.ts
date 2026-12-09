@@ -24,13 +24,15 @@ export interface StatsAggregates {
     }
   >;
   chapters: { first: string; any: number; all: number }[];
-  // the three below can be missing: a result cached by an older Worker (up to 10 minutes)
+  // the four below can be missing: a result cached by an older Worker (up to 10 minutes)
   /** over the players active in 30 days: 7 counts, in the order of LAUNCH_BUCKETS */
   launchesHist?: number[];
   /** over the players active in 30 days: 7 counts, in the order of PLAY_BUCKETS */
   playHist?: number[];
   /** setting key → value (as a string) → players active in 30 days; includes 'platform' */
   settings?: Record<string, Record<string, number>>;
+  /** the players active each UTC day: the last 30 days ending today, oldest first (0 if none) */
+  activeDays?: [string, number][];
 }
 
 /** The buckets of launchesHist (an edge belongs to the bucket it opens). */
@@ -132,20 +134,7 @@ export const DETAIL_SETTINGS: readonly SettingDef[] = [
 export interface SettingRow {
   key: string;
   name: string;
-  /** The players counted for it: those who sent it. */
-  base: number;
   shares: Share[];
-}
-
-const sum = (counts: Record<string, number> | undefined): number =>
-  Object.values(counts ?? {}).reduce((s, c) => s + (c > 0 ? c : 0), 0);
-
-/**
- * The players the settings note counts: those who sent their ranking choice, or else their
- * language; 0 when neither.
- */
-export function settingsBase(settings: StatsAggregates['settings']): number {
-  return sum(settings?.ranking) || sum(settings?.lang);
 }
 
 /**
@@ -160,7 +149,7 @@ export function settingRows(
   const rows: SettingRow[] = [];
   for (const d of defs) {
     const shares = settingShares(settings[d.key], d.label);
-    if (shares) rows.push({ key: d.key, name: d.name, base: sum(settings[d.key]), shares });
+    if (shares) rows.push({ key: d.key, name: d.name, shares });
   }
   return rows;
 }

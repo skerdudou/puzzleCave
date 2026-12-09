@@ -6,7 +6,8 @@ import { D1StatsStore } from './statsStore';
 
 export default {
   fetch: (request: Request, env: Env) => handle(request, env),
-  // the daily cron (wrangler.toml [triggers]): the players unseen for a long time are deleted
+  // the daily cron (wrangler.toml [triggers]): the players unseen for a long time and the old days
+  // (budget, daily actives) are deleted
   scheduled: async (_event: unknown, env: Env) => {
     await new D1StatsStore(env.DB).purge(Date.now());
   },

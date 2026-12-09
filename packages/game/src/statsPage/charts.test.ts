@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveThresholds, type LevelData } from '@puzzlecave/core';
-import { chartSpecs, histogramSpec, plural } from './charts';
+import { activeDaysSpec, chartSpecs, histogramSpec, plural } from './charts';
 import { LAUNCH_BUCKETS, PLAY_BUCKETS, type StatsAggregates } from './compute';
 
 type Level = StatsAggregates['levels'][string];
@@ -118,5 +118,59 @@ describe('histogramSpec', () => {
     // an older Worker's cached result: no histogram, no button
     expect(histogramSpec(agg({}), 'launches')).toBeNull();
     expect(histogramSpec(agg({ playHist: [1, 2] }), 'play')).toBeNull();
+  });
+});
+
+describe('first-win chart', () => {
+  it('is shown even without data, with a note in place of the chart', () => {
+    const specs = chartSpecs({ ...stats, firstWin: [] }, level({ goldMoves: 10 }));
+    const tries = specs.at(-1)!;
+    expect(tries.title).toBe('Essais avant la 1re victoire');
+    expect(tries.empty).toBe(
+      'Pas encore de données : comptée pour les niveaux gagnés pour la première fois depuis la version 1.1.3.',
+    );
+    // with data: a chart
+    expect(chartSpecs(stats, level({ goldMoves: 10 })).at(-1)!.empty).toBeUndefined();
+  });
+
+  it('is the only section of a level without any data', () => {
+    const none = { ...stats, moves: [], timeDs: [], masterMoves: [], firstWin: [] };
+    expect(chartSpecs(none, level({ goldMoves: 10 })).map((s) => s.title)).toEqual([
+      'Essais avant la 1re victoire',
+    ]);
+  });
+});
+
+describe('activeDaysSpec', () => {
+  const agg = (over: Partial<StatsAggregates>): StatsAggregates => ({
+    players: { active7: 0, active30: 3, total: 3 },
+    medianLaunches: null,
+    medianPlayMs: null,
+    levels: {},
+    chapters: [],
+    ...over,
+  });
+  // the 30 days ending on 2026-12-09
+  const activeDays = Array.from({ length: 30 }, (_, i): [string, number] => [
+    new Date(Date.UTC(2026, 11, 9 - 29 + i)).toISOString().slice(0, 10),
+    i === 28 ? 2 : i === 29 ? 3 : 0,
+  ]);
+
+  it('one bar per day, labelled by its short French date', () => {
+    const spec = activeDaysSpec(agg({ activeDays }))!;
+    expect(spec.h).toHaveLength(30);
+    expect(spec.h[0]).toEqual([0, 0]);
+    expect(spec.h.at(-1)).toEqual([29, 3]);
+    expect(spec.extent).toEqual([0, 29]);
+    expect(spec.tick!(0)).toBe('10 nov.');
+    expect(spec.tick!(29)).toBe('9 déc.');
+    expect(spec.range(29, 29)).toBe('9 déc.');
+    // merged bars, on a narrow screen
+    expect(spec.range(28, 29)).toBe('8–9 déc.');
+    expect(spec.range(20, 23)).toBe('30 nov.–3 déc.');
+  });
+
+  it('is hidden without activeDays (an older cached aggregate)', () => {
+    expect(activeDaysSpec(agg({}))).toBeNull();
   });
 });

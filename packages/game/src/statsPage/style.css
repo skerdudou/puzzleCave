@@ -167,9 +167,6 @@ tbody tr:nth-child(even) {
   color: #ffd25e;
   font-weight: 600;
 }
-.settings .base {
-  opacity: 0.6;
-}
 .details-btn {
   margin-top: 0.75rem;
   padding: 0.3rem 0.8rem;

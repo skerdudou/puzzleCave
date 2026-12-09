@@ -42,6 +42,16 @@ const levelRow = (lv: string, id = ID) =>
     .prepare('SELECT * FROM player_levels WHERE player = ? AND level = ?')
     .bind(id, lv)
     .first<Record<string, number | string | null>>();
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const activeDays = async () =>
+  (
+    await db
+      .prepare('SELECT day, players FROM stats_days ORDER BY day')
+      .all<{ day: string; players: number }>()
+  ).results.map((r): [string, number] => [r.day, r.players]);
+/** The 30 days ending on `now`'s, oldest first; `counts` by days back (0 elsewhere). */
+const last30 = (now: number, counts: Record<number, number>): [string, number][] =>
+  Array.from({ length: 30 }, (_, i) => [dayOf(now - (29 - i) * DAY), counts[29 - i] ?? 0]);
 const count = async (table: string) =>
   (await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
 
@@ -77,10 +87,10 @@ describe('D1StatsStore', () => {
     expect(await store.apply(stale, NOW + 1000, STATS_DAILY_ROWS)).toBe('stale');
     expect(await player()).toEqual(before);
     expect(await levelRow('a')).toMatchObject({ attempts: 9 });
-    // only the first send was counted: the player, one level and the budget row
+    // only the first send was counted: the player, one level, the day's actives and the budget
     expect(
       (await db.prepare('SELECT rows FROM stats_budget').first<{ rows: number }>())!.rows,
-    ).toBe(3);
+    ).toBe(4);
   });
 
   it('an equal stamp is applied', async () => {
@@ -107,22 +117,26 @@ describe('D1StatsStore', () => {
     expect(await levelRow('a')).toMatchObject({ attempts: 2, first_win_attempts: 7 });
   });
 
-  it('counts 1 + levels + 1 budget rows, only when written, and returns busy past the budget', async () => {
+  it('counts 1 + levels + 1 budget rows (+ 1 the first send of the day), only when written, and returns busy past the budget', async () => {
     const b = batch({ levels: [level('a'), level('b')] });
-    expect(await store.apply(b, NOW, 3)).toBe('busy');
+    expect(await store.apply(b, NOW, 4)).toBe('busy');
     expect(await count('players')).toBe(0);
     expect(await count('player_levels')).toBe(0);
     expect(await count('stats_budget')).toBe(0);
-    // the player, 2 levels and the budget: 4 rows fit a budget of 4
-    expect(await store.apply(b, NOW, 4)).toBe('ok');
+    expect(await count('stats_days')).toBe(0);
+    // the player, 2 levels, the day's actives and the budget: 5 rows fit a budget of 5
+    expect(await store.apply(b, NOW, 5)).toBe('ok');
     const day = async () =>
       (await db.prepare('SELECT rows FROM stats_budget').first<{ rows: number }>())!.rows;
-    expect(await day()).toBe(4);
+    expect(await day()).toBe(5);
     // a stale send writes nothing and counts nothing
     expect(await store.apply(batch({ stamp: 0 }), NOW, 100)).toBe('stale');
-    expect(await day()).toBe(4);
-    expect(await store.apply(batch({ stamp: 2 }), NOW, 5)).toBe('busy');
-    expect(await store.apply(batch({ stamp: 2 }), NOW + DAY, 5)).toBe('ok');
+    expect(await day()).toBe(5);
+    // the same day: the player and the budget, no actives row
+    expect(await store.apply(batch({ stamp: 2 }), NOW, 6)).toBe('busy');
+    expect(await store.apply(batch({ stamp: 2 }), NOW, 7)).toBe('ok');
+    expect(await day()).toBe(7);
+    expect(await store.apply(batch({ stamp: 3 }), NOW + DAY, 3)).toBe('ok');
   });
 
   it('forget deletes the player and its levels', async () => {
@@ -150,6 +164,55 @@ describe('D1StatsStore', () => {
     // only the day 6 days back is left of the budget
     const days = await db.prepare('SELECT day FROM stats_budget').all<{ day: string }>();
     expect(days.results).toEqual([{ day: new Date(now - 6 * DAY).toISOString().slice(0, 10) }]);
+  });
+
+  it('cron deletes old days: purge drops the active days older than 400 days', async () => {
+    const now = 1000 * DAY;
+    await store.apply(batch({ id: 'BBBBBBBBBBBBBBBBBBBBBB' }), now - 401 * DAY, STATS_DAILY_ROWS);
+    await store.apply(batch(), now - 400 * DAY, STATS_DAILY_ROWS);
+    await store.purge(now);
+    expect(await activeDays()).toEqual([[dayOf(now - 400 * DAY), 1]]);
+  });
+
+  it('a player counts once per day', async () => {
+    await store.apply(batch({ stamp: 1 }), NOW, STATS_DAILY_ROWS);
+    await store.apply(batch({ stamp: 2 }), NOW + 3600_000, STATS_DAILY_ROWS);
+    expect(await activeDays()).toEqual([[dayOf(NOW), 1]]);
+  });
+
+  it('a send on a new day counts again', async () => {
+    // the last hour of a UTC day, then the first moments of the next
+    await store.apply(batch({ stamp: 1 }), NOW - 3600_000, STATS_DAILY_ROWS);
+    await store.apply(batch({ stamp: 2 }), NOW, STATS_DAILY_ROWS);
+    await store.apply(batch({ stamp: 3 }), NOW + 1000, STATS_DAILY_ROWS);
+    expect(await activeDays()).toEqual([
+      [dayOf(NOW - DAY), 1],
+      [dayOf(NOW), 1],
+    ]);
+  });
+
+  it('a new player counts', async () => {
+    await store.apply(batch(), NOW, STATS_DAILY_ROWS);
+    await store.apply(batch({ id: 'BBBBBBBBBBBBBBBBBBBBBB' }), NOW, STATS_DAILY_ROWS);
+    expect(await activeDays()).toEqual([[dayOf(NOW), 2]]);
+  });
+
+  it('a stale send does not count', async () => {
+    await store.apply(batch({ stamp: 5 }), NOW - DAY, STATS_DAILY_ROWS);
+    expect(await store.apply(batch({ stamp: 4 }), NOW, STATS_DAILY_ROWS)).toBe('stale');
+    expect(await activeDays()).toEqual([[dayOf(NOW - DAY), 1]]);
+  });
+
+  it('activeDays lists the last 30 days with zeros', async () => {
+    await store.apply(batch(), NOW - 29 * DAY, STATS_DAILY_ROWS);
+    await store.apply(batch({ stamp: 2 }), NOW - 2 * DAY, STATS_DAILY_ROWS);
+    await store.apply(batch({ id: 'BBBBBBBBBBBBBBBBBBBBBB' }), NOW, STATS_DAILY_ROWS);
+    // 30 days back: before the window
+    await store.apply(batch({ id: 'CCCCCCCCCCCCCCCCCCCCCC' }), NOW - 30 * DAY, STATS_DAILY_ROWS);
+    const out = (await store.aggregates(NOW + 1000, [])).activeDays;
+    expect(out).toHaveLength(30);
+    expect(out[0]).toEqual([dayOf(NOW - 29 * DAY), 1]);
+    expect(out).toEqual(last30(NOW, { 29: 1, 2: 1, 0: 1 }));
   });
 
   it('aggregates: active counts, medians, histograms, grand masters, chapter any/all', async () => {
@@ -257,6 +320,7 @@ describe('D1StatsStore', () => {
       launchesHist: [0, 0, 1, 1, 0, 0, 0],
       playHist: [2, 0, 0, 0, 0, 0, 0],
       settings: {},
+      activeDays: last30(NOW, { 1: 1, 10: 1 }),
     });
   });
 
@@ -308,6 +372,7 @@ describe('D1StatsStore', () => {
       launchesHist: [0, 0, 0, 0, 0, 0, 0],
       playHist: [0, 0, 0, 0, 0, 0, 0],
       settings: {},
+      activeDays: last30(NOW, {}),
     });
   });
 
