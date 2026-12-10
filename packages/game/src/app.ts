@@ -7,6 +7,7 @@ import { achievements, saveContext } from './levels';
 import { PREVIEW, SAVE_KEYS, previewDevMode } from './preview';
 import { bindRankingSave } from './records/identity';
 import { refreshLiveRecords } from './records/liveRecords';
+import { flushArcadePending } from './records/arcadePending';
 import { flushPending } from './records/pending';
 import { followRankingId } from './records/rankingSync';
 import { bindSent } from './records/sent';
@@ -47,7 +48,10 @@ export const app = {
     // already earn, without a toast for each
     this.checkRecords(true);
     // the live records, in the background: the game never waits for them (nor reports a failure)
-    void refreshLiveRecords().then(() => flushPending());
+    void refreshLiveRecords().then(() => {
+      void flushArcadePending();
+      return flushPending();
+    });
     // the calls on the player's ranking identity still to make, with what the save's ranking id
     // became since the last launch (an id taken from another device: its entries adopted);
     // following the id flushes the queue (flushRankingSync)

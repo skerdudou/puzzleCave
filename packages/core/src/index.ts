@@ -12,6 +12,9 @@ export * from './validate';
 export * from './medals';
 export * from './progress';
 export * from './solver';
+// arcade mode (prototype): an endless strip, a red zone, falling rocks
+export * as arcade from './arcade/world';
+export { CHUNKS as ARCADE_CHUNKS } from './arcade/chunks';
 // compact model: shared with the GPU engine (@puzzlecave/gpu), same macro-state encoding
 export {
   CompactModel,

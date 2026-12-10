@@ -12,6 +12,7 @@ itself.
   - "Building Strange Things" — Eric Matyas, www.soundimage.org
   - "Cryptic Dreams" — Eric Matyas, www.soundimage.org
   - "Defending the Princess Haunted" — Eric Matyas, www.soundimage.org
+  - "Chasing Villains" — Eric Matyas, www.soundimage.org
 
   Free to use with attribution (author's terms: https://soundimage.org/attribution-info/).
 

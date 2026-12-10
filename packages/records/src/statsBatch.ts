@@ -39,6 +39,21 @@ export interface StatsSettings {
   floatingBlocks?: boolean;
 }
 
+/** The arcade runs of every device of the save, added up (the arcade design, decision 11). */
+export interface ArcadeTotals {
+  runs: number;
+  /** the longest run, ms */
+  bestMs: number;
+  /** 'YYYY-MM-DD' (UTC) → runs that day */
+  byDay: Record<string, number>;
+  /** runs by 15 s bucket, the last taking every longer run */
+  durations: number[];
+  /** `${cause}:${phase}` → deaths; cause red | water | rock, phase 0 to 3 */
+  deaths: Record<string, number>;
+  /** piece id → deaths on it */
+  pieces: Record<string, number>;
+}
+
 /** The totals of a stats id: they replace the stored ones, unless the stored stamp is newer. */
 export interface Totals {
   id: string;
@@ -51,6 +66,8 @@ export interface Totals {
   /** absent from older clients */
   settings?: StatsSettings;
   platform?: string;
+  /** absent: none, or unchanged since the last acknowledged (the stored row stays) */
+  arcade?: ArcadeTotals;
 }
 
 export const ID_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -62,6 +79,16 @@ const MAX_VERSION = 32;
 const MEDALS = ['gold', 'silver', 'bronze'];
 const MASTER_MEDALS = ['master', 'grandMaster'];
 const NUMBERS = ['bestMoves', 'bestTimeMs', 'masterBestMoves', 'masterBestTimeMs'] as const;
+
+/** The caps on the arcade totals: the game's buckets, its days kept, the deaths' keys, pieces. */
+export const ARCADE_BUCKETS = 40;
+export const ARCADE_DAYS = 30;
+const ARCADE_DEATH_KEYS = 12;
+const ARCADE_PIECES = 120;
+const MAX_ARCADE_RUNS = 10_000_000;
+const DEATH_KEY = /^(red|water|rock):[0-3]$/;
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+const PIECE_KEY = /^[A-Za-z0-9_-]{1,32}$/;
 
 const MAX_SETTING_STRING = 16;
 const MAX_SETTING_NUMBER = 1000;
@@ -126,6 +153,43 @@ function parseLevel(raw: unknown): LevelTotals | null {
   return level;
 }
 
+/**
+ * A record of counts (each at most MAX_ARCADE_RUNS) whose keys match `key`, at most `max` of
+ * them, its keys sorted (a resend in another order compares equal); null otherwise.
+ */
+function keyedCounts(raw: unknown, key: RegExp, max: number): Record<string, number> | null {
+  if (!isObj(raw)) return null;
+  const entries = Object.entries(raw);
+  if (entries.length > max) return null;
+  const out: [string, number][] = [];
+  for (const [k, v] of entries) {
+    if (!key.test(k) || !isCount(v, MAX_ARCADE_RUNS)) return null;
+    out.push([k, v]);
+  }
+  return Object.fromEntries(out.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+/** The arcade totals, or null for a bad shape (the whole body is then refused). */
+function parseArcade(raw: unknown): ArcadeTotals | null {
+  if (!isObj(raw)) return null;
+  if (!isCount(raw.runs, MAX_ARCADE_RUNS) || !isCount(raw.bestMs, MAX_PLAY_MS)) return null;
+  const { durations } = raw;
+  if (!Array.isArray(durations) || durations.length > ARCADE_BUCKETS) return null;
+  if (!durations.every((n) => isCount(n, MAX_ARCADE_RUNS))) return null;
+  const byDay = keyedCounts(raw.byDay, DAY_KEY, ARCADE_DAYS);
+  const deaths = keyedCounts(raw.deaths, DEATH_KEY, ARCADE_DEATH_KEYS);
+  const pieces = keyedCounts(raw.pieces, PIECE_KEY, ARCADE_PIECES);
+  if (!byDay || !deaths || !pieces) return null;
+  return {
+    runs: raw.runs,
+    bestMs: raw.bestMs,
+    byDay,
+    durations: durations as number[],
+    deaths,
+    pieces,
+  };
+}
+
 /** The settings that are known keys of the right type and size; the others are dropped. */
 function parseSettings(raw: unknown): StatsSettings | undefined {
   if (!isObj(raw)) return undefined;
@@ -174,6 +238,12 @@ export function parseTotals(raw: unknown, known: (level: string) => boolean): To
     playMs: raw.playMs,
     levels,
   };
+  // the arcade totals are counts like the rest: a bad shape refuses the body
+  if (raw.arcade !== undefined) {
+    const arcade = parseArcade(raw.arcade);
+    if (!arcade) return null;
+    totals.arcade = arcade;
+  }
   // the settings and platform are extras: bad ones are dropped, the totals kept
   const settings = parseSettings(raw.settings);
   if (settings) totals.settings = settings;

@@ -213,7 +213,7 @@ test('options: drag distance and vibrations are saved and used', async ({ page }
   await recordVibrations(page);
   await page.goto('/');
   await expect.poll(() => field(page, 'scene')).toBe('Menu');
-  await page.touchscreen.tap(390 / 2, 740 / 2 + 56); // Options, under Play
+  await page.touchscreen.tap(390 / 2, 740 / 2 + 104); // Options, under Play and Arcade
   await expect.poll(() => field(page, 'scene')).toBe('Options');
   const button = async (id: string) =>
     ((await field(page, 'buttons')) as Record<string, [number, number]>)[id]!;

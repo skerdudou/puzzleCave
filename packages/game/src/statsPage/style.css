@@ -317,3 +317,54 @@ dialog.charts .close:focus-visible {
   border: 1px solid #4a4658;
   border-radius: 4px;
 }
+/* the arcade's deaths: a bar per phase, a segment per cause (validated for colour vision) */
+h3 {
+  margin-bottom: 0.4rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.cause-red {
+  background: #e76624;
+}
+.cause-water {
+  background: #338ced;
+}
+.cause-rock {
+  background: #00a888;
+}
+.arcade-deaths .bar {
+  grid-template-columns: 9rem 1fr 13rem;
+}
+.bar .stack {
+  display: flex;
+  gap: 2px;
+}
+.bar .stack .seg {
+  height: 100%;
+}
+.bar .stack .seg:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.legend {
+  display: flex;
+  gap: 1rem;
+  margin: 0.2rem 0 0.5rem;
+  font-size: 0.85rem;
+}
+.legend .swatch {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-right: 0.35rem;
+  vertical-align: -0.1rem;
+  border-radius: 2px;
+}
+.pieces {
+  margin: 0;
+  padding-left: 1.8rem;
+  columns: 2 14rem;
+  font-size: 0.9rem;
+}
+.pieces code {
+  color: #ffd25e;
+}

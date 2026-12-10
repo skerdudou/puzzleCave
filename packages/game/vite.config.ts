@@ -27,7 +27,11 @@ function previewHtmlPlugin(): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
-  const preview = loadEnv(mode, envDir, 'VITE_').VITE_PREVIEW === '1';
+  const env = loadEnv(mode, envDir, 'VITE_');
+  const preview = env.VITE_PREVIEW === '1';
+  // the arcade mode in the build (src/arcadeSwitch.ts): the preview always, the release only with
+  // VITE_ARCADE=1; without it, its music is not precached either
+  const arcade = preview || env.VITE_ARCADE === '1';
   const name = preview ? 'puzzleCave (preview)' : 'puzzleCave';
   return {
     base: './',
@@ -72,7 +76,13 @@ export default defineConfig(({ mode }) => {
           // the presentation page (public/about.html, the OAuth consent screen's home page) is
           // for visitors, not the game: not downloaded with it
           // the preview's Stats page (stats.html) is not the game either
-          globIgnores: ['**/about.html', '**/about/**', '**/stats.html'],
+          // the arcade's music, in a release without the arcade mode, is never downloaded
+          globIgnores: [
+            '**/about.html',
+            '**/about/**',
+            '**/stats.html',
+            ...(arcade ? [] : ['**/music/Chasing-Villains.mp3']),
+          ],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           // the previous version's files are deleted once the new one takes over
           cleanupOutdatedCaches: true,

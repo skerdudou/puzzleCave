@@ -22,6 +22,15 @@ const totals = (over: object = {}) => ({
   ...over,
 });
 const all = () => true;
+const arcade = (over: object = {}) => ({
+  runs: 3,
+  bestMs: 47_000,
+  byDay: { '2026-12-09': 1, '2026-12-10': 2 },
+  durations: [1, 0, 1, 1],
+  deaths: { 'red:0': 1, 'rock:2': 2 },
+  pieces: { start: 1, maze11: 2 },
+  ...over,
+});
 
 describe('parseTotals', () => {
   it('accepts well-formed totals', () => {
@@ -83,6 +92,23 @@ describe('parseTotals', () => {
     expect(parseTotals(t, all)).not.toBeNull();
   });
 
+  it('keeps the arcade totals', () => {
+    const t = totals({ arcade: arcade() });
+    expect(parseTotals(t, all)).toEqual(t);
+    // at the caps: 40 buckets, 30 days, 12 death keys, 120 pieces
+    const full = arcade({
+      durations: new Array(40).fill(1),
+      byDay: Object.fromEntries(
+        Array.from({ length: 30 }, (_, i) => [`2026-11-${String(i + 1).padStart(2, '0')}`, 1]),
+      ),
+      deaths: Object.fromEntries(
+        ['red', 'water', 'rock'].flatMap((c) => [0, 1, 2, 3].map((p) => [`${c}:${p}`, 1])),
+      ),
+      pieces: Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`p${i}`, 1])),
+    });
+    expect(parseTotals(totals({ arcade: full }), all)?.arcade).toEqual(full);
+  });
+
   it('firstWin may exceed attempts', () => {
     const t = totals({ levels: [level({ attempts: 2, firstWin: 5, completed: true })] });
     expect(parseTotals(t, all)?.levels[0]).toMatchObject({ attempts: 2, firstWin: 5 });
@@ -104,6 +130,36 @@ describe('parseTotals', () => {
     ['an unknown medal', totals({ levels: [level({ medals: { moves: 'platinum' } })] })],
     ['firstWin on an uncompleted level', totals({ levels: [level({ completed: false })] })],
     ['a level twice', totals({ levels: [level(), level()] })],
+    ['arcade not an object', totals({ arcade: [1] })],
+    ['arcade without runs', totals({ arcade: arcade({ runs: undefined }) })],
+    ['arcade negative best', totals({ arcade: arcade({ bestMs: -1 }) })],
+    ['41 duration buckets', totals({ arcade: arcade({ durations: new Array(41).fill(0) }) })],
+    ['a fractional bucket', totals({ arcade: arcade({ durations: [0.5] }) })],
+    ['a foreign cause', totals({ arcade: arcade({ deaths: { 'fire:1': 1 } }) })],
+    ['a phase past 3', totals({ arcade: arcade({ deaths: { 'red:4': 1 } }) })],
+    ['a bad day', totals({ arcade: arcade({ byDay: { today: 1 } }) })],
+    [
+      '31 days',
+      totals({
+        arcade: arcade({
+          byDay: Object.fromEntries(
+            Array.from({ length: 31 }, (_, i) => [
+              new Date(Date.UTC(2026, 10, 1) + i * 86_400_000).toISOString().slice(0, 10),
+              1,
+            ]),
+          ),
+        }),
+      }),
+    ],
+    [
+      '121 pieces',
+      totals({
+        arcade: arcade({
+          pieces: Object.fromEntries(Array.from({ length: 121 }, (_, i) => [`p${i}`, 1])),
+        }),
+      }),
+    ],
+    ['a bad piece id', totals({ arcade: arcade({ pieces: { 'a b': 1 } }) })],
   ])('refuses %s', (_name, t) => {
     expect(parseTotals(t, all)).toBeNull();
   });

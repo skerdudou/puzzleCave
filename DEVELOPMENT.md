@@ -251,6 +251,17 @@ brand verification (Verification Center) need them online. The domain `skerdudou
 verified in Google Search Console through the file at the root of the user site's repository
 (`skerdudou/skerdudou.github.io`).
 
+### Arcade in the release
+
+The arcade mode's menu button (`ARCADE_ON` in `packages/game/src/arcadeSwitch.ts`) is shown on
+the development server and in the preview of `main`. The release gets it only once the repository
+variable `ARCADE_IN_RELEASE` is `1` (Settings › Secrets and variables › Actions › Variables):
+the Pages workflow passes it to `.github/scripts/build-site.sh`, which then builds the release
+with `VITE_ARCADE=1`. Set it, then publish a release; unset it (or any other value) and the next
+release is built without the button. Without the mode, the release neither downloads the arcade's
+music at start-up nor precaches it (`vite.config.ts` leaves `Chasing-Villains.mp3` out of the
+service worker), and `build-site.sh` fails if the release's `sw.js` names it.
+
 ## Live records (Cloudflare Worker)
 
 `packages/records` is a Cloudflare Worker (free plan) that keeps a top 10 of the best solutions of
@@ -342,6 +353,29 @@ Players and sending (since v1.1.2, design `docs/superpowers/specs/2026-12-07-ran
 - Migration `0006_stats_days.sql` adds `stats_days` (the players active each UTC day) and empties
   `stats_cache`. Apply it remotely before deploying the Worker. Additive: any game version may come
   before or after (the counting is on the Worker's side).
+- Migration `0007_arcade.sql` creates `arcade_entries` (the arcade top 100, one row per owner).
+  Apply it remotely before deploying the Worker:
+  `npx wrangler d1 migrations apply puzzlecave-records --remote` (from `packages/records`).
+  Additive: nothing existing changes.
+- Migration `0008_stats_arcade.sql` creates `player_arcade` (a stats id's arcade runs: runs, best,
+  and JSON columns for the runs per day, per 15 s bucket, the deaths per cause and phase and per
+  piece) and empties `stats_cache`. Apply it remotely before deploying the Worker (the Worker's
+  `/stats` writes and reads the table). Deploy the Worker before a game that counts arcade runs
+  reaches players: an older Worker ignores the `arcade` field but acknowledges the send, and the
+  game sends its arcade totals again only once they change (its next run). Right after the
+  deploy, the Stats page's Arcade section may stay hidden up to 10 minutes: the old Worker may
+  have refilled `stats_cache` between the migration and the deploy.
+- The **arcade board** (`arcadeRoutes.ts`, `arcadeStore.ts`): `GET /arcade/board` answers
+  `{rows: [{by, ticks, at}]}`, at most 100, best first (more ticks first, the earlier `at` first on
+  equal ticks; never the owner, seed or run). `POST /arcade/submit {run, id?, by?}` (an allowed
+  origin) takes `formatArcadeRun`'s text and **plays it again** with the core's arcade engine: the
+  score is the replay's ticks, never the client's end tick. It answers `{ok: true, rank, ticks, at}`
+  (`at`, the server time, is the stored row's) or `{ok: false, reason}`: `bad-request` (400, a bad
+  body, id or trigram), `origin` (403), `bad-run` (not a run, a move refused, or not dead by the
+  end), `too-long` (end beyond `MAX_RUN_TICKS`), `no-ranking` (no id), `seed-taken` (another
+  player's run on a seed already listed), `not-ranked` (not better than the player's row, or not
+  above the 100th). One place per player; `/rename`, `/forget-ranking` and `/adopt-ranking` also
+  sign anew, delete or move (the better of the two kept) the player's arcade row.
 
 One-time setup, from `packages/records`:
 
@@ -440,7 +474,10 @@ would set its own, e.g. `VITE_PLATFORM=armor`); a change of them alone is sent a
 active each UTC day (`stats_days`: a player counts on a day with the first send of theirs applied
 that day; a stale send does not count), and `GET /stats` gives the last 30 days (`activeDays`),
 charted on the Stats page beside "actifs sur 30 jours" (counted from migration 0006 on: earlier
-days read 0). The e2e builds send
+days read 0). The arcade runs are counted in the save too (per device: runs, best, runs per
+day, duration buckets, deaths per cause and phase, deaths per piece; `src/stats/play.ts`), sent
+with the totals only when they changed, stored in `player_arcade` and shown in the Stats page's
+"Arcade" section (players active in 30 days). The e2e builds send
 nothing unless the page sets the storage flag `puzzlecave.e2e.stats` to `1`
 (`e2e/stats.spec.ts` mocks `http://records.test/stats`).
 
@@ -467,7 +504,9 @@ from then on v1.1.2 games get 400 for their delta batches and drop them, and v1.
 stamped totals. `0005_stats_settings.sql` adds `players.settings` and `players.platform` and
 empties `stats_cache`; apply it before deploying the Worker. It is additive, so any game version
 may come before or after. `0006_stats_days.sql` adds `stats_days` and empties `stats_cache`; the
-same: apply it before deploying the Worker, additive.
+same: apply it before deploying the Worker, additive. `0008_stats_arcade.sql` adds `player_arcade`
+and empties `stats_cache`: apply it before deploying the Worker, and deploy the Worker before the
+game counts arcade runs (see the migrations list above).
 
 - **Cron**: `17 3 * * *` (daily, UTC) deletes the players unseen for 760 days, the old budget
   days and the daily active counts older than 400 days.

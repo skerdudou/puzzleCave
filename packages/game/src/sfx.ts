@@ -26,6 +26,9 @@ export const SOUNDS = {
   // the other sounds, to be heard over the music)
   beat: [2, 0, 150, 0.004, 0.06, 0.14, 1, 1.5, -5],
   beatSoft: [1.4, 0, 115, 0.004, 0.04, 0.12, 1, 1.5, -5],
+  // the arcade's countdown: a short beep on "3", "2", "1", an octave higher and longer on "GO !"
+  count: [0.6, 0, 660, 0.005, 0.07, 0.1, 0],
+  countGo: [0.7, 0, 1320, 0.005, 0.16, 0.22, 0],
 } as const satisfies Record<string, readonly number[]>;
 export type Sfx = keyof typeof SOUNDS;
 

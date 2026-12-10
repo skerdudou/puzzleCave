@@ -96,6 +96,8 @@ export interface SaveData {
   ranking?: RankingIdentity;
   /** the play counters, one compartment per device (src/stats/play.ts); absent until counted */
   play?: PlayData;
+  /** the player's best arcade run: ms survived, and when it was played (ms since 1970) */
+  arcade?: { best: number; at: number };
   /** when the welcome screen was completed (ms since 1970); absent: it is shown */
   welcomed?: number;
 }
@@ -285,6 +287,8 @@ export function parseSave(raw: string, ctx: SaveContext = NO_LEVELS): SaveData {
   if (ranking) save.ranking = ranking;
   const play = sanitisePlay(obj.play);
   if (play) save.play = play;
+  const arcade = sanitiseArcade(obj.arcade);
+  if (arcade) save.arcade = arcade;
   if (typeof obj.welcomed === 'number' && Number.isFinite(obj.welcomed) && obj.welcomed >= 0)
     save.welcomed = obj.welcomed;
   return save;
@@ -478,6 +482,14 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const isMedal = (v: unknown): v is Medal => v === 'gold' || v === 'silver' || v === 'bronze';
 const isMasterMedal = (v: unknown): v is MasterMedal => v === 'master' || v === 'grandMaster';
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/** The arcade best (both whole, not negative); a malformed one is dropped. */
+function sanitiseArcade(raw: unknown): SaveData['arcade'] {
+  if (!isRecord(raw)) return undefined;
+  const whole = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
+  const { best, at } = raw;
+  return whole(best) && whole(at) ? { best, at } : undefined;
+}
 
 function sanitiseRecord(raw: unknown): LevelRecord | null {
   if (!isRecord(raw)) return null;

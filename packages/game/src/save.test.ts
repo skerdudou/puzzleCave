@@ -814,3 +814,26 @@ test('the play counters are kept; a malformed entry dropped', () => {
     firstWin: {},
   });
 });
+
+test('parseSave keeps a well-formed arcade best and drops a malformed one', () => {
+  const arcade = { best: 91500, at: 1765324800000 };
+  expect(parseSave(JSON.stringify({ ...defaultSave(), arcade })).arcade).toEqual(arcade);
+  const zero = { best: 0, at: 0 };
+  expect(parseSave(JSON.stringify({ ...defaultSave(), arcade: zero })).arcade).toEqual(zero);
+  expect(importSave(exportCloud({ ...defaultSave(), arcade })).arcade).toEqual(arcade);
+  const bads = [
+    { best: -1, at: 5 },
+    { best: 1.5, at: 5 },
+    { best: 'x', at: 5 },
+    { best: 5, at: -1 },
+    { best: 5, at: 2.5 },
+    { best: 5 },
+    { at: 5 },
+    'x',
+    7,
+    null,
+  ];
+  for (const bad of bads) {
+    expect('arcade' in parseSave(JSON.stringify({ ...defaultSave(), arcade: bad }))).toBe(false);
+  }
+});

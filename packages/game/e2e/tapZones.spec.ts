@@ -331,7 +331,7 @@ test('options: the touch control switches, hides the drag distance, is saved and
 }) => {
   await page.goto('/');
   await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
-  await page.touchscreen.tap(390 / 2, 740 / 2 + 56); // Options, under Play
+  await page.touchscreen.tap(390 / 2, 740 / 2 + 104); // Options, under Play and Arcade
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
   const buttons = async () => (await debug(page)).buttons!;
   expect(await buttons()).toHaveProperty('dragMode');

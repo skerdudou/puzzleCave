@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { resolveThresholds, type LevelData } from '@puzzlecave/core';
-import { activeDaysSpec, chartSpecs, histogramSpec, plural } from './charts';
+import {
+  activeDaysSpec,
+  arcadeBestSpec,
+  arcadeRunsSpec,
+  chartSpecs,
+  histogramSpec,
+  plural,
+} from './charts';
 import { LAUNCH_BUCKETS, PLAY_BUCKETS, type StatsAggregates } from './compute';
 
 type Level = StatsAggregates['levels'][string];
@@ -172,5 +179,45 @@ describe('activeDaysSpec', () => {
 
   it('is hidden without activeDays (an older cached aggregate)', () => {
     expect(activeDaysSpec(agg({}))).toBeNull();
+  });
+});
+
+describe('arcade charts', () => {
+  const arcade: NonNullable<StatsAggregates['arcade']> = {
+    players: 3,
+    best: [0, 2, 0, 1, ...new Array(36).fill(0)],
+    runsByDay: [
+      { day: '2026-12-09', runs: 4 },
+      { day: '2026-12-10', runs: 6 },
+    ],
+    medianMs: 15_000,
+    deaths: {},
+    pieces: [],
+  };
+
+  it('the players by their best: 15 s buckets up to the last one played', () => {
+    const spec = arcadeBestSpec(arcade);
+    expect(spec.h).toEqual([
+      [1, 2],
+      [3, 1],
+    ]);
+    expect(spec.extent).toEqual([0, 3]);
+    expect(spec.tick!(3)).toBe('0:45');
+    expect(spec.range(1, 1)).toBe('0:15–0:30');
+    // merged buckets (a narrow screen)
+    expect(spec.range(0, 1)).toBe('0:00–0:30');
+    expect(spec.range(38, 39)).toBe('9:30 et plus');
+    expect(spec.summary).toBe('3 joueurs');
+  });
+
+  it('the runs per day count runs, not players', () => {
+    const spec = arcadeRunsSpec(arcade);
+    expect(spec.h).toEqual([
+      [0, 4],
+      [1, 6],
+    ]);
+    expect(spec.tick!(1)).toBe('10 déc.');
+    expect(spec.unit!(6)).toBe('6 parties');
+    expect(spec.summary).toBe('10 parties');
   });
 });

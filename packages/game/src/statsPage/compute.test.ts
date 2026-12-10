@@ -4,6 +4,8 @@ import {
   DETAIL_SETTINGS,
   FEW_DATA,
   SUMMARY_SETTINGS,
+  arcadeBucket,
+  arcadeView,
   binHistogram,
   displayCap,
   goldTimeLimitDs,
@@ -383,5 +385,75 @@ describe('settingRows', () => {
     expect(settingRows(undefined, SUMMARY_SETTINGS)).toBeNull();
     // a setting nobody sent yet: no row
     expect(settingRows({}, DETAIL_SETTINGS)).toEqual([]);
+  });
+});
+
+describe('arcade', () => {
+  type Arcade = NonNullable<StatsAggregates['arcade']>;
+  const arcade = (over: Partial<Arcade> = {}): Arcade => ({
+    players: 3,
+    best: new Array(40).fill(0),
+    runsByDay: [
+      { day: '2026-12-09', runs: 4 },
+      { day: '2026-12-10', runs: 6 },
+    ],
+    medianMs: 45_000,
+    deaths: { 'red:0': 5, 'water:1': 3, 'red:1': 1, 'rock:2': 2 },
+    pieces: [
+      { id: 'maze11', deaths: 4 },
+      { id: 'start', deaths: 3 },
+    ],
+    ...over,
+  });
+
+  it('names a 15 s bucket, its start (m:ss) and its range; the last takes every longer run', () => {
+    expect(arcadeBucket(0)).toEqual({ tick: '0:00', range: '0:00–0:15' });
+    expect(arcadeBucket(5)).toEqual({ tick: '1:15', range: '1:15–1:30' });
+    expect(arcadeBucket(39)).toEqual({ tick: '9:45+', range: '9:45 et plus' });
+  });
+
+  it('the summary: players, the runs of the 30 days, the median run as its bucket', () => {
+    const v = arcadeView(arcade())!;
+    expect(v.players).toBe(3);
+    expect(v.runs).toBe(10);
+    expect(v.median).toBe('0:45–1:00');
+    expect(arcadeView(arcade({ medianMs: null }))!.median).toBeNull();
+    // an older cached aggregate has no arcade block
+    expect(arcadeView(undefined)).toBeNull();
+  });
+
+  it('the deaths by phase, stacked by cause (fire, water, rock), shares of all deaths', () => {
+    const v = arcadeView(arcade())!;
+    expect(v.deaths).toBe(11);
+    expect(v.phases.map((p) => [p.name, p.total])).toEqual([
+      ['Murs', 5],
+      ['Eau', 4],
+      ['Clés et portes', 2],
+      ['13 rangées', 0],
+    ]);
+    expect(v.phases[1]!.parts).toEqual([
+      { cause: 'red', label: 'feu', count: 1 },
+      { cause: 'water', label: 'eau', count: 3 },
+      { cause: 'rock', label: 'rocher', count: 0 },
+    ]);
+    // the longest bar is the deadliest phase
+    expect(v.maxPhase).toBe(5);
+  });
+
+  it('the deadliest pieces as the Worker ranked them, the open column named', () => {
+    const pieces = [...arcade().pieces, { id: 'open', deaths: 1 }];
+    expect(arcadeView(arcade({ pieces }))!.pieces).toEqual([
+      { id: 'maze11', label: 'maze11', deaths: 4 },
+      { id: 'start', label: 'start', deaths: 3 },
+      { id: 'open', label: 'raccord (colonne ouverte)', deaths: 1 },
+    ]);
+  });
+
+  it('tells the scope of each figure: the 30 days, or every run of the active players', () => {
+    const v = arcadeView(arcade())!;
+    expect(v.scope).toEqual({
+      days: 'sur les 30 derniers jours',
+      lifetime: 'toutes les parties des joueurs actifs sur 30 jours',
+    });
   });
 });

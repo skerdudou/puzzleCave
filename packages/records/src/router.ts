@@ -3,9 +3,12 @@
 // /submit checks a solution, keeps it in D1 when it enters the top 10 (one place per player, known
 // by the SHA-256 of their ranking id) and opens a GitHub issue when it is a new record; sent
 // without an id, a solution counts as a record only and is never kept. POST /rename,
-// /forget-ranking and /adopt-ranking manage a player's entries (rankingRoutes.ts).
+// /forget-ranking and /adopt-ranking manage a player's entries (rankingRoutes.ts). GET
+// /arcade/board and POST /arcade/submit are the arcade top 100, each run replayed (arcadeRoutes.ts).
 import type { D1Database } from '@cloudflare/workers-types';
 import { normalizeMoves, parseMoves } from '@puzzlecave/core';
+import { arcadeBoard, submitArcade } from './arcadeRoutes';
+import { D1ArcadeStore, type ArcadeStore } from './arcadeStore';
 import { issueFor } from './issue';
 import type { LevelEntry } from './levels';
 import { levels } from './levelsData';
@@ -33,6 +36,7 @@ export interface Deps {
   store?: RecordStore;
   fetchImpl?: typeof fetch;
   stats?: StatsStore;
+  arcade?: ArcadeStore;
 }
 
 /**
@@ -154,12 +158,18 @@ function isUniqueViolation(err: unknown): boolean {
  */
 export const MAX_BODY = 16 * 1024;
 
-/** The body's JSON, or undefined when it is too large or not JSON. */
-async function readBody(request: Request): Promise<{ input: unknown } | undefined> {
+/**
+ * The largest body POST /arcade/submit reads: the longest legal run, a move every 4 ticks up to
+ * MAX_RUN_TICKS, is about 60 KB of text.
+ */
+export const ARCADE_MAX_BODY = 80 * 1024;
+
+/** The body's JSON, or undefined when it is larger than `max` or not JSON. */
+async function readBody(request: Request, max = MAX_BODY): Promise<{ input: unknown } | undefined> {
   const length = request.headers.get('content-length');
-  if (length !== null && !(Number(length) <= MAX_BODY)) return undefined;
+  if (length !== null && !(Number(length) <= max)) return undefined;
   const text = await request.text();
-  if (new TextEncoder().encode(text).length > MAX_BODY) return undefined;
+  if (new TextEncoder().encode(text).length > max) return undefined;
   try {
     return { input: JSON.parse(text) };
   } catch {
@@ -288,12 +298,14 @@ function postAllowed(request: Request, env: Env): boolean {
 }
 
 /** The ranking identity's POST routes, each handling the body's JSON. */
-const RANKING_ROUTES: Record<string, (input: unknown, store: RecordStore) => Promise<RouteAnswer>> =
-  {
-    '/rename': renameRanking,
-    '/forget-ranking': forgetRanking,
-    '/adopt-ranking': adoptRanking,
-  };
+const RANKING_ROUTES: Record<
+  string,
+  (input: unknown, store: RecordStore, arcade: ArcadeStore) => Promise<RouteAnswer>
+> = {
+  '/rename': renameRanking,
+  '/forget-ranking': forgetRanking,
+  '/adopt-ranking': adoptRanking,
+};
 
 /** The router; the tests give it a store and a fetch of their own. */
 export async function handle(request: Request, env: Env, deps: Deps = {}): Promise<Response> {
@@ -340,13 +352,23 @@ export async function handle(request: Request, env: Env, deps: Deps = {}): Promi
         return json(await getStats(stats), cors, { 'Cache-Control': 'no-store' });
       }
     }
+    const arcadeStore = deps.arcade ?? new D1ArcadeStore(env.DB);
+    if (pathname === '/arcade/board' && request.method === 'GET')
+      return json(await arcadeBoard(arcadeStore), cors, { 'Cache-Control': 'public, max-age=60' });
+    if (pathname === '/arcade/submit' && request.method === 'POST') {
+      if (!postAllowed(request, env)) return json({ ok: false, reason: 'origin' }, cors, {}, 403);
+      const body = await readBody(request, ARCADE_MAX_BODY);
+      if (!body) return json({ ok: false, reason: 'bad-request' }, cors, {}, 400);
+      const out = await submitArcade(body.input, arcadeStore, Date.now());
+      return json(out.body, cors, {}, out.status);
+    }
     const route = Object.hasOwn(RANKING_ROUTES, pathname) ? RANKING_ROUTES[pathname] : undefined;
     if (request.method === 'POST' && (pathname === '/submit' || route)) {
       if (!postAllowed(request, env)) return json({ ok: false, reason: 'origin' }, cors, {}, 403);
       if (!route) return json(await submit(request, env, store, fetchImpl), cors);
       const body = await readBody(request);
       if (!body) return json({ ok: false, reason: 'bad-request' }, cors, {}, 400);
-      const out = await route(body.input, store);
+      const out = await route(body.input, store, arcadeStore);
       return json(out.body, cors, {}, out.status);
     }
     return new Response('Not found', { status: 404, headers: cors });

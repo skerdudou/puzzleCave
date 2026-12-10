@@ -5,12 +5,14 @@ import { browserStorage, type KV, type SaveData } from '../save';
 import { postForget, postTotals } from './api';
 import { ensureStats, newStatsId, optIn, optOut, splitStats } from './identity';
 import {
+  countArcadeRun,
   countAttempt,
   countFirstWin,
   countLaunch,
   countPlay,
   hasOtherDevices,
   keepOnly,
+  type ArcadeRunEnd,
 } from './play';
 import { STATS_KEYS, StatsTracker } from './tracker';
 
@@ -234,6 +236,10 @@ export function makeStats(deps: StatsDeps) {
     finished(level: string, wasCompleted: boolean): void {
       if (!wasCompleted) count((d) => countFirstWin(d, level));
     },
+    /** An arcade run ended. Not saved here: the caller saves right after. */
+    arcadeRun(run: ArcadeRunEnd): void {
+      count((d, now) => countArcadeRun(d, device, run, now));
+    },
     /**
      * The Options switch. Off: the id is dropped (saved), and the Worker is asked to delete its
      * rows (again at each start until it answers). On: a new id.
@@ -338,6 +344,8 @@ export const statsAttempt = (level: string): void => bound?.attempt(level);
 /** A run of `level` was won (GameScene.finish); `wasCompleted`: the level was before it. */
 export const statsFinished = (level: string, wasCompleted: boolean): void =>
   bound?.finished(level, wasCompleted);
+/** An arcade run ended (ArcadeScene.gameOver, once per run); the scene saves right after. */
+export const statsArcadeRun = (run: ArcadeRunEnd): void => bound?.arcadeRun(run);
 /** The Options switch (anonymous statistics on or off). */
 export const setStatsEnabled = (on: boolean): void => bound?.setEnabled(on);
 /**

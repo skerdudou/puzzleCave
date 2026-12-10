@@ -322,6 +322,42 @@ describe('stats', () => {
     expect(persist).not.toHaveBeenCalled();
   });
 
+  test('an arcade run is counted and sent with the totals; unchanged, not sent again', async () => {
+    const data = withId();
+    const { stats, hide, persist } = setup(data);
+    stats.start();
+    await settle();
+    expect(sends()[0]!.body.arcade).toBeUndefined();
+    stats.arcadeRun({ ms: 20_000, cause: 'water', phase: 1, piece: 'ford7' });
+    // not saved here: the scene saves right after
+    expect(persist).not.toHaveBeenCalled();
+    await hide(20 * MIN);
+    expect(sends()).toHaveLength(2);
+    expect(sends()[1]!.body.arcade).toEqual({
+      runs: 1,
+      bestMs: 20_000,
+      byDay: { [new Date(20 * MIN).toISOString().slice(0, 10)]: 1 },
+      durations: [0, 1],
+      deaths: { 'water:1': 1 },
+      pieces: { ford7: 1 },
+    });
+    // something else changed: the arcade counts, acknowledged, are not sent again
+    stats.attempt('1-1');
+    await hide(40 * MIN);
+    expect(sends()).toHaveLength(3);
+    expect(sends()[2]!.body.arcade).toBeUndefined();
+  });
+
+  test('opted out: an arcade run is neither counted nor sent', async () => {
+    const data = withId(null);
+    const { stats, hide } = setup(data);
+    stats.start();
+    stats.arcadeRun({ ms: 20_000, cause: 'red', phase: 0, piece: 'start' });
+    await hide(20 * MIN);
+    expect(calls).toEqual([]);
+    expect(data.play).toBeUndefined();
+  });
+
   test('not in sync: nothing sent', async () => {
     const { stats, hide, sync, data } = setup(withId());
     sync(false);

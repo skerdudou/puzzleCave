@@ -1,9 +1,25 @@
+import { arcade } from '@puzzlecave/core';
 import type { SaveData } from '../save';
 import { ID_SHAPE } from './identity';
 
 // The play counters kept in the save, one compartment per device (design:
 // docs/superpowers/specs/2026-12-08-stats-in-save-design.md). Pure: the stats module counts and
 // persists, the cloud merge merges.
+
+/** What one device counted of the arcade runs (the arcade design, decision 11). */
+export interface ArcadeCounts {
+  runs: number;
+  /** the longest run, ms */
+  bestMs: number;
+  /** 'YYYY-MM-DD' (UTC) → runs that day; only the last ARCADE_DAYS days are kept */
+  byDay: Record<string, number>;
+  /** runs by ARCADE_BUCKET_MS bucket: index min(floor(ms / ARCADE_BUCKET_MS), ARCADE_BUCKETS − 1) */
+  durations: number[];
+  /** `${cause}:${phase}` → deaths; cause red | water | rock, phase 0 to 3 (phaseOfColumn) */
+  deaths: Record<string, number>;
+  /** the id of the piece the player died on → deaths there */
+  pieces: Record<string, number>;
+}
 
 /** What one device counted in this save. Only that device changes it: it only grows. */
 export interface DeviceCounts {
@@ -13,6 +29,29 @@ export interface DeviceCounts {
   attempts: Record<string, number>;
   /** when this device last changed its compartment (ms): orders two copies of it */
   changed: number;
+  /** the arcade runs ended on this device (absent before the first) */
+  arcade?: ArcadeCounts;
+}
+
+/** The width of a duration bucket, and how many there are (the last takes every longer run). */
+export const ARCADE_BUCKET_MS = 15_000;
+export const ARCADE_BUCKETS = 40;
+/** The days of `byDay` kept: today and the 29 before it. */
+export const ARCADE_DAYS = 30;
+/** At most this many piece ids in the totals (the Worker's cap; the game has far fewer pieces). */
+export const ARCADE_MAX_PIECES = 120;
+const DEATH_KEY = /^(red|water|rock):[0-3]$/;
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+const PIECE_KEY = /^[A-Za-z0-9_-]{1,32}$/;
+
+/** How an arcade run ended, as the statistics count it. */
+export interface ArcadeRunEnd {
+  ms: number;
+  cause: arcade.DeathCause;
+  /** the band the player died in (phaseOfColumn) */
+  phase: number;
+  /** the id of the piece under the player (pieceAt) */
+  piece: string;
 }
 
 export interface PlayData {
@@ -53,12 +92,49 @@ function goodCounts(raw: unknown, min: number): Record<string, number> {
   return out;
 }
 
+/** The counts of a record whose keys all match `key` (at most `max` of them), else undefined. */
+function keyedCounts(raw: unknown, key: RegExp, max: number): Record<string, number> | undefined {
+  const out = counts(raw);
+  if (!out) return undefined;
+  const keys = Object.keys(out);
+  return keys.length <= max && keys.every((k) => key.test(k)) ? out : undefined;
+}
+
+/** A device's arcade counts, or undefined when malformed (dropped: they are statistics). */
+function sanitiseArcade(raw: unknown): ArcadeCounts | undefined {
+  if (!isObj(raw) || !isCount(raw.runs) || !isCount(raw.bestMs)) return undefined;
+  const { durations } = raw;
+  if (!Array.isArray(durations) || durations.length > ARCADE_BUCKETS) return undefined;
+  if (!durations.every(isCount)) return undefined;
+  // a device's own byDay is pruned to ARCADE_DAYS at each run: a few more are tolerated
+  const byDay = keyedCounts(raw.byDay, DAY_KEY, 2 * ARCADE_DAYS);
+  const deaths = keyedCounts(raw.deaths, DEATH_KEY, 12);
+  const pieces = keyedCounts(raw.pieces, PIECE_KEY, ARCADE_MAX_PIECES);
+  if (!byDay || !deaths || !pieces) return undefined;
+  return {
+    runs: raw.runs,
+    bestMs: raw.bestMs,
+    byDay,
+    durations: [...(durations as number[])],
+    deaths,
+    pieces,
+  };
+}
+
 function sanitiseCounts(raw: unknown): DeviceCounts | undefined {
   if (!isObj(raw) || !isCount(raw.launches) || !isCount(raw.playMs)) return undefined;
   if (typeof raw.changed !== 'number' || !Number.isFinite(raw.changed)) return undefined;
   const attempts = counts(raw.attempts);
   if (!attempts) return undefined;
-  return { launches: raw.launches, playMs: raw.playMs, attempts, changed: raw.changed };
+  const c: DeviceCounts = {
+    launches: raw.launches,
+    playMs: raw.playMs,
+    attempts,
+    changed: raw.changed,
+  };
+  const arcadeCounts = sanitiseArcade(raw.arcade);
+  if (arcadeCounts) c.arcade = arcadeCounts;
+  return c;
 }
 
 /** The counters read from a saved value; a malformed entry is dropped (they are statistics). */
@@ -76,13 +152,54 @@ export function sanitisePlay(raw: unknown): PlayData | undefined {
 /** Two copies of one compartment: the newer; equal dates, each counter's larger value. */
 function mergeCounts(a: DeviceCounts, b: DeviceCounts): DeviceCounts {
   if (a.changed !== b.changed) return b.changed > a.changed ? b : a;
-  const attempts = { ...a.attempts };
-  for (const [l, n] of Object.entries(b.attempts)) attempts[l] = Math.max(attempts[l] ?? 0, n);
-  return {
+  const c: DeviceCounts = {
     launches: Math.max(a.launches, b.launches),
     playMs: Math.max(a.playMs, b.playMs),
-    attempts,
+    attempts: maxEach(a.attempts, b.attempts),
     changed: a.changed,
+  };
+  const arcadeCounts = mergeArcade(a.arcade, b.arcade);
+  if (arcadeCounts) c.arcade = arcadeCounts;
+  return c;
+}
+
+/** Two records of counts, each key's larger value. */
+function maxEach(a: Record<string, number>, b: Record<string, number>): Record<string, number> {
+  const out = { ...a };
+  for (const [k, n] of Object.entries(b)) out[k] = Math.max(out[k] ?? 0, n);
+  return out;
+}
+
+/** Two records of counts, each key's sum. */
+function addEach(into: Record<string, number>, b: Record<string, number>): void {
+  for (const [k, n] of Object.entries(b)) into[k] = (into[k] ?? 0) + n;
+}
+
+/** Two copies of one device's arcade counts of the same date: each counter's larger value. */
+function mergeArcade(a?: ArcadeCounts, b?: ArcadeCounts): ArcadeCounts | undefined {
+  if (!a || !b) return copyArcade(a ?? b);
+  return {
+    runs: Math.max(a.runs, b.runs),
+    bestMs: Math.max(a.bestMs, b.bestMs),
+    byDay: maxEach(a.byDay, b.byDay),
+    durations: Array.from({ length: Math.max(a.durations.length, b.durations.length) }, (_, i) =>
+      Math.max(a.durations[i] ?? 0, b.durations[i] ?? 0),
+    ),
+    deaths: maxEach(a.deaths, b.deaths),
+    pieces: maxEach(a.pieces, b.pieces),
+  };
+}
+
+/** A copy of arcade counts, sharing nothing with them. */
+function copyArcade(a?: ArcadeCounts): ArcadeCounts | undefined {
+  if (!a) return undefined;
+  return {
+    runs: a.runs,
+    bestMs: a.bestMs,
+    byDay: { ...a.byDay },
+    durations: [...a.durations],
+    deaths: { ...a.deaths },
+    pieces: { ...a.pieces },
   };
 }
 
@@ -129,6 +246,45 @@ export function playTotals(p?: PlayData): {
   return { launches, playMs, attempts };
 }
 
+/**
+ * The save's arcade totals: its compartments added up (orphans included), `bestMs` their largest;
+ * the ARCADE_DAYS latest days of `byDay` (two devices' windows may differ), the ARCADE_MAX_PIECES
+ * deadliest pieces. Undefined when no device ended a run.
+ */
+export function arcadeTotals(p?: PlayData): ArcadeCounts | undefined {
+  let out: ArcadeCounts | undefined;
+  for (const c of Object.values(p?.devices ?? {})) {
+    const a = c.arcade;
+    if (!a) continue;
+    out ??= { runs: 0, bestMs: 0, byDay: {}, durations: [], deaths: {}, pieces: {} };
+    out.runs += a.runs;
+    out.bestMs = Math.max(out.bestMs, a.bestMs);
+    addEach(out.byDay, a.byDay);
+    a.durations.forEach((n, i) => (out!.durations[i] = (out!.durations[i] ?? 0) + n));
+    addEach(out.deaths, a.deaths);
+    addEach(out.pieces, a.pieces);
+  }
+  if (!out) return undefined;
+  // a shorter list filled with zeros (a device with fewer buckets)
+  out.durations = Array.from(out.durations, (n) => n ?? 0);
+  const days = Object.keys(out.byDay).sort();
+  for (const d of days.slice(0, -ARCADE_DAYS)) delete out.byDay[d];
+  const pieces = Object.entries(out.pieces);
+  if (pieces.length > ARCADE_MAX_PIECES)
+    out.pieces = Object.fromEntries(
+      pieces.sort(([, x], [, y]) => y - x).slice(0, ARCADE_MAX_PIECES),
+    );
+  // keys sorted: the same totals give the same fingerprint whatever the devices' order (a merge)
+  out.byDay = sortedKeys(out.byDay);
+  out.deaths = sortedKeys(out.deaths);
+  out.pieces = sortedKeys(out.pieces);
+  return out;
+}
+
+/** A record of counts with its keys in sorted order. */
+const sortedKeys = (r: Record<string, number>): Record<string, number> =>
+  Object.fromEntries(Object.entries(r).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
 /** The save's freshness: the latest compartment `changed` or `gone` date; 0 when none. */
 export function playStamp(p?: PlayData): number {
   let stamp = 0;
@@ -156,8 +312,10 @@ export function hasOtherDevices(p: PlayData | undefined, device: string, now: nu
 export function keepOnly(p: PlayData | undefined, device: string): PlayData | undefined {
   if (!p) return undefined;
   const own = p.devices[device];
+  const copy: DeviceCounts | undefined = own && { ...own, attempts: { ...own.attempts } };
+  if (copy && own?.arcade) copy.arcade = copyArcade(own.arcade);
   return {
-    devices: own ? { [device]: { ...own, attempts: { ...own.attempts } } } : {},
+    devices: copy ? { [device]: copy } : {},
     gone: {},
     firstWin: {},
   };
@@ -200,6 +358,44 @@ export function countPlay(d: SaveData, device: string, ms: number, now: number):
 export function countAttempt(d: SaveData, device: string, level: string, now: number): void {
   const c = own(d, device, now);
   c.attempts[level] = (c.attempts[level] ?? 0) + 1;
+}
+
+const DAY_MS = 24 * 3600 * 1000;
+/** The UTC date of `ms`, YYYY-MM-DD. */
+const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+/** How a run of the core ended: its length, its cause, where the player died. */
+export function arcadeRunEnd(run: arcade.ArcadeRun): ArcadeRunEnd {
+  const x = run.player.x;
+  return {
+    ms: run.elapsedMs,
+    cause: run.cause ?? 'red',
+    phase: arcade.phaseOfColumn(x),
+    piece: run.pieceAt(x),
+  };
+}
+
+/**
+ * An arcade run ended on this device: counted in its day (the days older than ARCADE_DAYS
+ * dropped), its duration bucket, its death (cause and phase) and the piece it died on; the best
+ * raised only when beaten.
+ */
+export function countArcadeRun(d: SaveData, device: string, run: ArcadeRunEnd, now: number): void {
+  const c = own(d, device, now);
+  const a = (c.arcade ??= { runs: 0, bestMs: 0, byDay: {}, durations: [], deaths: {}, pieces: {} });
+  const ms = Math.max(0, Math.round(run.ms));
+  a.runs++;
+  a.bestMs = Math.max(a.bestMs, ms);
+  const today = dayOf(now);
+  a.byDay[today] = (a.byDay[today] ?? 0) + 1;
+  const oldest = dayOf(now - (ARCADE_DAYS - 1) * DAY_MS);
+  for (const day of Object.keys(a.byDay)) if (day < oldest) delete a.byDay[day];
+  const bucket = Math.min(Math.floor(ms / ARCADE_BUCKET_MS), ARCADE_BUCKETS - 1);
+  while (a.durations.length <= bucket) a.durations.push(0);
+  a.durations[bucket]!++;
+  const death = `${run.cause}:${run.phase}`;
+  if (DEATH_KEY.test(death)) a.deaths[death] = (a.deaths[death] ?? 0) + 1;
+  if (PIECE_KEY.test(run.piece)) a.pieces[run.piece] = (a.pieces[run.piece] ?? 0) + 1;
 }
 
 /**

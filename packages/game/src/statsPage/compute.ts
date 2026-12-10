@@ -33,6 +33,105 @@ export interface StatsAggregates {
   settings?: Record<string, Record<string, number>>;
   /** the players active each UTC day: the last 30 days ending today, oldest first (0 if none) */
   activeDays?: [string, number][];
+  /** the arcade runs of the players active in 30 days (missing from an older cached result) */
+  arcade?: {
+    /** the players with at least one run */
+    players: number;
+    /** players by their best, 15 s buckets (40, the last taking the longer ones) */
+    best: number[];
+    /** the runs each UTC day, the last 30 days ending today, oldest first */
+    runsByDay: { day: string; runs: number }[];
+    /** the median run's 15 s bucket, as its start (ms); null without runs */
+    medianMs: number | null;
+    /** `${cause}:${phase}` → deaths */
+    deaths: Record<string, number>;
+    /** the 15 deadliest pieces, the deadliest first */
+    pieces: { id: string; deaths: number }[];
+  };
+}
+
+/** The arcade's duration buckets (ms); the last of ARCADE_BUCKETS takes every longer run. */
+export const ARCADE_BUCKET_MS = 15_000;
+export const ARCADE_BUCKETS = 40;
+
+/** A time as m:ss. */
+export const minSec = (ms: number): string => {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+/** A duration bucket's axis label (its start) and its range ("1:15–1:30"; the last: "9:45 et plus"). */
+export function arcadeBucket(i: number): { tick: string; range: string } {
+  const start = minSec(i * ARCADE_BUCKET_MS);
+  if (i >= ARCADE_BUCKETS - 1) return { tick: `${start}+`, range: `${start} et plus` };
+  return { tick: start, range: `${start}–${minSec((i + 1) * ARCADE_BUCKET_MS)}` };
+}
+
+/** The arcade's phases (the bands of the cave, in order) and causes of death, in French. */
+export const ARCADE_PHASES = ['Murs', 'Eau', 'Clés et portes', '13 rangées'] as const;
+export const ARCADE_CAUSES = [
+  { cause: 'red', label: 'feu' },
+  { cause: 'water', label: 'eau' },
+  { cause: 'rock', label: 'rocher' },
+] as const;
+export type ArcadeCause = (typeof ARCADE_CAUSES)[number]['cause'];
+
+/** What the page's Arcade section shows. */
+export interface ArcadeView {
+  players: number;
+  /** the runs of the 30 days */
+  runs: number;
+  /** the median run's bucket ("0:45–1:00"), null without runs */
+  median: string | null;
+  /** every death counted */
+  deaths: number;
+  /** one stacked bar per phase: its deaths by cause */
+  phases: {
+    name: string;
+    total: number;
+    parts: { cause: ArcadeCause; label: string; count: number }[];
+  }[];
+  /** the deadliest phase's deaths (the full length of a bar) */
+  maxPhase: number;
+  /** the deadliest pieces; `label` the id, or a name for the open column */
+  pieces: { id: string; label: string; deaths: number }[];
+  /**
+   * The two windows of the figures: the runs (per day) are those of the last 30 days; the rest
+   * (best, median, deaths, pieces) adds up every run of the players active in 30 days.
+   */
+  scope: { days: string; lifetime: string };
+}
+
+/** The scopes of the Arcade section's figures (ArcadeView.scope). */
+export const ARCADE_SCOPE = {
+  days: 'sur les 30 derniers jours',
+  lifetime: 'toutes les parties des joueurs actifs sur 30 jours',
+} as const;
+
+/** The open column laid when no piece fits (world.ts OPEN_PIECE): not a piece, named for what it is. */
+const PIECE_LABELS: Record<string, string> = { open: 'raccord (colonne ouverte)' };
+
+/** The Arcade section's figures, or null when the aggregates have none (an older Worker). */
+export function arcadeView(a: StatsAggregates['arcade']): ArcadeView | null {
+  if (!a) return null;
+  const phases = ARCADE_PHASES.map((name, phase) => {
+    const parts = ARCADE_CAUSES.map(({ cause, label }) => ({
+      cause,
+      label,
+      count: a.deaths[`${cause}:${phase}`] ?? 0,
+    }));
+    return { name, total: parts.reduce((s, p) => s + p.count, 0), parts };
+  });
+  return {
+    players: a.players,
+    runs: a.runsByDay.reduce((s, d) => s + d.runs, 0),
+    median: a.medianMs === null ? null : arcadeBucket(a.medianMs / ARCADE_BUCKET_MS).range,
+    deaths: phases.reduce((s, p) => s + p.total, 0),
+    phases,
+    maxPhase: Math.max(0, ...phases.map((p) => p.total)),
+    pieces: a.pieces.map((p) => ({ ...p, label: PIECE_LABELS[p.id] ?? p.id })),
+    scope: { ...ARCADE_SCOPE },
+  };
 }
 
 /** The buckets of launchesHist (an edge belongs to the bucket it opens). */

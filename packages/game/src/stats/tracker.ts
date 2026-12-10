@@ -9,7 +9,7 @@ import {
   type Totals,
 } from './api';
 import { ID_SHAPE, newStatsId } from './identity';
-import { playStamp, playTotals } from './play';
+import { arcadeTotals, playStamp, playTotals } from './play';
 
 /** Where this device's id and what the Worker acknowledged are kept (per device, never synced). */
 export const STATS_KEYS = {
@@ -30,6 +30,8 @@ interface Acked {
   levels: Record<string, string>;
   /** fingerprint of the settings and platform sent (absent: none acknowledged yet) */
   setup?: string;
+  /** fingerprint of the arcade totals sent (absent: none acknowledged yet) */
+  arcade?: string;
 }
 
 /** What a send says about this device beside the save (settingsOf). */
@@ -72,6 +74,7 @@ function parseAcked(raw: unknown): Acked | null {
     levels,
   };
   if (typeof raw.setup === 'string') acked.setup = raw.setup;
+  if (typeof raw.arcade === 'string') acked.arcade = raw.arcade;
   return acked;
 }
 
@@ -269,9 +272,13 @@ export class StatsTracker {
       body.settings = settingsOf(data, env);
       body.platform = env.platform;
     }
+    // the arcade runs, unless the Worker holds them as they are (absent: the stored ones stay)
+    const arcade = arcadeTotals(data.play);
+    if (arcade && (!acked || acked.arcade !== fingerprint(arcade))) body.arcade = arcade;
     if (
       acked &&
       body.levels.length === 0 &&
+      body.arcade === undefined &&
       body.stamp === acked.stamp &&
       body.launches === acked.launches &&
       body.playMs === acked.playMs &&
@@ -284,7 +291,8 @@ export class StatsTracker {
 
   /** The Worker acknowledged these totals. */
   acknowledged(t: Totals): void {
-    const levels = this.state.acked?.id === t.id ? { ...this.state.acked.levels } : {};
+    const previous = this.state.acked?.id === t.id ? this.state.acked : null;
+    const levels = previous ? { ...previous.levels } : {};
     for (const l of t.levels) levels[l.level] = fingerprint(l);
     this.state.acked = {
       id: t.id,
@@ -295,6 +303,9 @@ export class StatsTracker {
     };
     const setup = setupOf(t);
     if (setup !== undefined) this.state.acked.setup = setup;
+    // arcade totals not sent: those acknowledged before still stand
+    const arcade = t.arcade ? fingerprint(t.arcade) : previous?.arcade;
+    if (arcade !== undefined) this.state.acked.arcade = arcade;
     this.refusedBody = null;
     this.write();
   }

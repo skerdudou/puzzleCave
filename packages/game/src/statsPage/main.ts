@@ -2,6 +2,8 @@ import { chapters, levelById } from '../levels';
 import { fetchStatsResult } from '../stats/api';
 import {
   activeDaysSpec,
+  arcadeBestSpec,
+  arcadeRunsSpec,
   chartIcon,
   histogramSpec,
   openChart,
@@ -9,6 +11,8 @@ import {
   openDialog,
 } from './charts';
 import {
+  ARCADE_CAUSES,
+  arcadeView,
   DETAIL_SETTINGS,
   levelRows,
   settingRows,
@@ -159,6 +163,109 @@ function chapterBars(agg: StatsAggregates): HTMLElement {
   return box;
 }
 
+/**
+ * The Arcade section (the players active in 30 days): players, runs and the median run, with the
+ * charts of the players' best and of the runs per day; the deaths per phase, stacked by cause;
+ * the deadliest pieces. Null when the aggregates have none (an older Worker).
+ */
+function arcadeSection(agg: StatsAggregates): HTMLElement[] | null {
+  const a = agg.arcade;
+  const v = arcadeView(a);
+  if (!a || !v) return null;
+  const ul = el('ul', 'counts');
+  const add = (value: string, label: string, chart?: () => void, chartTitle?: string) => {
+    const li = el('li');
+    const b = el('b', undefined, value);
+    if (chart && chartTitle) b.append(chartButton(`Répartition – ${chartTitle}`, chart));
+    li.append(b, el('span', undefined, label));
+    ul.append(li);
+  };
+  const best = arcadeBestSpec(a);
+  const runs = arcadeRunsSpec(a);
+  // two windows: the runs of the 30 days, and every run (ever) of the players active in 30 days
+  const lifetime = v.scope.lifetime;
+  const scopeNote = (text: string) => el('p', 'note', text);
+  const bestNote = `Meilleur temps de chaque joueur, sur ${lifetime}.`;
+  const runsNote = `Parties jouées ${v.scope.days}, tous joueurs confondus.`;
+  add(
+    String(v.players),
+    'joueurs (actifs 30 j) · histogramme de leur meilleure partie',
+    () => openChart(best.title, best, bestNote),
+    best.title,
+  );
+  add(
+    String(v.runs),
+    `parties ${v.scope.days}`,
+    () => openChart(runs.title, runs, runsNote),
+    runs.title,
+  );
+  add(v.median ?? '–', `partie médiane (tranche de 15 s) · ${lifetime}`);
+
+  // the deaths: one bar per phase, a segment per cause, against the deadliest phase
+  const deaths = el('div', 'arcade-deaths');
+  const legend = el('p', 'legend');
+  for (const c of ARCADE_CAUSES) {
+    const key = el('span', 'key');
+    key.append(el('i', `swatch cause-${c.cause}`), document.createTextNode(c.label));
+    legend.append(key);
+  }
+  deaths.append(legend);
+  for (const p of v.phases) {
+    const row = el('div', 'bar');
+    const track = el('div', 'track stack');
+    for (const part of p.parts) {
+      if (part.count === 0) continue;
+      const seg = el('div', `seg cause-${part.cause}`);
+      seg.style.width = `${v.maxPhase > 0 ? (part.count / v.maxPhase) * 100 : 0}%`;
+      seg.title = `${p.name}, ${part.label} : ${part.count}`;
+      track.append(seg);
+    }
+    const nums = p.parts
+      .filter((part) => part.count > 0)
+      .map((part) => `${part.count} ${part.label}`)
+      .join(' · ');
+    row.append(el('span', 'name', p.name), track, el('span', 'nums', nums || '0'));
+    deaths.append(row);
+  }
+  deaths.append(
+    el(
+      'p',
+      'note',
+      `${v.deaths} morts sur ${lifetime} (pas seulement les 30 derniers jours), par phase de la grotte (murs, eau, clés et portes, 13 rangées) et par cause : la plus longue barre est la phase la plus meurtrière.`,
+    ),
+  );
+
+  // the deadliest pieces: the piece under the player at death
+  const pieces =
+    v.pieces.length === 0
+      ? el('p', undefined, 'Pas encore de données.')
+      : (() => {
+          const ol = el('ol', 'pieces');
+          for (const p of v.pieces) {
+            const li = el('li');
+            li.append(
+              el(p.label === p.id ? 'code' : 'span', undefined, p.label),
+              el('span', undefined, ` ${p.deaths} ${p.deaths <= 1 ? 'mort' : 'morts'}`),
+            );
+            ol.append(li);
+          }
+          return ol;
+        })();
+
+  return [
+    el('h2', undefined, 'Arcade'),
+    scopeNote(
+      `Les parties par jour comptent les 30 derniers jours. Le meilleur temps, la partie médiane, les morts et les morceaux comptent ${lifetime} (depuis leur première partie).`,
+    ),
+    ul,
+    el('h3', undefined, 'Morts par phase et cause'),
+    deaths,
+    el('h3', undefined, 'Morceaux les plus meurtriers'),
+    pieces,
+    scopeNote(`Morts par morceau sous le joueur, sur ${lifetime}.`),
+  ];
+}
+
 interface Column {
   label: string;
   value: (r: LevelRow) => number | string | null;
@@ -287,6 +394,8 @@ function show(agg: StatsAggregates): void {
   root.append(el('h2', undefined, 'Avancement'), chapterBars(agg));
   const settings = settingsBlock(agg);
   if (settings) root.append(el('h2', undefined, 'Réglages'), settings);
+  const arcade = arcadeSection(agg);
+  if (arcade) root.append(...arcade);
   for (const chapter of chapters) {
     const onChart = (r: LevelRow) => openCharts(agg.levels[r.id]!, levelById(r.id), r.title);
     root.append(

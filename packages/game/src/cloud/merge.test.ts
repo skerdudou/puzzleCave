@@ -343,3 +343,26 @@ test("a reset takes the winning save's play as is", () => {
   const local = mergeSaves(save({ play: reset, resetAt: 800 }), save({ play: old }), 'sync');
   expect(local.merged.play).toEqual(reset);
 });
+
+test('cloud merge keeps the larger arcade best; an equal one keeps the earlier date', () => {
+  const a = { best: 5000, at: 100 };
+  const b = { best: 7000, at: 300 };
+  for (const mode of ['sync', 'first'] as const) {
+    expect(mergeSaves(save({ arcade: a }), save({ arcade: b }), mode).merged.arcade).toEqual(b);
+    expect(mergeSaves(save({ arcade: b }), save({ arcade: a }), mode).merged.arcade).toEqual(b);
+    const earlier = { best: 7000, at: 200 };
+    expect(mergeSaves(save({ arcade: b }), save({ arcade: earlier }), mode).merged.arcade).toEqual(
+      earlier,
+    );
+    expect(mergeSaves(save({ arcade: earlier }), save({ arcade: b }), mode).merged.arcade).toEqual(
+      earlier,
+    );
+  }
+});
+
+test('cloud merge takes the arcade best of the side that has one', () => {
+  const b = { best: 7000, at: 300 };
+  expect(mergeSaves(save(), save({ arcade: b }), 'sync').merged.arcade).toEqual(b);
+  expect(mergeSaves(save({ arcade: b }), save(), 'first').merged.arcade).toEqual(b);
+  expect('arcade' in mergeSaves(save(), save(), 'sync').merged).toBe(false);
+});

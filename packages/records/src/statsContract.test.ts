@@ -2,7 +2,13 @@
 // pass the Worker's check unchanged (the two packages mirror the Totals type, they share no code).
 import { describe, expect, it } from 'vitest';
 import { defaultSave } from '../../game/src/save';
-import { countAttempt, countFirstWin, countLaunch, countPlay } from '../../game/src/stats/play';
+import {
+  countArcadeRun,
+  countAttempt,
+  countFirstWin,
+  countLaunch,
+  countPlay,
+} from '../../game/src/stats/play';
 import { StatsTracker } from '../../game/src/stats/tracker';
 import { parseTotals } from './statsBatch';
 
@@ -47,6 +53,19 @@ describe('stats contract', () => {
     expect(totals).toMatchObject({ stamp: 4000, launches: 1, playMs: 90_000 });
     expect(totals.levels.map((l) => l.level)).toEqual(['pc-01', 'pc-02', 'pc-03']);
     expect(totals.levels[0]).toMatchObject({ attempts: 2, firstWin: 2 });
+    const wire = JSON.parse(JSON.stringify(totals)) as unknown;
+    expect(parseTotals(wire, () => true)).toEqual(totals);
+  });
+
+  it("the game's arcade totals, from two devices, pass parseTotals unchanged", () => {
+    const data = defaultSave();
+    data.stats = { id: ID, since: 0, changed: 0 };
+    const day = 24 * 3600 * 1000;
+    countArcadeRun(data, DEV_1, { ms: 47_000, cause: 'rock', phase: 2, piece: 'maze11' }, 1000);
+    countArcadeRun(data, DEV_1, { ms: 3000, cause: 'red', phase: 0, piece: 'start' }, 40 * day);
+    countArcadeRun(data, DEV_2, { ms: 900_000, cause: 'water', phase: 3, piece: 'ferry13' }, 500);
+    const totals = new StatsTracker(memory(), 'k').next(data, '1.2.0')!;
+    expect(totals.arcade).toMatchObject({ runs: 3, bestMs: 900_000 });
     const wire = JSON.parse(JSON.stringify(totals)) as unknown;
     expect(parseTotals(wire, () => true)).toEqual(totals);
   });

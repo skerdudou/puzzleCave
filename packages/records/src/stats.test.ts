@@ -87,6 +87,19 @@ describe('POST /stats', () => {
       'not json',
       JSON.stringify({ ...batch(), seq: 1 }),
       JSON.stringify(batch({ stamp: -1 })),
+      // arcade totals with a foreign cause of death
+      JSON.stringify(
+        batch({
+          arcade: {
+            runs: 1,
+            bestMs: 1000,
+            byDay: {},
+            durations: [1],
+            deaths: { 'fire:0': 1 },
+            pieces: {},
+          },
+        }),
+      ),
       'x'.repeat(65 * 1024),
     ]) {
       const res = await handle(post(body), env, { stats });

@@ -52,17 +52,26 @@ fi
 
 rm -rf "$site"
 echo "Release $release at the root"
+# the arcade mode (DEVELOPMENT.md › Arcade in the release): in the release only once
+# ARCADE_IN_RELEASE is 1; the preview always has it (PREVIEW)
+arcade=VITE_ARCADE=
+if [ "${ARCADE_IN_RELEASE:-}" = 1 ]; then arcade=VITE_ARCADE=1; fi
 # the cloud save (DEVELOPMENT.md › Cloud save on Google Drive): in the preview whenever its build
 # variables are set; in the release only once CLOUD_IN_RELEASE is 1 (until Google has verified the
 # app, its sign-in is not offered to every player)
 if [ "${CLOUD_IN_RELEASE:-}" = 1 ]; then
-  build "$release" "$site" VITE_STATS_KEY=
+  build "$release" "$site" VITE_STATS_KEY= "$arcade"
 else
-  build "$release" "$site" VITE_GOOGLE_CLIENT_ID= VITE_TOKEN_WORKER_URL= VITE_STATS_KEY=
+  build "$release" "$site" VITE_GOOGLE_CLIENT_ID= VITE_TOKEN_WORKER_URL= VITE_STATS_KEY= "$arcade"
   if [ -n "${VITE_TOKEN_WORKER_URL:-}" ] && grep -rqF "$VITE_TOKEN_WORKER_URL" "$site/assets"; then
     echo "::error::the release bundles the cloud save while CLOUD_IN_RELEASE is not 1"
     exit 1
   fi
+fi
+# the arcade's music: precached by the release's service worker only with the arcade mode
+if [ "${ARCADE_IN_RELEASE:-}" != 1 ] && grep -qF 'Chasing-Villains' "$site/sw.js"; then
+  echo "::error::the release precaches the arcade's music while ARCADE_IN_RELEASE is not 1"
+  exit 1
 fi
 # the preview's Stats page: neither its page nor its key in the release
 if [ -e "$site/stats.html" ]; then

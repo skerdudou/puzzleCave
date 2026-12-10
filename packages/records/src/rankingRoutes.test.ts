@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { MemoryArcadeStore } from './arcadeStore';
 import { levels } from './levelsData';
 import { ownerOf } from './owner';
 import { handle, type Env } from './router';
@@ -44,7 +45,7 @@ async function storeWith(rows: NewEntry[]) {
 }
 
 const call = async (store: D1Store, path: string, body: unknown) => {
-  const res = await handle(post(path, body), env, { store });
+  const res = await handle(post(path, body), env, { store, arcade: new MemoryArcadeStore() });
   return { status: res.status, body: await res.json() };
 };
 

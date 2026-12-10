@@ -133,6 +133,9 @@ export function mergeSaves(local: SaveData, remote: SaveData, mode: SyncMode): M
   // the play counters: each device's newer compartment (a reset above takes the winner's as is)
   const play = mergePlay(local.play, remote.play);
   if (play !== undefined) merged.play = play;
+  // the arcade best: the larger one (an equal one, the earlier)
+  const arcade = mergeArcade(local.arcade, remote.arcade);
+  if (arcade !== undefined) merged.arcade = arcade;
   return { merged: withIdentity(merged, local, remote, mode), conflicts };
 }
 
@@ -168,6 +171,13 @@ function withIdentity(
   const welcomed = lower(local.welcomed, remote.welcomed);
   if (welcomed !== undefined) out.welcomed = welcomed;
   return out;
+}
+
+/** The arcade best of two saves: the larger ms survived; when equal, the earlier date. */
+function mergeArcade(a: SaveData['arcade'], b: SaveData['arcade']): SaveData['arcade'] {
+  if (a === undefined || b === undefined) return a ?? b;
+  if (a.best !== b.best) return a.best > b.best ? a : b;
+  return a.at <= b.at ? a : b;
 }
 
 /** Union of two sent lists, deduplicated on (level, at); the newest SENT_MAX, oldest first. */

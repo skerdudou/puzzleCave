@@ -1,6 +1,10 @@
 import { resolveThresholds, type LevelData } from '@puzzlecave/core';
 import {
+  ARCADE_BUCKET_MS,
+  ARCADE_BUCKETS,
+  arcadeBucket,
   binHistogram,
+  minSec,
   displayCap,
   goldTimeLimitDs,
   LAUNCH_BUCKETS,
@@ -75,6 +79,8 @@ interface ChartSpec {
   tick?: (v: number) => string;
   /** without data: this text in place of the chart */
   empty?: string;
+  /** what a bar counts, with its number (default: players) */
+  unit?: (n: number) => string;
 }
 
 /** The markers, those at the same place merged into one label. */
@@ -295,6 +301,61 @@ export function activeDaysSpec(agg: StatsAggregates): ChartSpec | null {
   };
 }
 
+/**
+ * The chart of the arcade players by their best run: one bar per 15 s bucket (the value is the
+ * bucket's index), up to the last bucket someone reached.
+ */
+export function arcadeBestSpec(a: NonNullable<StatsAggregates['arcade']>): ChartSpec {
+  const h = a.best.map((c, i): [number, number] => [i, c]).filter(([, c]) => c > 0);
+  const last = h.at(-1)?.[0] ?? 0;
+  return {
+    title: 'Meilleure partie des joueurs (actifs 30 j)',
+    h,
+    minStep: 1,
+    anchor: 0,
+    markers: [],
+    // merged buckets, on a narrow screen: "0:00–0:30", or "9:30 et plus" up to the last
+    range: (lo, hi) =>
+      lo === hi
+        ? arcadeBucket(lo).range
+        : hi >= ARCADE_BUCKETS - 1
+          ? `${minSec(lo * ARCADE_BUCKET_MS)} et plus`
+          : `${minSec(lo * ARCADE_BUCKET_MS)}–${minSec((hi + 1) * ARCADE_BUCKET_MS)}`,
+    overLabel: () => '',
+    time: false,
+    summary: players(a.players),
+    extent: [0, last],
+    tick: (i) => arcadeBucket(i).tick,
+    empty: h.length === 0 ? 'Pas encore de partie.' : undefined,
+  };
+}
+
+/** The chart of the arcade runs each day of the last 30 (the value is the day's index). */
+export function arcadeRunsSpec(a: NonNullable<StatsAggregates['arcade']>): ChartSpec {
+  const days = a.runsByDay;
+  const label = (i: number) => {
+    const day = days[i]?.day;
+    if (day === undefined) return '';
+    const [d, m] = shortDay(day);
+    return `${d} ${m}`;
+  };
+  const runs = (n: number) => plural(n, 'partie', 'parties');
+  return {
+    title: 'Parties par jour',
+    h: days.map((d, i): [number, number] => [i, d.runs]),
+    minStep: 1,
+    anchor: 0,
+    markers: [],
+    range: (lo, hi) => (lo === hi ? label(lo) : `${label(lo)}–${label(hi)}`),
+    overLabel: () => '',
+    time: false,
+    summary: runs(days.reduce((s, d) => s + d.runs, 0)),
+    extent: [0, Math.max(0, days.length - 1)],
+    tick: label,
+    unit: runs,
+  };
+}
+
 /** The smallest 1-2-5 step from `min` up that cuts `span` into at most `count` parts. */
 function niceStep(span: number, count: number, min = 1): number {
   for (let p = 1; ; p *= 10) {
@@ -439,7 +500,7 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
     const show = () => {
       hideTip(tip);
       mark?.classList.add('hot');
-      const strong = el('b', undefined, players(bar.count));
+      const strong = el('b', undefined, (spec.unit ?? players)(bar.count));
       tip.replaceChildren(document.createTextNode(text), strong);
       // the one tooltip moves into the hovered chart, placed above the bar
       fig.append(tip);
@@ -490,7 +551,10 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
   for (const bar of bars) {
     if (bar.count === 0) continue;
     const tr = el('tr');
-    tr.append(el('td', undefined, bar.label), el('td', undefined, players(bar.count)));
+    tr.append(
+      el('td', undefined, bar.label),
+      el('td', undefined, (spec.unit ?? players)(bar.count)),
+    );
     table.append(tr);
   }
   details.append(table);

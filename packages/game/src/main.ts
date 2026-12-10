@@ -13,6 +13,8 @@ import { CreditsScene } from './scenes/CreditsScene';
 import { ImportReplayScene } from './scenes/ImportReplayScene';
 import { RankingScene } from './scenes/RankingScene';
 import { WelcomeScene } from './scenes/WelcomeScene';
+import { ArcadeScene } from './scenes/ArcadeScene';
+import { ArcadeRankingScene } from './scenes/ArcadeRankingScene';
 import { app } from './app';
 import { t } from './i18n';
 import { showNotice } from './notice';
@@ -72,6 +74,8 @@ const game = new Phaser.Game({
     ImportReplayScene,
     RankingScene,
     WelcomeScene,
+    ArcadeScene,
+    ArcadeRankingScene,
   ],
 });
 // fades between the screens, once the scenes exist

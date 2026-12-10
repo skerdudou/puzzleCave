@@ -963,6 +963,8 @@ export class OptionsScene extends Phaser.Scene {
     app.data.replayDeletions = {};
     // the play counters go with the progress (the new id starts from nothing)
     delete app.data.play;
+    // the arcade best is progress too
+    delete app.data.arcade;
     renewOnErase(app.data, Date.now());
     app.persist();
     showNotice(t('progressReset'));

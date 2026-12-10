@@ -173,8 +173,8 @@ for (const { width, height, touch, langs } of [
         await expect.poll(() => field(page, 'focus')).toBe('go');
         await page.keyboard.press('Enter');
         await sceneIs(page, 'Menu');
-        await page.keyboard.press('ArrowDown');
-        await page.keyboard.press('ArrowDown');
+        // Play, Arcade, Options
+        for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
         await page.keyboard.press('Enter');
         await sceneIs(page, 'Options');
         await check('options drive', true);
@@ -218,8 +218,8 @@ for (const { width, height, touch, langs } of VIEWS) {
         await sceneIs(page, 'Menu');
         await check('menu');
 
-        await page.keyboard.press('ArrowDown');
-        await page.keyboard.press('ArrowDown');
+        // Play, Arcade, Options
+        for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
         await page.keyboard.press('Enter');
         await sceneIs(page, 'Options');
         await check('options top');
@@ -232,8 +232,8 @@ for (const { width, height, touch, langs } of VIEWS) {
         await page.keyboard.press('Escape');
         await sceneIs(page, 'Menu');
 
-        // Achievements, the menu's third button
-        for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
+        // Achievements, the menu's fourth button
+        for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
         await page.keyboard.press('Enter');
         await sceneIs(page, 'Achievements');
         await check('achievements top');
@@ -335,3 +335,52 @@ for (const { width, height, touch, langs } of VIEWS) {
     }
   });
 }
+
+// The arcade: its scene (countdown, then the run), its end screen and its ranking screen, on a
+// small phone, in every language.
+test.describe('320×568 arcade', () => {
+  test.use({ viewport: { width: 320, height: 568 }, hasTouch: true, deviceScaleFactor: 2 });
+  for (const lang of LANGS) {
+    test(`the arcade fits (${lang})`, async ({ page }) => {
+      test.setTimeout(90_000);
+      const rows = Array.from({ length: 12 }, (_, i) => ({
+        by: i % 2 ? 'ABC' : '???',
+        ticks: 4000 - i * 150,
+        at: Date.UTC(2026, 11, 9, 9, i),
+      }));
+      await page.addInitScript(() => localStorage.setItem('puzzlecave.e2e.records', '1'));
+      await page.route('http://records.test/arcade/board', (route) =>
+        route.fulfill({
+          json: { rows },
+          headers: { 'access-control-allow-origin': '*' },
+        }),
+      );
+      await page.addInitScript((s) => localStorage.setItem('puzzlecave.save.v1', s), save(lang));
+      const failures: string[] = [];
+      const check = checker(page, { width: 320, height: 568 }, lang, failures);
+      await page.goto('/');
+      await sceneIs(page, 'Menu');
+      await check('menu with arcade');
+      // Play, Arcade
+      for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      await sceneIs(page, 'Arcade');
+      await expect.poll(() => field(page, 'arcadeCountdown')).toBe(3);
+      await check('arcade countdown', false, true);
+      await expect.poll(() => field(page, 'arcadeCountdown')).toBe(0);
+      await check('arcade run', false, true);
+      // standing still, the fire ends it
+      await expect.poll(() => field(page, 'arcadeOver'), { timeout: 45_000 }).toBeTruthy();
+      const end = await check('arcade end', false, true);
+      // the ranking screen, from the end screen's second button (Play again, Ranking, Menu)
+      const [, ranking] = end.filter((b) => b.button).sort((a, b) => a.y - b.y);
+      await page.touchscreen.tap(ranking!.x + ranking!.w / 2, ranking!.y + ranking!.h / 2);
+      await sceneIs(page, 'ArcadeRanking');
+      await expect.poll(() => field(page, 'arcadeRankingState')).toBe('rows');
+      await check('arcade ranking', false);
+      await page.keyboard.press('End');
+      await check('arcade ranking bottom', false);
+      expect(failures).toEqual([]);
+    });
+  }
+});

@@ -1,0 +1,357 @@
+import { describe, expect, it } from 'vitest';
+import type { Dir } from '../types';
+import { CHUNKS, flipped } from './chunks';
+import { Rng } from './rng';
+import {
+  ArcadeRun,
+  MOVE_TICKS,
+  REACH,
+  REACH_MAX,
+  reachAt,
+  rockWave,
+  ROCKS_FROM_S,
+  ROCK_TICKS,
+  ROWS,
+  bandAt,
+  formatArcadeRun,
+  parseArcadeRun,
+  phaseOfColumn,
+  TICK_MS,
+  replayArcade,
+} from './world';
+
+const strip = (run: ArcadeRun, cols: number): string =>
+  Array.from({ length: ROWS }, (_, y) =>
+    Array.from({ length: cols }, (_, x) => {
+      const c = run.cell(x, y);
+      return run.block(x, y) ? 'B' : c === 'wall' ? '#' : c === 'water' ? '~' : '.';
+    }).join(''),
+  ).join('\n');
+
+/** A run played by random moves (a few each second) for `ticks` ticks. */
+function randomRun(seed: number, ticks: number): ArcadeRun {
+  const run = new ArcadeRun(seed);
+  const rng = new Rng(seed + 1);
+  const dirs: Dir[] = ['right', 'right', 'up', 'down', 'left'];
+  while (run.status === 'playing' && run.tick < ticks) {
+    if (run.canMove() && rng.next() < 0.3) run.move(rng.pick(dirs));
+    run.advance();
+  }
+  return run;
+}
+
+describe('arcade run', () => {
+  it('makes the same strip from the same seed, another from another', () => {
+    expect(strip(new ArcadeRun(7), 30)).toBe(strip(new ArcadeRun(7), 30));
+    expect(strip(new ArcadeRun(7), 40)).not.toBe(strip(new ArcadeRun(8), 40));
+  });
+
+  it('lays the pieces wall against wall, always with a way through (water and barrels aside)', () => {
+    for (const seed of [1, 2, 3, 42, 1234]) {
+      const run = new ArcadeRun(seed);
+      run.makeUpTo(300);
+      // a path through cells that are not walls, from the start to column 280
+      const seen = new Set<string>();
+      const todo = [{ x: 0, y: 7 }];
+      let far = 0;
+      while (todo.length) {
+        const c = todo.pop()!;
+        far = Math.max(far, c.x);
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          const n = { x: c.x + dx, y: c.y + dy };
+          if (n.x < 0 || n.x > 280 || seen.has(`${n.x},${n.y}`)) continue;
+          if (run.cell(n.x, n.y) === 'wall') continue;
+          seen.add(`${n.x},${n.y}`);
+          todo.push(n);
+        }
+      }
+      expect(far, `seed ${seed}`).toBe(280);
+    }
+  });
+
+  it('opens the cave wider as the run goes: nothing open outside the band, most of it used', () => {
+    for (const seed of [1, 2, 3]) {
+      const run = new ArcadeRun(seed);
+      run.makeUpTo(320);
+      const used = new Map<number, Set<number>>();
+      for (let x = 0; x < 300; x++) {
+        const { rows, top } = bandAt(x);
+        for (let y = 0; y < ROWS; y++) {
+          const open = run.cell(x, y) !== 'wall';
+          // a piece started in a band goes on into the next columns: it may stand in a smaller one
+          if (open && (y < bandAt(x + 13).top || y >= bandAt(x + 13).top + bandAt(x + 13).rows))
+            expect.fail(`seed ${seed}: (${x}, ${y}) open outside the band`);
+          if (open) (used.get(rows) ?? used.set(rows, new Set()).get(rows)!).add(y - top);
+        }
+      }
+      // the pieces wall their top and bottom rows in often: most of the band is used, more as it grows
+      expect(used.get(7)!.size, `seed ${seed}`).toBeGreaterThanOrEqual(5);
+      expect(used.get(13)!.size, `seed ${seed}`).toBeGreaterThanOrEqual(11);
+      expect(used.get(13)!.size).toBeGreaterThan(used.get(9)!.size);
+    }
+  });
+
+  it('brings the water in after the first stretch', () => {
+    const run = new ArcadeRun(5);
+    run.makeUpTo(220);
+    run.move('up');
+    const water = (from: number, to: number) => {
+      let n = 0;
+      for (let x = from; x < to; x++)
+        for (let y = 0; y < ROWS; y++) n += +(run.cell(x, y) === 'water');
+      return n;
+    };
+    expect(water(0, 30)).toBe(0);
+    expect(water(36, 200)).toBeGreaterThan(0);
+  });
+
+  it('ends a run that stands still in the red zone', () => {
+    const run = new ArcadeRun(3);
+    while (run.status === 'playing') run.advance();
+    expect(run.cause).toBe('red');
+    expect(run.elapsedMs).toBeGreaterThanOrEqual(4000);
+    expect(run.elapsedMs).toBeLessThan(15000);
+  });
+
+  it('walks at most one cell every MOVE_TICKS', () => {
+    const run = new ArcadeRun(3);
+    expect(run.move('right')).not.toHaveLength(0);
+    expect(run.move('right')).toHaveLength(0);
+    for (let i = 0; i < MOVE_TICKS; i++) run.advance();
+    expect(run.move('right')).not.toHaveLength(0);
+  });
+
+  it('bars the way reachAt columns ahead of the red front', () => {
+    // the player on a floor cell with floor on its right, the fire put where the reach ends
+    // just there: the step right is barred; the fire a column further on, it is not
+    const run = new ArcadeRun(4);
+    run.makeUpTo(120);
+    let at = { x: 0, y: 0 };
+    for (let x = 60; x < 110 && !at.x; x++)
+      for (let y = 1; y < ROWS - 1; y++)
+        if (
+          run.cell(x, y) === 'floor' &&
+          run.cell(x + 1, y) === 'floor' &&
+          !run.thing(x, y) &&
+          !run.thing(x + 1, y)
+        ) {
+          at = { x, y };
+          break;
+        }
+    expect(at.x).toBeGreaterThan(0);
+    run.player = at;
+    const reachUpTo = (limit: number) => {
+      run.redX = limit - REACH;
+      while (run.limitX > limit) run.redX -= 0.01;
+      while (run.limitX < limit) run.redX += 0.01;
+    };
+    reachUpTo(at.x + 1);
+    expect(run.move('right')).toHaveLength(0);
+    reachUpTo(at.x + 2);
+    expect(run.move('right').map((e) => e.type)).toEqual(['moved']);
+    // the reach grows with the cave, smoothly, and stops growing
+    expect(reachAt(-3)).toBe(REACH);
+    expect(reachAt(80)).toBeGreaterThan(REACH);
+    expect(reachAt(80)).toBeLessThan(REACH_MAX);
+    expect(reachAt(1000)).toBe(REACH_MAX);
+  });
+
+  it('replays a run exactly from its seed and its moves', () => {
+    for (const seed of [11, 12, 13]) {
+      const run = randomRun(seed, 3000);
+      const again = replayArcade(seed, run.moves, run.tick)!;
+      expect(again).not.toBeNull();
+      expect(again.status).toBe(run.status);
+      expect(again.tick).toBe(run.tick);
+      expect(again.player).toEqual(run.player);
+      expect(again.redX).toBe(run.redX);
+    }
+  });
+
+  it('refuses a replay whose move could not be made', () => {
+    expect(
+      replayArcade(
+        1,
+        [
+          { tick: 0, dir: 'right' },
+          { tick: 1, dir: 'right' },
+        ],
+        10,
+      ),
+    ).toBeNull();
+  });
+
+  it('drops rocks from ROCKS_FROM_S on: a shadow, the fall, then the rock breaks', () => {
+    const run = new ArcadeRun(9);
+    const kinds: string[] = [];
+    // the red zone held back: the player waits for the rocks
+    while (run.status === 'playing' && run.seconds < ROCKS_FROM_S + 40) {
+      run.redX = -10;
+      for (const e of run.advance()) {
+        kinds.push(e.type);
+        // rocks come in waves only, each after its quake
+        if (e.type === 'rockWarned') expect(rockWave(run.tick)).not.toBeNull();
+        if (e.type === 'quake') expect(rockWave(run.tick)).toBe(0);
+      }
+      // out of the way of a rock aimed at the player
+      if (run.rocks.some((r) => r.x === run.player.x && r.y === run.player.y) && run.canMove())
+        run.move(run.cell(run.player.x, run.player.y - 1) === 'floor' ? 'up' : 'down');
+    }
+    expect(kinds.indexOf('rockWarned')).toBeGreaterThan(kinds.indexOf('quake'));
+    // three waves in 40 s (one every ROCK_CYCLE_S)
+    expect(kinds.filter((k) => k === 'quake')).toHaveLength(3);
+    expect(kinds).toContain('rockFell');
+    expect(kinds).toContain('rockBroke');
+    expect(run.seconds).toBeGreaterThanOrEqual(ROCKS_FROM_S);
+    expect(ROCK_TICKS * TICK_MS).toBe(2000);
+  });
+
+  it('crushes the player under a falling rock', () => {
+    const run = new ArcadeRun(9);
+    run.rocks.push({ ...run.player, warned: 0, impact: 2 });
+    run.advance();
+    run.advance();
+    expect(run.status).toBe('dead');
+    expect(run.cause).toBe('rock');
+  });
+});
+
+/**
+ * A run (of the first seed that has one) and a cell of its strip matching `pred`, the fire held
+ * far behind it: the tests step the player in from a neighbour (put there, wherever it is).
+ */
+function findCell(pred: (run: ArcadeRun, x: number, y: number) => boolean) {
+  for (let seed = 1; seed < 200; seed++) {
+    const run = new ArcadeRun(seed);
+    run.makeUpTo(400);
+    for (let x = 1; x < 390; x++)
+      for (let y = 1; y < ROWS - 1; y++)
+        if (pred(run, x, y)) {
+          run.redX = x - 5;
+          return { run, x, y };
+        }
+  }
+  throw new Error('no such cell in 200 seeds');
+}
+
+describe('arcade strip', () => {
+  it('almost always finds a piece meeting the strip’s end (few doors, but enough)', () => {
+    let laid = 0;
+    let fallbacks = 0;
+    for (let seed = 1; seed <= 100; seed++) {
+      const run = new ArcadeRun(seed);
+      run.makeUpTo(400);
+      laid += run.chunksLaid;
+      fallbacks += run.fallbacks;
+    }
+    // an open column now and then is tolerable; a strip made of them is not
+    expect(fallbacks / laid).toBeLessThan(0.02);
+  });
+});
+
+describe('arcade keys, doors and gravel', () => {
+  it('picks a key up and carries it', () => {
+    const { run, x, y } = findCell((r, x, y) => r.thing(x, y) === 'key');
+    run.player = { x: x - 1, y };
+    const events = run.move('right');
+    expect(events.map((e) => e.type)).toEqual(['keyPicked', 'moved']);
+    expect(run.keys).toBe(1);
+    expect(run.thing(x, y)).toBeNull();
+  });
+
+  it('opens a door with a key, and only with one', () => {
+    const { run, x, y } = findCell((r, x, y) => r.thing(x, y) === 'door');
+    run.player = { x: x - 1, y };
+    expect(run.move('right')).toHaveLength(0);
+    run.keys = 2;
+    expect(run.move('right').map((e) => e.type)).toEqual(['doorOpened', 'moved']);
+    expect(run.keys).toBe(1);
+    expect(run.thing(x, y)).toBeNull();
+    expect(run.player).toEqual({ x, y });
+  });
+
+  it('walks on gravel, but never pushes a barrel onto it', () => {
+    const g = findCell((r, x, y) => r.cell(x, y) === 'gravel' && !r.thing(x, y));
+    g.run.player = { x: g.x - 1, y: g.y };
+    expect(g.run.move('right').map((e) => e.type)).toEqual(['moved']);
+    const b = findCell(
+      (r, x, y) => r.block(x, y) && r.cell(x - 1, y) === 'gravel' && !r.thing(x - 1, y),
+    );
+    b.run.player = { x: b.x + 1, y: b.y };
+    expect(b.run.move('left')).toHaveLength(0);
+    expect(b.run.block(b.x, b.y)).toBe(true);
+  });
+});
+
+describe('arcade run as text', () => {
+  it('reads back what it writes, and replays to the same end', () => {
+    const run = randomRun(21, 2000);
+    const text = formatArcadeRun(run);
+    expect(text).toMatch(/^arcade 21 \d+ /);
+    const back = parseArcadeRun(text)!;
+    expect(back.seed).toBe(21);
+    expect(back.moves).toEqual(run.moves);
+    const again = replayArcade(back.seed, back.moves, back.end)!;
+    expect(again.player).toEqual(run.player);
+    expect(again.tick).toBe(run.tick);
+  });
+
+  it('refuses what is not a run', () => {
+    expect(parseArcadeRun('hello')).toBeNull();
+    expect(parseArcadeRun('arcade 1 2 3x')).toBeNull();
+    expect(parseArcadeRun('arcade 5 0')).toEqual({ seed: 5, end: 0, moves: [] });
+  });
+});
+
+describe('arcade pieces and phases, for the statistics', () => {
+  /** The strip's cell (x, y) in the pieces' legend. */
+  const char = (run: ArcadeRun, x: number, y: number): string => {
+    const t = run.thing(x, y);
+    if (t) return t === 'block' ? 'B' : t === 'key' ? 'k' : 'D';
+    const c = run.cell(x, y);
+    return c === 'wall' ? '#' : c === 'water' ? '~' : c === 'gravel' ? ',' : '.';
+  };
+
+  it("names the piece laid over each column: 'start' for the start's, else the piece's id, either way up", () => {
+    const seen = { drawn: 0, flipped: 0 };
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const run = new ArcadeRun(seed);
+      run.makeUpTo(300);
+      for (let x = 0; x < 10; x++) expect(run.pieceAt(x)).toBe('start');
+      // a piece is never laid twice in a row: a stretch of one id is one piece
+      let x = 10;
+      while (x < 280) {
+        const id = run.pieceAt(x);
+        const def = CHUNKS.find((c) => c.id === id);
+        expect(def, `column ${x}: ${id}`).toBeDefined();
+        const w = def!.rows[0]!.length;
+        for (let i = 0; i < w; i++) expect(run.pieceAt(x + i)).toBe(id);
+        expect(run.pieceAt(x + w)).not.toBe(id);
+        // the columns hold the piece, as drawn or upside down, at some height
+        const h = def!.rows.length;
+        const at = (rows: readonly string[]) =>
+          Array.from({ length: ROWS - h + 1 }, (_, top) => top).some((top) =>
+            rows.every((row, y) => [...row].every((ch, i) => char(run, x + i, top + y) === ch)),
+          );
+        const drawn = at(def!.rows);
+        const upside = at(flipped(def!.rows));
+        expect(drawn || upside, `column ${x}: ${id}`).toBe(true);
+        if (drawn) seen.drawn++;
+        if (upside) seen.flipped++;
+        x += w;
+      }
+    }
+    expect(seen.drawn).toBeGreaterThan(0);
+    expect(seen.flipped).toBeGreaterThan(0);
+  });
+
+  it('tells the phase of a column: the band it is in (walls, water, keys and doors, 13 rows)', () => {
+    expect([0, 35, 36, 109, 110, 179, 180].map(phaseOfColumn)).toEqual([0, 0, 1, 1, 2, 2, 3]);
+    expect(phaseOfColumn(-3)).toBe(0);
+  });
+});

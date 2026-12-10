@@ -42,6 +42,24 @@ export interface StatsSettings {
   floatingBlocks?: boolean;
 }
 
+/**
+ * The arcade runs of every device of the save, added up (src/stats/play.ts arcadeTotals; the
+ * Worker's caps: 40 duration buckets, 30 days, 12 death keys, 120 piece ids).
+ */
+export interface ArcadeTotals {
+  runs: number;
+  /** the longest run, ms */
+  bestMs: number;
+  /** 'YYYY-MM-DD' (UTC) → runs that day, the 30 latest days */
+  byDay: Record<string, number>;
+  /** runs by 15 s bucket, the last taking every longer run */
+  durations: number[];
+  /** `${cause}:${phase}` → deaths; cause red | water | rock, phase 0 to 3 */
+  deaths: Record<string, number>;
+  /** piece id → deaths on it */
+  pieces: Record<string, number>;
+}
+
 /** The totals of a stats id: they replace the stored ones, unless the stored stamp is newer. */
 export interface Totals {
   id: string;
@@ -55,6 +73,8 @@ export interface Totals {
   settings?: StatsSettings;
   /** the build's platform (`[a-z0-9-]{1,16}`; absent from older clients) */
   platform?: string;
+  /** the arcade runs; absent when none or unchanged since the Worker acknowledged them */
+  arcade?: ArcadeTotals;
 }
 
 /** The Worker's caps on totals: beyond them it refuses the whole body. */

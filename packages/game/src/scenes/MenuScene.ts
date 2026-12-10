@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { KonamiCode } from '../achievements';
 import { app } from '../app';
+import { ARCADE_ON } from '../arcadeSwitch';
 import { cloud, connectFailureMessage } from '../cloud';
 import { setDebug } from '../debug';
 import { fullscreenEnv, isFullscreen, offersFullscreen, toggleFullscreen } from '../fullscreen';
@@ -10,7 +11,7 @@ import { canInstall, onInstallChange, promptInstall } from '../install';
 import { isTouchDevice } from '../touch';
 import { onSceneKeyDown } from '../input/sceneKeys';
 import { konamiEntered } from '../konami';
-import { syncMusic } from '../music';
+import { preloadMusic, syncMusic } from '../music';
 import { PREVIEW, PREVIEW_SHA } from '../preview';
 import { COLORS, KeyFocus, dpr, makeButton, px, sameWidth, textStyle } from '../ui';
 import { version } from '../../package.json';
@@ -34,21 +35,25 @@ export class MenuScene extends Phaser.Scene {
     const trophies = () => this.scene.start('Achievements');
     const options = () => this.scene.start('Options');
     const journal = () => this.scene.start('Journal');
-    const items: { id: string; button: Phaser.GameObjects.Text; press: () => void }[] = [
-      { id: 'play', button: makeButton(this, cx, cy, t('play'), play, 20), press: play },
-      {
-        id: 'options',
-        button: makeButton(this, cx, cy + px(56), t('options'), options, 16),
-        press: options,
-      },
-      {
-        id: 'achievements',
-        button: makeButton(this, cx, cy + px(104), t('achievements'), trophies, 16),
-        press: trophies,
-      },
+    const arcade = () => this.scene.start('Arcade');
+    // the column: Play, Arcade (when offered), Options, Achievements
+    const column = [
+      { id: 'play', label: t('play'), size: 20, press: play },
+      ...(ARCADE_ON ? [{ id: 'arcade', label: t('arcade'), size: 16, press: arcade }] : []),
+      { id: 'options', label: t('options'), size: 16, press: options },
+      { id: 'achievements', label: t('achievements'), size: 16, press: trophies },
     ];
+    const items: { id: string; button: Phaser.GameObjects.Text; press: () => void }[] = column.map(
+      (c, i) => ({
+        id: c.id,
+        button: makeButton(this, cx, cy + (i === 0 ? 0 : px(8 + 48 * i)), c.label, c.press, c.size),
+        press: c.press,
+      }),
+    );
     // one column of buttons as wide as the widest
     sameWidth(items.map((i) => i.button));
+    // the arcade's music decoded meanwhile, so that a run starts with it
+    if (ARCADE_ON && app.data.settings.sound) preloadMusic(this, 'music-arcade');
     // the credits: small, in the bottom left corner (off the menu's column)
     const credits = () => this.scene.start('Credits');
     items.push({

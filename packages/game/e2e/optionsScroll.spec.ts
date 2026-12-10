@@ -58,7 +58,7 @@ async function openOptions(page: Page): Promise<void> {
   await page.goto('/');
   await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
   const { width, height } = page.viewportSize()!;
-  await page.mouse.click(width / 2, height / 2 + 56); // Options, under Play
+  await page.mouse.click(width / 2, height / 2 + 104); // Options, under Play and Arcade
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
 }
 
@@ -157,7 +157,7 @@ test.describe('phone in landscape', () => {
     await f.tap(bx, by);
     await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
     // coming back: the top again
-    await page.mouse.click(370, 180 + 56);
+    await page.mouse.click(370, 180 + 104);
     await expect.poll(async () => (await debug(page)).scene).toBe('Options');
     expect((await debug(page)).scrollY).toBe(0);
   });

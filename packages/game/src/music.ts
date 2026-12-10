@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { ARCADE_ON } from './arcadeSwitch';
 import { chapters, locate } from './levels';
 
 /** The music's volume at 100 % in the options. */
@@ -12,13 +13,22 @@ const CHAPTER_MUSIC: Record<string, string> = {
   expert: 'music/Defending-the-Princess-Haunted.mp3',
 };
 
+/**
+ * The musics downloaded after start-up, by key: each chapter's, and the arcade mode's where the
+ * mode is offered (a release without it never downloads its music, nor precaches it: vite.config.ts).
+ */
+const DOWNLOADED: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(CHAPTER_MUSIC).map(([id, url]) => [`music-${id}`, url])),
+  ...(ARCADE_ON && { 'music-arcade': 'music/Chasing-Villains.mp3' }),
+};
+
 let current: Phaser.Sound.BaseSound | null = null;
 let currentKey: string | null = null;
 /** the music asked for last: a late download plays only if it is still the one wanted */
 let wanted: string | null = null;
 /** the scene that asked last (its sound manager and cache are the game's, shared) */
 let lastScene: Phaser.Scene | null = null;
-/** the chapter musics downloading or decoding */
+/** the downloaded musics decoding (or their files downloading) */
 const loading = new Set<string>();
 
 /** the options' music volume, 0–1 */
@@ -47,7 +57,7 @@ export function levelMusic(levelId: string): string {
   return loc ? chapterMusic(loc.chapterIndex) : DEFAULT_MUSIC;
 }
 
-/** the chapter musics' files (compressed, small), downloaded at start-up */
+/** the downloaded musics' files (compressed, small), fetched at start-up */
 const files = new Map<string, Promise<ArrayBuffer>>();
 
 function download(url: string): Promise<ArrayBuffer> {
@@ -65,24 +75,26 @@ function download(url: string): Promise<ArrayBuffer> {
 }
 
 /**
- * Downloads every chapter's music in the background at start-up (from the installed game's
- * cache once installed), so a level of any chapter starts with its own, whatever way it is
- * reached (the level select, Next after a result). Only the files: decoded, a music takes
- * tens of MB, so it is decoded only when its chapter is near (preloadMusic).
+ * Downloads every chapter's music, and the arcade's, in the background at start-up (from the
+ * installed game's cache once installed), so a level of any chapter starts with its own, whatever
+ * way it is reached (the level select, Next after a result). Only the files: decoded, a music
+ * takes tens of MB, so it is decoded only when its chapter (or the arcade's menu entry) is near
+ * (preloadMusic).
  */
 export function prefetchMusic(scene: Phaser.Scene): void {
   if (!(scene.sound instanceof Phaser.Sound.WebAudioSoundManager)) return;
-  for (const url of Object.values(CHAPTER_MUSIC)) download(url).catch(() => {});
+  for (const url of Object.values(DOWNLOADED)) download(url).catch(() => {});
 }
 
 /**
- * Decodes a chapter's music ahead (the chapter shown in the level select, the next level's
- * after a result), so the level starts with it. Outside any scene's loader: a scene left
- * halfway does not cut it short. Once ready, it plays if it is the one wanted.
+ * Decodes a downloaded music ahead (the chapter shown in the level select, the next level's
+ * after a result, the arcade's when the menu shows its entry), so the level starts with it.
+ * Outside any scene's loader: a scene left halfway does not cut it short. Once ready, it plays
+ * if it is the one wanted.
  */
 export function preloadMusic(scene: Phaser.Scene, key: string): void {
   if (scene.cache.audio.exists(key) || loading.has(key)) return;
-  const url = CHAPTER_MUSIC[key.replace(/^music-/, '')];
+  const url = DOWNLOADED[key];
   if (!url) return;
   loading.add(key);
   const ready = () => {

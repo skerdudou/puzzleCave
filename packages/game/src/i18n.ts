@@ -259,6 +259,19 @@ const fr = {
   achTimeHard: 'Pierre qui roule',
   achTimeExpert: 'Sprinteur des cavernes',
   achDescTimeGold: 'Or en temps sur tous les niveaux du chapitre {chapter}',
+  arcade: 'Arcade',
+  arcadeGo: 'GO !',
+  arcadeCaught: 'Rattrapé !',
+  arcadeDrowned: 'Noyé !',
+  arcadeCrushed: 'Écrasé !',
+  arcadeBest: 'Record : {time}',
+  arcadeNewBest: 'Nouveau record !',
+  arcadeRank: 'Top 100 : place {n}',
+  arcadeQueued: 'Pas de connexion : il sera envoyé plus tard',
+  arcadeAgain: 'Rejouer',
+  arcadeRanking: 'Classement',
+  arcadeHintKeys: 'Flèches : fuis le feu !',
+  arcadeHintTouch: 'Glisse le doigt : fuis le feu !',
 } as const;
 
 export type MessageKey = keyof typeof fr;
@@ -520,6 +533,19 @@ const en: Record<MessageKey, string> = {
   achTimeHard: 'Rolling Stone',
   achTimeExpert: 'Cave Sprinter',
   achDescTimeGold: 'Gold in time on every level of the {chapter} chapter',
+  arcade: 'Arcade',
+  arcadeGo: 'GO!',
+  arcadeCaught: 'Caught!',
+  arcadeDrowned: 'Drowned!',
+  arcadeCrushed: 'Crushed!',
+  arcadeBest: 'Best: {time}',
+  arcadeNewBest: 'New record!',
+  arcadeRank: 'Top 100: rank {n}',
+  arcadeQueued: 'No connection: it will be sent later',
+  arcadeAgain: 'Play again',
+  arcadeRanking: 'Ranking',
+  arcadeHintKeys: 'Arrow keys: outrun the fire!',
+  arcadeHintTouch: 'Slide a finger: outrun the fire!',
 };
 
 const de: Record<MessageKey, string> = {
@@ -783,6 +809,19 @@ const de: Record<MessageKey, string> = {
   achTimeHard: 'Rollender Stein',
   achTimeExpert: 'Höhlensprinter',
   achDescTimeGold: 'Gold nach Zeit in allen Leveln des Kapitels {chapter}',
+  arcade: 'Arcade',
+  arcadeGo: 'LOS!',
+  arcadeCaught: 'Eingeholt!',
+  arcadeDrowned: 'Ertrunken!',
+  arcadeCrushed: 'Zerquetscht!',
+  arcadeBest: 'Rekord: {time}',
+  arcadeNewBest: 'Neuer Rekord!',
+  arcadeRank: 'Top 100: Platz {n}',
+  arcadeQueued: 'Keine Verbindung: er wird später gesendet',
+  arcadeAgain: 'Nochmal',
+  arcadeRanking: 'Rangliste',
+  arcadeHintKeys: 'Pfeiltasten: flieh vor dem Feuer!',
+  arcadeHintTouch: 'Finger ziehen: flieh vor dem Feuer!',
 };
 
 const es: Record<MessageKey, string> = {
@@ -1044,6 +1083,19 @@ const es: Record<MessageKey, string> = {
   achTimeHard: 'Piedra rodante',
   achTimeExpert: 'Velocista de la cueva',
   achDescTimeGold: 'Oro en tiempo en todos los niveles del capítulo {chapter}',
+  arcade: 'Arcade',
+  arcadeGo: '¡YA!',
+  arcadeCaught: '¡Atrapado!',
+  arcadeDrowned: '¡Ahogado!',
+  arcadeCrushed: '¡Aplastado!',
+  arcadeBest: 'Récord: {time}',
+  arcadeNewBest: '¡Nuevo récord!',
+  arcadeRank: 'Top 100: puesto {n}',
+  arcadeQueued: 'Sin conexión: se enviará más tarde',
+  arcadeAgain: 'Otra vez',
+  arcadeRanking: 'Clasificación',
+  arcadeHintKeys: 'Flechas: ¡huye del fuego!',
+  arcadeHintTouch: 'Desliza el dedo: ¡huye del fuego!',
 };
 
 const it: Record<MessageKey, string> = {
@@ -1306,6 +1358,19 @@ const it: Record<MessageKey, string> = {
   achTimeHard: 'Pietra rotolante',
   achTimeExpert: 'Velocista delle caverne',
   achDescTimeGold: 'Oro nel tempo in tutti i livelli del capitolo {chapter}',
+  arcade: 'Arcade',
+  arcadeGo: 'VIA!',
+  arcadeCaught: 'Raggiunto!',
+  arcadeDrowned: 'Annegato!',
+  arcadeCrushed: 'Schiacciato!',
+  arcadeBest: 'Record: {time}',
+  arcadeNewBest: 'Nuovo record!',
+  arcadeRank: 'Top 100: posto {n}',
+  arcadeQueued: 'Nessuna connessione: sarà inviato più tardi',
+  arcadeAgain: 'Rigioca',
+  arcadeRanking: 'Classifica',
+  arcadeHintKeys: 'Frecce: scappa dal fuoco!',
+  arcadeHintTouch: 'Trascina il dito: scappa dal fuoco!',
 };
 
 /** Languages offered in Options, in that order. */

@@ -1,5 +1,5 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
-import type { Totals } from './statsBatch';
+import { ARCADE_BUCKETS, type ArcadeTotals, type Totals } from './statsBatch';
 
 export type ApplyResult = 'ok' | 'busy' | 'stale';
 
@@ -34,6 +34,21 @@ export interface StatsAggregates {
   settings: Record<string, Record<string, number>>;
   /** the players active each UTC day: the last 30 days ending today, oldest first (0 if none) */
   activeDays: [string, number][];
+  /** the arcade runs of the players active in 30 days */
+  arcade: {
+    /** the players with at least one run */
+    players: number;
+    /** players by their best, 15 s buckets (ARCADE_BUCKETS, the last taking the longer ones) */
+    best: number[];
+    /** the runs each UTC day, the last 30 days ending today, oldest first */
+    runsByDay: { day: string; runs: number }[];
+    /** the median run's 15 s bucket, as its start (ms); null without runs */
+    medianMs: number | null;
+    /** `${cause}:${phase}` → deaths */
+    deaths: Record<string, number>;
+    /** the ARCADE_TOP_PIECES deadliest pieces, the deadliest first */
+    pieces: { id: string; deaths: number }[];
+  };
 }
 
 export interface StatsStore {
@@ -69,6 +84,9 @@ const BUDGET_DAYS = 7;
 const ACTIVE_DAYS_KEPT = 400;
 /** The days of `activeDays` in the aggregates. */
 const ACTIVE_DAYS_SHOWN = 30;
+/** The arcade's duration buckets (ms), and how many of the deadliest pieces the page lists. */
+const ARCADE_BUCKET_MS = 15_000;
+const ARCADE_TOP_PIECES = 15;
 
 /** The UTC date, YYYY-MM-DD. */
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -90,8 +108,22 @@ export class D1StatsStore implements StatsStore {
     const day = dayOf(now);
     // the player's first send applied today: they count among the day's actives
     const firstToday = !stored || dayOf(stored.last_seen) < day;
-    // the player row, one row per level, the day's actives (when counted) and the budget row
-    const rows = 1 + t.levels.length + (firstToday ? 1 : 0) + 1;
+    // the arcade row, written only when its values changed
+    const arcade = t.arcade ? arcadeColumns(t.arcade) : null;
+    let arcadeChanged = false;
+    if (arcade) {
+      const row = await this.db
+        .prepare(
+          `SELECT runs, best_ms, by_day, durations, deaths, pieces FROM player_arcade
+           WHERE player = ?`,
+        )
+        .bind(t.id)
+        .first<Record<string, number | string>>();
+      arcadeChanged = !row || ARCADE_COLUMNS.some((c, i) => row[c] !== arcade[i]);
+    }
+    // the player row, one row per level, the arcade row (when changed), the day's actives (when
+    // counted) and the budget row
+    const rows = 1 + t.levels.length + (arcadeChanged ? 1 : 0) + (firstToday ? 1 : 0) + 1;
     const today = await this.db
       .prepare('SELECT rows FROM stats_budget WHERE day = ?')
       .bind(day)
@@ -155,6 +187,18 @@ export class D1StatsStore implements StatsStore {
           ),
       );
     }
+    if (arcade && arcadeChanged) {
+      statements.push(
+        this.db
+          .prepare(
+            `INSERT INTO player_arcade (player, ${ARCADE_COLUMNS.join(', ')})
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (player) DO UPDATE SET
+               ${ARCADE_COLUMNS.map((c) => `${c} = excluded.${c}`).join(', ')}`,
+          )
+          .bind(t.id, ...arcade),
+      );
+    }
     if (firstToday) {
       statements.push(
         this.db
@@ -180,6 +224,7 @@ export class D1StatsStore implements StatsStore {
   async forget(id: string): Promise<void> {
     await this.db.batch([
       this.db.prepare('DELETE FROM player_levels WHERE player = ?').bind(id),
+      this.db.prepare('DELETE FROM player_arcade WHERE player = ?').bind(id),
       this.db.prepare('DELETE FROM players WHERE id = ?').bind(id),
     ]);
   }
@@ -190,6 +235,12 @@ export class D1StatsStore implements StatsStore {
       this.db
         .prepare(
           `DELETE FROM player_levels
+           WHERE player IN (SELECT id FROM players WHERE last_seen < ?)`,
+        )
+        .bind(cutoff),
+      this.db
+        .prepare(
+          `DELETE FROM player_arcade
            WHERE player IN (SELECT id FROM players WHERE last_seen < ?)`,
         )
         .bind(cutoff),
@@ -338,6 +389,8 @@ export class D1StatsStore implements StatsStore {
     const byDay = new Map(dayRows.results.map((r) => [r.day, r.players]));
     const activeDays = days.map((d): [string, number] => [d, byDay.get(d) ?? 0]);
 
+    const arcade = await this.arcadeAggregates(since30, days);
+
     return {
       players: { active7, active30, total },
       medianLaunches: await median('launches'),
@@ -348,6 +401,59 @@ export class D1StatsStore implements StatsStore {
       playHist,
       settings,
       activeDays,
+      arcade,
+    };
+  }
+
+  /** The arcade block of the aggregates, over the players seen since `since30`; `days` shown. */
+  private async arcadeAggregates(
+    since30: number,
+    days: string[],
+  ): Promise<StatsAggregates['arcade']> {
+    // the players active in 30 days with a run: their rows, joined in each query below
+    const active = `FROM player_arcade a JOIN players p ON p.id = a.player
+                    WHERE p.last_seen >= ? AND a.runs > 0`;
+    const best = new Array<number>(ARCADE_BUCKETS).fill(0);
+    const bests = await this.db
+      .prepare(
+        `SELECT MIN(a.best_ms / ${ARCADE_BUCKET_MS}, ${ARCADE_BUCKETS - 1}) AS b, COUNT(*) AS n
+         ${active} GROUP BY b`,
+      )
+      .bind(since30)
+      .all<{ b: number; n: number }>();
+    for (const r of bests.results) best[r.b] = r.n;
+
+    /** A JSON column's entries summed by key over the active players. */
+    const summed = async (column: 'by_day' | 'durations' | 'deaths' | 'pieces') =>
+      (
+        await this.db
+          .prepare(
+            `SELECT j.key AS k, SUM(j.value) AS n
+             FROM player_arcade a JOIN players p ON p.id = a.player, json_each(a.${column}) j
+             WHERE p.last_seen >= ? AND a.runs > 0 GROUP BY k`,
+          )
+          .bind(since30)
+          .all<{ k: string | number; n: number }>()
+      ).results;
+
+    const runs = new Map((await summed('by_day')).map((r) => [String(r.k), r.n]));
+    const durations = new Array<number>(ARCADE_BUCKETS).fill(0);
+    for (const r of await summed('durations')) durations[Number(r.k)] = r.n;
+    const deaths: Record<string, number> = {};
+    for (const r of await summed('deaths')) deaths[String(r.k)] = r.n;
+    const pieces = (await summed('pieces'))
+      .map((r) => ({ id: String(r.k), deaths: r.n }))
+      .sort((x, y) => y.deaths - x.deaths || (x.id < y.id ? -1 : 1))
+      .slice(0, ARCADE_TOP_PIECES);
+    const median = histogramMedian(durations.map((n, i): [number, number] => [i, n]));
+
+    return {
+      players: best.reduce((s, n) => s + n, 0),
+      best,
+      runsByDay: days.map((day) => ({ day, runs: runs.get(day) ?? 0 })),
+      medianMs: median === null ? null : median * ARCADE_BUCKET_MS,
+      deaths,
+      pieces,
     };
   }
 
@@ -378,6 +484,25 @@ export class D1StatsStore implements StatsStore {
     ]);
     return out;
   }
+}
+
+/** The columns of player_arcade after `player`, in the order arcadeColumns gives them. */
+const ARCADE_COLUMNS = ['runs', 'best_ms', 'by_day', 'durations', 'deaths', 'pieces'] as const;
+
+/** A record as JSON, its keys sorted: the same values give the same text. */
+const sortedJson = (r: Record<string, number>): string =>
+  JSON.stringify(Object.fromEntries(Object.entries(r).sort(([a], [b]) => (a < b ? -1 : 1))));
+
+/** The values of player_arcade's ARCADE_COLUMNS for these totals. */
+function arcadeColumns(a: ArcadeTotals): [number, number, string, string, string, string] {
+  return [
+    a.runs,
+    a.bestMs,
+    sortedJson(a.byDay),
+    JSON.stringify(a.durations),
+    sortedJson(a.deaths),
+    sortedJson(a.pieces),
+  ];
 }
 
 /** The median of the values a histogram counts (the one at index count/2), or null if empty. */

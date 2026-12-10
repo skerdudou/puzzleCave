@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'vitest';
+import { arcade } from '@puzzlecave/core';
 import { defaultSave } from '../save';
 import {
   ORPHAN_MS,
+  arcadeRunEnd,
+  arcadeTotals,
+  countArcadeRun,
   countAttempt,
   countFirstWin,
   countLaunch,
@@ -13,6 +17,7 @@ import {
   playStamp,
   playTotals,
   sanitisePlay,
+  type ArcadeCounts,
   type DeviceCounts,
   type PlayData,
 } from './play';
@@ -199,5 +204,243 @@ describe('play', () => {
     countAttempt(d, A, 'x', 9);
     countFirstWin(d, 'x');
     expect(d.play.firstWin).toEqual({ x: 5 });
+  });
+});
+
+describe('arcade runs', () => {
+  const NOW = 100 * DAY + 5000;
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const arcadeOf = (patch: Partial<ArcadeCounts> = {}): ArcadeCounts => ({
+    runs: 0,
+    bestMs: 0,
+    byDay: {},
+    durations: [],
+    deaths: {},
+    pieces: {},
+    ...patch,
+  });
+
+  test('a run ended counts once: runs, the day, its duration bucket, its death, its piece', () => {
+    const d = defaultSave();
+    countArcadeRun(d, A, { ms: 47_000, cause: 'rock', phase: 2, piece: 'maze11' }, NOW);
+    expect(d.play!.devices[A]).toEqual(
+      counts({
+        changed: NOW,
+        arcade: arcadeOf({
+          runs: 1,
+          bestMs: 47_000,
+          byDay: { [day(NOW)]: 1 },
+          durations: [0, 0, 0, 1],
+          deaths: { 'rock:2': 1 },
+          pieces: { maze11: 1 },
+        }),
+      }),
+    );
+    // a shorter run: counted, the best kept; past the last bucket, in the last one
+    countArcadeRun(d, A, { ms: 3000, cause: 'red', phase: 0, piece: 'start' }, NOW + 1);
+    countArcadeRun(d, A, { ms: 3_600_000, cause: 'rock', phase: 2, piece: 'maze11' }, NOW + 2);
+    const a = d.play!.devices[A]!.arcade!;
+    expect(a.runs).toBe(3);
+    expect(a.bestMs).toBe(3_600_000);
+    expect(a.byDay).toEqual({ [day(NOW)]: 3 });
+    expect(a.durations).toHaveLength(40);
+    expect([a.durations[0], a.durations[3], a.durations[39]]).toEqual([1, 1, 1]);
+    expect(a.deaths).toEqual({ 'rock:2': 2, 'red:0': 1 });
+    expect(a.pieces).toEqual({ maze11: 2, start: 1 });
+    countArcadeRun(d, A, { ms: 1000, cause: 'water', phase: 1, piece: 'ford7' }, NOW + 3);
+    expect(d.play!.devices[A]!.arcade!.bestMs).toBe(3_600_000);
+  });
+
+  test("the run's end as the core has it: the cause, the phase and the piece under the player", () => {
+    const run = new arcade.ArcadeRun(7);
+    run.makeUpTo(200);
+    run.status = 'dead';
+    run.cause = 'rock';
+    run.tick = 1880;
+    run.player = { x: 150, y: 7 };
+    expect(arcadeRunEnd(run)).toEqual({
+      ms: 47_000,
+      cause: 'rock',
+      phase: 2,
+      piece: run.pieceAt(150),
+    });
+    expect(arcadeRunEnd(run).piece).not.toBe('');
+  });
+
+  test('byDay keeps the last 30 days only', () => {
+    const d = defaultSave();
+    countArcadeRun(d, A, { ms: 1000, cause: 'red', phase: 0, piece: 'start' }, NOW - 30 * DAY);
+    countArcadeRun(d, A, { ms: 1000, cause: 'red', phase: 0, piece: 'start' }, NOW - 29 * DAY);
+    countArcadeRun(d, A, { ms: 1000, cause: 'red', phase: 0, piece: 'start' }, NOW);
+    expect(d.play!.devices[A]!.arcade!.byDay).toEqual({
+      [day(NOW - 29 * DAY)]: 1,
+      [day(NOW)]: 1,
+    });
+    expect(d.play!.devices[A]!.arcade!.runs).toBe(3);
+  });
+
+  test("two devices' compartments add up in the totals (the best: the larger)", () => {
+    expect(arcadeTotals(undefined)).toBeUndefined();
+    expect(arcadeTotals(play({ devices: { [A]: counts() } }))).toBeUndefined();
+    const p = play({
+      devices: {
+        [A]: counts({
+          arcade: arcadeOf({
+            runs: 2,
+            bestMs: 20_000,
+            byDay: { '2026-12-01': 1, '2026-12-02': 1 },
+            durations: [1, 1],
+            deaths: { 'red:0': 2 },
+            pieces: { start: 1, snake7: 1 },
+          }),
+        }),
+        [B]: counts({
+          arcade: arcadeOf({
+            runs: 3,
+            bestMs: 50_000,
+            byDay: { '2026-12-02': 3 },
+            durations: [0, 1, 1, 1],
+            deaths: { 'red:0': 1, 'water:1': 2 },
+            pieces: { snake7: 2, ford7: 1 },
+          }),
+        }),
+        [C]: counts(),
+      },
+    });
+    expect(arcadeTotals(p)).toEqual(
+      arcadeOf({
+        runs: 5,
+        bestMs: 50_000,
+        byDay: { '2026-12-01': 1, '2026-12-02': 4 },
+        durations: [1, 2, 1, 1],
+        deaths: { 'red:0': 3, 'water:1': 2 },
+        pieces: { start: 1, snake7: 3, ford7: 1 },
+      }),
+    );
+  });
+
+  test('the totals list their keys sorted: the same totals, the same text, whatever the order', () => {
+    const one = arcadeOf({
+      runs: 1,
+      byDay: { '2026-12-02': 1 },
+      deaths: { 'water:1': 1 },
+      pieces: { snake7: 1 },
+    });
+    const two = arcadeOf({
+      runs: 1,
+      byDay: { '2026-12-01': 1 },
+      deaths: { 'red:0': 1 },
+      pieces: { ford7: 1 },
+    });
+    const ab = arcadeTotals(
+      play({ devices: { [A]: counts({ arcade: one }), [B]: counts({ arcade: two }) } }),
+    );
+    const ba = arcadeTotals(
+      play({ devices: { [B]: counts({ arcade: two }), [A]: counts({ arcade: one }) } }),
+    );
+    expect(JSON.stringify(ab)).toBe(JSON.stringify(ba));
+    expect(Object.keys(ab!.byDay)).toEqual(['2026-12-01', '2026-12-02']);
+    expect(Object.keys(ab!.deaths)).toEqual(['red:0', 'water:1']);
+    expect(Object.keys(ab!.pieces)).toEqual(['ford7', 'snake7']);
+  });
+
+  test('the totals keep the 30 latest days', () => {
+    const days = (from: number, n: number) =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [day((from + i) * DAY), 1]));
+    // two devices whose windows differ: 40 days between them
+    const p = play({
+      devices: {
+        [A]: counts({ arcade: arcadeOf({ runs: 30, byDay: days(100, 30) }) }),
+        [B]: counts({ arcade: arcadeOf({ runs: 30, byDay: days(110, 30) }) }),
+      },
+    });
+    expect(Object.keys(arcadeTotals(p)!.byDay)).toEqual(Object.keys(days(110, 30)));
+  });
+
+  test('merge: the newer copy; equal dates, each counter its larger value', () => {
+    const older = play({
+      devices: { [A]: counts({ changed: 5, arcade: arcadeOf({ runs: 9 }) }) },
+    });
+    const newer = play({ devices: { [A]: counts({ changed: 6, arcade: arcadeOf({ runs: 1 }) }) } });
+    expect(mergePlay(older, newer)!.devices[A]!.arcade!.runs).toBe(1);
+    const x = play({
+      devices: {
+        [A]: counts({
+          changed: 5,
+          arcade: arcadeOf({
+            runs: 2,
+            bestMs: 9,
+            byDay: { d1: 2 },
+            durations: [2],
+            deaths: { 'red:0': 2 },
+            pieces: { a: 1 },
+          }),
+        }),
+      },
+    });
+    const y = play({
+      devices: {
+        [A]: counts({
+          changed: 5,
+          arcade: arcadeOf({
+            runs: 3,
+            bestMs: 4,
+            byDay: { d1: 1, d2: 2 },
+            durations: [1, 2],
+            deaths: { 'red:0': 1, 'rock:3': 2 },
+            pieces: { a: 2, b: 1 },
+          }),
+        }),
+      },
+    });
+    expect(mergePlay(x, y)!.devices[A]!.arcade).toEqual(
+      arcadeOf({
+        runs: 3,
+        bestMs: 9,
+        byDay: { d1: 2, d2: 2 },
+        durations: [2, 2],
+        deaths: { 'red:0': 2, 'rock:3': 2 },
+        pieces: { a: 2, b: 1 },
+      }),
+    );
+    // one copy without arcade runs: the other's
+    const bare = play({ devices: { [A]: counts({ changed: 5 }) } });
+    expect(mergePlay(bare, y)!.devices[A]!.arcade).toEqual(y.devices[A]!.arcade);
+  });
+
+  test('sanitise keeps good arcade counts and drops malformed ones (the compartment kept)', () => {
+    const good = arcadeOf({
+      runs: 2,
+      bestMs: 9000,
+      byDay: { '2026-12-01': 2 },
+      durations: [2],
+      deaths: { 'water:1': 2 },
+      pieces: { ford7: 2 },
+    });
+    const ok = play({ devices: { [A]: counts({ arcade: good }) } });
+    expect(sanitisePlay(JSON.parse(JSON.stringify(ok)))).toEqual(ok);
+    for (const bad of [
+      { ...good, runs: -1 },
+      { ...good, durations: [1.5] },
+      { ...good, durations: new Array(41).fill(0) },
+      { ...good, deaths: { 'fire:1': 1 } },
+      { ...good, deaths: { 'red:4': 1 } },
+      { ...good, byDay: { yesterday: 1 } },
+      { ...good, pieces: { 'a b': 1 } },
+      'x',
+    ])
+      expect(
+        sanitisePlay({ devices: { [A]: { ...counts({ launches: 1 }), arcade: bad } } }),
+      ).toEqual(play({ devices: { [A]: counts({ launches: 1 }) } }));
+  });
+
+  test('keepOnly keeps the own arcade counts, a copy', () => {
+    const p = play({
+      devices: { [A]: counts({ arcade: arcadeOf({ runs: 2, pieces: { a: 1 } }) }) },
+    });
+    const kept = keepOnly(p, A)!;
+    expect(kept.devices[A]!.arcade).toEqual(p.devices[A]!.arcade);
+    kept.devices[A]!.arcade!.pieces.a = 5;
+    expect(p.devices[A]!.arcade!.pieces.a).toBe(1);
   });
 });

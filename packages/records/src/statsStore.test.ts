@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { D1Database } from '@cloudflare/workers-types';
 import { sqliteD1 } from './sqliteD1';
-import type { Totals, LevelTotals } from './statsBatch';
+import type { ArcadeTotals, Totals, LevelTotals } from './statsBatch';
 import { D1StatsStore, STATS_DAILY_ROWS } from './statsStore';
 
 const DAY = 24 * 3600 * 1000;
@@ -321,6 +321,8 @@ describe('D1StatsStore', () => {
       playHist: [2, 0, 0, 0, 0, 0, 0],
       settings: {},
       activeDays: last30(NOW, { 1: 1, 10: 1 }),
+      // no arcade run: its own tests below
+      arcade: expect.objectContaining({ players: 0 }),
     });
   });
 
@@ -373,6 +375,14 @@ describe('D1StatsStore', () => {
       playHist: [0, 0, 0, 0, 0, 0, 0],
       settings: {},
       activeDays: last30(NOW, {}),
+      arcade: {
+        players: 0,
+        best: new Array(40).fill(0),
+        runsByDay: last30(NOW, {}).map(([day]) => ({ day, runs: 0 })),
+        medianMs: null,
+        deaths: {},
+        pieces: [],
+      },
     });
   });
 
@@ -461,5 +471,123 @@ describe('D1StatsStore', () => {
       musicVolume: { '0.5': 1 },
       platform: { web: 1, android: 1 },
     });
+  });
+});
+
+describe('D1StatsStore arcade', () => {
+  const arcade = (over: Partial<ArcadeTotals> = {}): ArcadeTotals => ({
+    runs: 3,
+    bestMs: 47_000,
+    byDay: { [dayOf(NOW)]: 3 },
+    durations: [1, 0, 1, 1],
+    deaths: { 'red:0': 1, 'rock:2': 2 },
+    pieces: { start: 1, maze11: 2 },
+    ...over,
+  });
+  const arcadeRow = (id = ID) =>
+    db
+      .prepare('SELECT * FROM player_arcade WHERE player = ?')
+      .bind(id)
+      .first<Record<string, number | string>>();
+  const budget = async () =>
+    (await db.prepare('SELECT rows FROM stats_budget').first<{ rows: number }>())?.rows ?? 0;
+
+  it('stores the arcade totals, replaced by a newer stamp, untouched by an older one', async () => {
+    expect(await store.apply(batch({ arcade: arcade() }), NOW, STATS_DAILY_ROWS)).toBe('ok');
+    expect(await arcadeRow()).toMatchObject({ runs: 3, best_ms: 47_000 });
+    expect(JSON.parse((await arcadeRow())!.pieces as string)).toEqual({ maze11: 2, start: 1 });
+    // the player, the arcade row, the day's actives and the budget
+    expect(await budget()).toBe(4);
+    await store.apply(batch({ stamp: 2, arcade: arcade({ runs: 5 }) }), NOW, STATS_DAILY_ROWS);
+    expect(await arcadeRow()).toMatchObject({ runs: 5 });
+    expect(
+      await store.apply(batch({ stamp: 1, arcade: arcade({ runs: 9 }) }), NOW, STATS_DAILY_ROWS),
+    ).toBe('stale');
+    expect(await arcadeRow()).toMatchObject({ runs: 5 });
+    // totals without arcade (unchanged on the game's side): the stored row stays
+    await store.apply(batch({ stamp: 3 }), NOW, STATS_DAILY_ROWS);
+    expect(await arcadeRow()).toMatchObject({ runs: 5 });
+  });
+
+  it('unchanged arcade totals write nothing (nor count in the budget)', async () => {
+    await store.apply(batch({ arcade: arcade() }), NOW, STATS_DAILY_ROWS);
+    const before = await budget();
+    // the same values, their keys in another order
+    const same = arcade({ pieces: { maze11: 2, start: 1 } });
+    await store.apply(batch({ stamp: 2, arcade: same }), NOW, STATS_DAILY_ROWS);
+    // the player and the budget only
+    expect((await budget()) - before).toBe(2);
+  });
+
+  it('forget and purge delete the arcade row with the player', async () => {
+    const other = 'BBBBBBBBBBBBBBBBBBBBBB';
+    await store.apply(batch({ arcade: arcade() }), NOW, STATS_DAILY_ROWS);
+    await store.apply(batch({ id: other, arcade: arcade() }), NOW, STATS_DAILY_ROWS);
+    await store.forget(ID);
+    expect(await arcadeRow()).toBeNull();
+    expect(await arcadeRow(other)).not.toBeNull();
+    await store.purge(NOW + 761 * DAY);
+    expect(await arcadeRow(other)).toBeNull();
+  });
+
+  it('aggregates the players active in 30 days: bests, runs per day, median, deaths, pieces', async () => {
+    const p = (n: number) => 'PPPPPPPPPPPPPPPPPPPP0' + n;
+    await store.apply(
+      batch({
+        id: p(1),
+        arcade: arcade({
+          runs: 4,
+          bestMs: 20_000,
+          byDay: { [dayOf(NOW)]: 1, [dayOf(NOW - 2 * DAY)]: 3 },
+          durations: [3, 1],
+          deaths: { 'red:0': 3, 'water:1': 1 },
+          pieces: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`p${i}`, i + 1])),
+        }),
+      }),
+      NOW,
+      STATS_DAILY_ROWS,
+    );
+    await store.apply(
+      batch({
+        id: p(2),
+        arcade: arcade({
+          runs: 3,
+          bestMs: 700_000,
+          // a day before the 30 shown is left out
+          byDay: { [dayOf(NOW)]: 2, [dayOf(NOW - 30 * DAY)]: 1 },
+          durations: [0, 0, 1, ...new Array(36).fill(0), 2],
+          deaths: { 'red:0': 1, 'rock:3': 2 },
+          pieces: { p0: 30 },
+        }),
+      }),
+      NOW - DAY,
+      STATS_DAILY_ROWS,
+    );
+    // seen 31 days ago: left out
+    await store.apply(
+      batch({ id: p(3), arcade: arcade({ runs: 50, durations: [50] }) }),
+      NOW - 31 * DAY,
+      STATS_DAILY_ROWS,
+    );
+    // active, never played the arcade
+    await store.apply(batch({ id: p(4) }), NOW, STATS_DAILY_ROWS);
+    const a = (await store.aggregates(NOW, [])).arcade;
+    expect(a.players).toBe(2);
+    expect(a.best).toHaveLength(40);
+    expect(a.best[1]).toBe(1);
+    expect(a.best[39]).toBe(1);
+    expect(a.best.reduce((s, n) => s + n, 0)).toBe(2);
+    expect(a.runsByDay).toHaveLength(30);
+    expect(a.runsByDay.at(-1)).toEqual({ day: dayOf(NOW), runs: 3 });
+    expect(a.runsByDay.at(-3)).toEqual({ day: dayOf(NOW - 2 * DAY), runs: 3 });
+    expect(a.runsByDay[0]).toEqual({ day: dayOf(NOW - 29 * DAY), runs: 0 });
+    // the runs: 3 in bucket 0, 1 in bucket 1, 1 in bucket 2, 2 in bucket 39: the 4th of 7 is
+    // in bucket 1 (its start, ms)
+    expect(a.medianMs).toBe(15_000);
+    expect(a.deaths).toEqual({ 'red:0': 4, 'water:1': 1, 'rock:3': 2 });
+    expect(a.pieces).toHaveLength(15);
+    expect(a.pieces[0]).toEqual({ id: 'p0', deaths: 31 });
+    expect(a.pieces[1]).toEqual({ id: 'p19', deaths: 20 });
+    expect(a.pieces.at(-1)).toEqual({ id: 'p6', deaths: 7 });
   });
 });

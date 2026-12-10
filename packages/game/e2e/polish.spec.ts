@@ -39,8 +39,8 @@ async function withProgress(page: Page): Promise<void> {
 async function openOptionsByKeyboard(page: Page): Promise<void> {
   await page.goto('/');
   await expect.poll(() => field(page, 'scene')).toBe('Menu');
-  // the arrows go from Play to Options, Enter presses it
-  await press(page, 'ArrowDown', 'ArrowDown', 'Enter');
+  // the arrows go from Play (then Arcade) to Options, Enter presses it
+  await press(page, 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter');
   await expect.poll(() => field(page, 'scene')).toBe('Options');
 }
 
