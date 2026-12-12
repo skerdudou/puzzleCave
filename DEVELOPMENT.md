@@ -437,8 +437,8 @@ writes it by itself: the saved solution's `# by ABC …` becomes `# by ABC optim
 it is shortened (none if there was no author). The other writers (`optimal`, gold) keep the line
 as it is when the moves are the same and drop it otherwise; a solution found from scratch has none.
 When a credited solution is replaced, archive it with its `# by` line to keep it in the ranking.
-Current credits: pc-04 PFO (2026-11-13), pc-44 PFO+ (2026-11-23) and its archived PFO 263, pc-13
-and pc-18 SKE+ (2026-11-14).
+Current credits: pc-04 PFO (2026-11-13), pc-08 PFO (2026-12-11), pc-14 PFO (2026-12-10), pc-44 PFO+
+(2026-11-23) and its archived PFO 263, pc-13 and pc-18 SKE+ (2026-11-14).
 
 Cleaning the ranking by hand (a test entry, an unwanted one): list the ids, then delete, from
 `packages/records`:
