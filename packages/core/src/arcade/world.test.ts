@@ -114,7 +114,7 @@ describe('arcade run', () => {
     const run = new ArcadeRun(3);
     while (run.status === 'playing') run.advance();
     expect(run.cause).toBe('red');
-    expect(run.elapsedMs).toBeGreaterThanOrEqual(4000);
+    expect(run.elapsedMs).toBeGreaterThanOrEqual(3000);
     expect(run.elapsedMs).toBeLessThan(15000);
   });
 
