@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { fitWindow } from './arcadeView';
+import {
+  CAMERA_EDGE,
+  FIRE_GLOW_FADE,
+  cameraOffset,
+  fireGlow,
+  fitWindow,
+  followOffset,
+} from './arcadeView';
 
 describe('fitWindow', () => {
   test('a wide space: the window as tall as the space, centred across it', () => {
@@ -45,5 +52,88 @@ describe('fitWindow', () => {
       expect(v.x + v.w / 2).toBeCloseTo(free.x + w / 2, 9);
       expect(v.y + v.h / 2).toBeCloseTo(free.y + h / 2, 9);
     }
+  });
+});
+
+describe('cameraOffset', () => {
+  // a zone of 40 columns from column 10, a view of 30: the view slides over 10 columns
+  const at = (f: number) => cameraOffset(10 + f * 40, 10, 40, 30);
+
+  test('at the ends of the zone: the view at its left (the fire in sight), at its right (the limit)', () => {
+    for (const f of [-0.1, 0, 0.1, CAMERA_EDGE]) expect(at(f)).toBe(0);
+    for (const f of [1 - CAMERA_EDGE, 0.9, 1, 1.2]) expect(at(f)).toBeCloseTo(10, 9);
+  });
+
+  test('in the middle: half way; its sides symmetric', () => {
+    expect(at(0.5)).toBeCloseTo(5, 9);
+    for (const f of [0.1, 0.25, 0.4]) expect(at(f) + at(1 - f)).toBeCloseTo(10, 9);
+  });
+
+  test('a gentle curve between the edges: rising, no kink', () => {
+    for (let f = CAMERA_EDGE; f < 1 - CAMERA_EDGE - 0.01; f += 0.01)
+      expect(at(f + 0.01)).toBeGreaterThan(at(f));
+    // it leaves and reaches its ends softly
+    expect(at(CAMERA_EDGE + 0.001)).toBeLessThan(0.001);
+    expect(10 - at(1 - CAMERA_EDGE - 0.001)).toBeLessThan(0.001);
+    // no jump, and no step steeper than the curve's middle
+    const steepest = (1.5 / (1 - 2 * CAMERA_EDGE)) * 0.001 * 10 + 1e-9;
+    for (let f = 0; f < 1; f += 0.01) expect(at(f + 0.001) - at(f)).toBeLessThanOrEqual(steepest);
+  });
+
+  test('the player always inside the view', () => {
+    for (let f = 0; f <= 1; f += 0.01) {
+      const left = 10 + at(f);
+      const p = 10 + f * 40;
+      expect(p).toBeGreaterThanOrEqual(left - 1e-9);
+      expect(p).toBeLessThanOrEqual(left + 30 + 1e-9);
+    }
+  });
+
+  test('a view as wide as the zone (or wider): it never moves', () => {
+    expect(cameraOffset(50, 10, 40, 40)).toBe(0);
+    expect(cameraOffset(50, 10, 40, 45)).toBe(0);
+  });
+});
+
+describe('followOffset', () => {
+  test('eases toward its target, a time constant of 0.4 s, whatever the frame rate', () => {
+    expect(followOffset(0, 10, 400, 10, 0, 10)).toBeCloseTo(10 * (1 - Math.exp(-1)), 9);
+    // one frame of 32 ms, or two of 16 ms: the same place
+    const once = followOffset(0, 10, 32, 10, 0, 10);
+    const twice = followOffset(followOffset(0, 10, 16, 10, 0, 10), 10, 16, 10, 0, 10);
+    expect(twice).toBeCloseTo(once, 9);
+    expect(followOffset(3, 3, 16, 10, 0, 10)).toBe(3);
+  });
+
+  test('kept in the zone, and the player kept in sight', () => {
+    // the zone narrower now: the offset within it
+    expect(followOffset(12, 12, 16, 10, 0, 10)).toBe(10);
+    // far behind its target: never lagging past what keeps the player in view
+    expect(followOffset(0, 10, 16, 10, 6, 10)).toBe(6);
+    expect(followOffset(10, 0, 16, 10, 0, 3)).toBe(3);
+  });
+});
+
+describe('fireGlow', () => {
+  test('nothing while the fire is in view', () => {
+    for (const d of [-20, -1, -0.01, 0]) expect(fireGlow(d)).toBe(0);
+  });
+
+  test('strongest just out of sight, fading to nothing further off', () => {
+    expect(fireGlow(1)).toBeGreaterThan(0.85);
+    expect(fireGlow(3)).toBeLessThan(fireGlow(1));
+    expect(fireGlow(6)).toBeLessThan(fireGlow(3));
+    expect(fireGlow(FIRE_GLOW_FADE)).toBe(0);
+    expect(fireGlow(FIRE_GLOW_FADE + 5)).toBe(0);
+    for (let d = -2; d < 12; d += 0.1) {
+      expect(fireGlow(d)).toBeGreaterThanOrEqual(0);
+      expect(fireGlow(d)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test('it comes on smoothly as the front leaves the view (no flash)', () => {
+    expect(fireGlow(0.05)).toBeLessThan(0.15);
+    for (let d = 0; d < 2; d += 0.01)
+      expect(Math.abs(fireGlow(d + 0.01) - fireGlow(d))).toBeLessThan(0.03);
   });
 });

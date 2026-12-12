@@ -3,7 +3,7 @@ import { arcade, type Dir } from '@puzzlecave/core';
 import { app } from '../app';
 import { ArcadeClock, type CountStep } from '../arcadeClock';
 import { ArcadeInput } from '../arcadeInput';
-import { fitWindow } from '../arcadeView';
+import { cameraOffset, fireGlow, fitWindow, followOffset } from '../arcadeView';
 import { setDebug } from '../debug';
 import { formatTime } from '../format';
 import { getLang, t, type MessageKey } from '../i18n';
@@ -51,8 +51,19 @@ const ROCK_TEX = 'ARCADE_ROCK';
 /** The art of what stands on a cell. */
 const THING_TEX: Record<arcade.Thing, string> = { block: 'BLOCK', key: 'KEY', door: 'DOOR' };
 const HUD_H = 40;
-/** Columns of fire in view behind its front: the view is the fire's, not the player's. */
+/** Columns of fire in view behind its front, the view at the play zone's left edge. */
 const BEHIND = 0.5;
+/**
+ * The play zone (the fire's BEHIND columns, the whole reach and the preview) is this many times
+ * as wide as the view's reach: the view shows part of it, scrolling with the player.
+ */
+const ZONE = 1.5;
+/** The red glow on the view's left edge while the fire is out of sight: its width, cells. */
+const GLOW_CELLS = 2.5;
+/** Its strongest alpha, at the view's very edge. */
+const GLOW_ALPHA = 0.6;
+/** Its texture: a smooth gradient (orange at the edge, red, fading into the cave), stretched. */
+const GLOW_TEX = 'ARCADE_EDGE_GLOW';
 /**
  * Columns shown past the reach (darkened: a glimpse of what comes), none at first, PREVIEW_MAX
  * once the cave is at its widest (where the reach stops growing too).
@@ -112,8 +123,10 @@ const easeOut = (p: number): number => 1 - (1 - p) ** 3;
 
 /**
  * The arcade mode: an endless cave going right, a wall of fire coming from the left, faster and
- * faster; water, then falling rocks. The view follows the fire: the player can go no further than
- * its right edge (reachAt, a rule of the run). The run's rules are the core's (arcade/world.ts);
+ * faster; water, then falling rocks. The play zone follows the fire: the player can go no further
+ * than its right edge (reachAt, a rule of the run). The view shows two thirds of the zone's reach
+ * and scrolls in it with the player (cameraOffset); the fire out of sight, a red glow on the
+ * view's left edge tells how near it is. The run's rules are the core's (arcade/world.ts);
  * this scene only draws it (the fire: ArcadeFire, the terrain: ArcadePages) and feeds it the
  * moves, a tick at a time, after a countdown (ArcadeClock). A run over is the player's best
  * kept in the save, and sent to the arcade's ranking when it may enter it.
@@ -149,8 +162,17 @@ export class ArcadeScene extends Phaser.Scene {
    */
   private win = { cols: 1, rows: 1, x: 0, y: 0, w: 1, h: 1 };
   private top = 0;
-  private viewCols = 0;
+  /** the play zone: its left edge (the fire's side), its width (fractional), columns */
+  private zoneLeft = 0;
+  private zoneCols = 1;
+  /** the view's left edge, columns: the zone's left edge and the view's offset in it */
   private camX = 0;
+  /** the view's offset in the zone, gliding towards its place (cameraOffset) */
+  private camOffset = 0;
+  /** the offset set at once at the next draw, no glide (a new run, its menu) */
+  private camSnap = true;
+  /** the red glow on the view's left edge (the fire out of sight), over the cave */
+  private glow!: Phaser.GameObjects.Image;
   private world!: Phaser.GameObjects.Container;
   private pages: ArcadePages | null = null;
   private fire!: ArcadeFire;
@@ -328,7 +350,9 @@ export class ArcadeScene extends Phaser.Scene {
     this.quitting = false;
     // the view eases out from the first band at a run's start; the menu opens on it already
     // settled (the countdown then keeps it: nothing moves at Play)
-    this.camX = this.run.redX - BEHIND;
+    this.zoneLeft = this.run.redX - BEHIND;
+    this.camX = this.zoneLeft;
+    this.camSnap = true;
     this.visRows = menu ? this.rowsInView() : bandAt(0).rows + 2;
     this.pages?.destroy();
     // the d-pad goes with the rest (its finger let go), and comes back for the new run
@@ -367,6 +391,9 @@ export class ArcadeScene extends Phaser.Scene {
     ]);
     // over the cave and all it draws (the flames behind the window, the rocks falling into it…)
     this.outside = this.add.graphics().setDepth(4);
+    // the fire out of sight: its glow on the view's edge, over the cave, under all the rest
+    this.makeGlowTexture();
+    this.glow = this.add.image(0, 0, GLOW_TEX).setOrigin(0).setDepth(3).setVisible(false);
     const band = this.add.rectangle(0, 0, 1, 1, COLORS.bg).setOrigin(0).setName('band');
     this.timeText = this.add.text(px(12), px(10), '', textStyle(16, COLORS.accent));
     this.keysText = this.add.text(0, px(12), '', textStyle(12, COLORS.text)).setDepth(6);
@@ -662,18 +689,20 @@ export class ArcadeScene extends Phaser.Scene {
 
   /**
    * The window of cells and its zoom: `rows` rows (the open band and its two walls) by the fire's
-   * BEHIND columns, the reach ahead of it and the preview past it (growing with the cave), as
-   * large as fits the free space (fitWindow), centred in it; everything around it opaque. The
+   * BEHIND columns, two thirds of the reach (1 / ZONE) and the preview past it (growing with the
+   * cave), as large as fits the free space (fitWindow), centred in it; everything around it
+   * opaque. The play zone is as wide with the whole reach: the view scrolls in it (draw). The
    * cells depend on the run only, never on the screen: no player sees further than another. Any
    * zoom, not a whole number of device pixels a cell: the view eases out smoothly (the art is
    * smoothed anyway). The strip's middle row in the middle of the window.
    */
   private zoomTo(rows: number): void {
-    const cols = BEHIND + reachAt(this.run.redX) + preview(this.run.redX);
+    const reach = reachAt(this.run.redX);
+    const cols = BEHIND + reach / ZONE + preview(this.run.redX);
+    this.zoneCols = BEHIND + reach + preview(this.run.redX);
     const win = fitWindow(this.freeSpace(), cols, rows);
     this.scale16 = Math.max(1 / TILE, win.scale / TILE);
     this.win = { cols, rows, x: win.x, y: win.y, w: win.w, h: win.h };
-    this.viewCols = Math.ceil(cols) + 1;
     this.world.setScale(this.scale16);
     this.worldY = win.y + win.h / 2 - (ROWS * TILE * this.scale16) / 2;
     this.paintOutside();
@@ -722,11 +751,14 @@ export class ArcadeScene extends Phaser.Scene {
 
   /** The rows to show: the widest band in view, its walls included. */
   private rowsInView(): number {
-    // up to the reach's edge, not to the preview's end: the preview is only a glimpse, and its
-    // bands must not change the zoom before the run gets there
+    // over the whole zone (the view may scroll anywhere in it), up to the reach's edge, not to
+    // the preview's end: the preview is only a glimpse, and its bands must not change the zoom
+    // before the run gets there. The fire's side, not the view's: the zoom never depends on
+    // where the player stands.
     const edge = this.run.redX + reachAt(this.run.redX);
     let rows = 0;
-    for (let x = Math.floor(this.camX); x <= edge; x += 4) rows = Math.max(rows, bandAt(x).rows);
+    for (let x = Math.floor(this.run.redX - BEHIND); x <= edge; x += 4)
+      rows = Math.max(rows, bandAt(x).rows);
     // all along the run, the view eases out a little at a time: at the reach's edge, it shows
     // each band (and its walls) from the column the band starts, the widest at the end
     let along = BANDS[BANDS.length - 1]![1];
@@ -817,7 +849,7 @@ export class ArcadeScene extends Phaser.Scene {
     this.visRows += (rows - this.visRows) * Math.min(1, delta / 400);
     // every frame: the reach grows with the fire too
     this.zoomTo(this.visRows);
-    this.draw();
+    this.draw(delta);
   }
 
   /** The countdown's step shown big in the middle ("3", "2", "1", "GO !"), with its beep; null: gone. */
@@ -958,20 +990,42 @@ export class ArcadeScene extends Phaser.Scene {
 
   // ---- drawing
 
-  private draw(): void {
+  /** The scene drawn, `dt` ms after its last frame (the view's glide; 0: nothing glides). */
+  private draw(dt = 0): void {
     const r = this.run;
     const cell = TILE * this.scale16;
     // the view goes with the fire, smoothly between ticks (where the fire will be, part way)
     const ahead = r.status === 'playing' ? (arcade.redSpeed(r.seconds) * this.clock.acc) / 1000 : 0;
     const redNow = r.redX + ahead;
-    this.camX = redNow - BEHIND;
-    // not rounded: with any zoom, a rounded offset moves against the cells by a pixel
-    this.world.setPosition(this.win.x - this.camX * cell, this.worldY);
-    this.pages?.draw(this.camX, this.viewCols);
-    this.syncBlocks();
     // the player's sprite where the run has the player, once its slide is over
     if (!this.tweens.isTweening(this.player))
       this.player.setPosition(r.player.x * TILE, r.player.y * TILE);
+    // the zone goes with the fire, exactly (the fire never jitters); the view in it leans towards
+    // the player's sprite and glides there (about 0.4 s), never so far behind that the player
+    // leaves it. A new run (its menu, its countdown) starts in place: nothing glides at Play.
+    this.zoneLeft = redNow - BEHIND;
+    const fresh = !!this.menu && this.fresh;
+    const at = this.player.x / TILE;
+    const target = cameraOffset(at, this.zoneLeft, this.zoneCols, this.win.cols);
+    if (this.camSnap || fresh) this.camOffset = target;
+    else
+      this.camOffset = followOffset(
+        this.camOffset,
+        target,
+        dt,
+        this.zoneCols - this.win.cols,
+        at + 1 - this.zoneLeft - this.win.cols,
+        at - this.zoneLeft,
+      );
+    this.camSnap = false;
+    const offset = this.camOffset;
+    this.camX = this.zoneLeft + offset;
+    // not rounded: with any zoom, a rounded offset moves against the cells by a pixel
+    this.world.setPosition(this.win.x - this.camX * cell, this.worldY);
+    // the whole zone made, not only the view: walking back, the view finds it ready
+    const zoneDrawn = Math.ceil(this.zoneCols) + 1;
+    this.pages?.draw(this.zoneLeft, zoneDrawn);
+    this.syncBlocks(zoneDrawn);
     // the rocks' shadows, growing darker; the rock itself in its last FALL_MS
     const g = this.shadows.clear();
     this.falling.removeAll(true);
@@ -989,7 +1043,7 @@ export class ArcadeScene extends Phaser.Scene {
     }
     // past the reach (the preview): darkened, its edge marked
     const edge = r.limitX * TILE;
-    const end = (this.camX + this.viewCols + 1) * TILE;
+    const end = (this.zoneLeft + this.zoneCols + 1) * TILE;
     this.beyond.clear();
     if (edge < end)
       this.beyond
@@ -1000,7 +1054,9 @@ export class ArcadeScene extends Phaser.Scene {
     // during the countdown the flames slide in from the window's left edge, in place at "GO !"
     // (drawn only: the run's fire has not moved); none on the menu over a cave not played yet
     const slide = FIRE_SLIDE * (1 - easeOut(this.clock.progress));
-    if (!(this.menu && this.fresh)) this.fire.draw(redNow * TILE - slide, (this.camX - 1) * TILE);
+    if (!fresh) this.fire.draw(redNow * TILE - slide, (this.camX - 1) * TILE);
+    const glow = fresh ? 0 : fireGlow(this.camX - redNow);
+    this.drawGlow(glow);
     this.timeText.setText(formatTime(r.elapsedMs));
     // the keys carried, beside the time (none: nothing shown)
     this.keysText
@@ -1015,6 +1071,8 @@ export class ArcadeScene extends Phaser.Scene {
         player: r.player,
         limitX: r.limitX,
         zoom: this.scale16,
+        // the play zone (columns) and the view's offset in it; the fire's glow (0 to 1)
+        zone: { cols: this.zoneCols, offset, glow },
         // the window of cells, its box in CSS px
         window: {
           cols: this.win.cols,
@@ -1028,16 +1086,62 @@ export class ArcadeScene extends Phaser.Scene {
     });
   }
 
-  /** An image for each thing in view (barrel, key, door); the ones left behind gone. */
-  private syncBlocks(): void {
-    const from = Math.floor(this.camX) - 1;
+  /**
+   * The red glow on the view's left edge while the fire is out of sight (`strength` 0 to 1,
+   * fireGlow), breathing as the fire's own: a smooth gradient over the window's left cells
+   * (GLOW_TEX, stretched, filtered soft), fading into the cave. Screen space, in the window:
+   * under the heading, the d-pad and panels.
+   */
+  private drawGlow(strength: number): void {
+    if (strength <= 0) {
+      this.glow.setVisible(false);
+      return;
+    }
+    const breath = 0.5 + 0.5 * Math.sin((this.time.now / 1000) * 3.1);
+    const w = Math.min(this.win.w / 3, GLOW_CELLS * TILE * this.scale16);
+    this.glow
+      .setVisible(true)
+      .setPosition(Math.ceil(this.win.x), this.win.y)
+      .setDisplaySize(w, this.win.h)
+      .setAlpha(GLOW_ALPHA * strength * (0.8 + 0.2 * breath));
+  }
+
+  /** The edge glow's gradient: orange at the edge, red, its alpha falling as (1 − x)². */
+  private makeGlowTexture(): void {
+    if (this.textures.exists(GLOW_TEX)) return;
+    const w = 64;
+    const tex = this.textures.createCanvas(GLOW_TEX, w, 4)!;
+    tex.setFilter(Phaser.Textures.FilterMode.LINEAR);
+    const ctx = tex.getContext();
+    const grad = ctx.createLinearGradient(0, 0, w, 0);
+    for (let i = 0; i <= 8; i++) {
+      const x = i / 8;
+      const k = (1 - x) * (1 - x);
+      // orange at the very edge, red further in
+      const t = Math.min(1, x * 3);
+      const r = Math.round(255 + (196 - 255) * t);
+      const g = Math.round(74 + (34 - 74) * t);
+      const b = Math.round(28 + (28 - 28) * t);
+      grad.addColorStop(x, `rgba(${r}, ${g}, ${b}, ${k.toFixed(3)})`);
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, 4);
+    tex.refresh();
+  }
+
+  /**
+   * An image for each thing in the zone (barrel, key, door): `cols` columns from its left edge;
+   * the ones left behind the fire gone.
+   */
+  private syncBlocks(cols: number): void {
+    const from = Math.floor(this.zoneLeft) - 1;
     for (const [k, img] of this.blocks)
       if (Number(k.split(',')[0]) < from - 2) {
         img.destroy();
         this.blocks.delete(k);
       }
     this.sunk?.dropBefore(from - 2);
-    for (let x = from; x < from + this.viewCols + 2; x++)
+    for (let x = from; x < from + cols + 2; x++)
       for (let y = 0; y < ROWS; y++) {
         const thing = this.run.thing(x, y);
         if (thing && !this.blocks.has(`${x},${y}`)) {

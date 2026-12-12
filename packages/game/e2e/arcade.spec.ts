@@ -26,6 +26,8 @@ interface ArcadeState {
   zoom: number;
   /** the window of cells: its cells, its box on the screen (CSS px) */
   window: { cols: number; rows: number; x: number; y: number; w: number; h: number };
+  /** the play zone (columns), the view's offset in it, the fire's glow on its left edge (0 to 1) */
+  zone: { cols: number; offset: number; glow: number };
 }
 const arcadeState = async (page: Page) => (await field(page, 'arcade')) as ArcadeState | undefined;
 
@@ -202,6 +204,58 @@ test('a direction held through "GO !" walks at GO, at most 10 steps a second', a
   expect(s.player.x).toBeGreaterThan(start.player.x);
   // a step takes 4 ticks (25 ms each): never more than one in 100 ms
   expect(s.player.x - start.player.x).toBeLessThanOrEqual(s.tick / 4 + 1);
+});
+
+test('the view scrolls in a zone 1.5 times as wide: at its left at the start, at its right with the player far ahead, the fire then glowing on its edge', async ({
+  page,
+}) => {
+  await preload(page);
+  await openArcade(page);
+  await live(page, 4);
+  const start = (await arcadeState(page))!;
+  // the reach is 30 columns at first; the view shows two thirds of it, the zone all of it
+  expect(start.limitX - start.redX).toBeGreaterThanOrEqual(29);
+  expect(start.limitX - start.redX).toBeLessThanOrEqual(30);
+  expect(start.zone.cols - start.window.cols).toBeCloseTo(10, 0);
+  // the player near the zone's left edge: the view near its left too
+  const room = start.zone.cols - start.window.cols;
+  expect(start.zone.offset).toBeLessThan(0.25 * room);
+  // the player put (debugging aid) in the middle of the zone: the view half way along it, the
+  // fire out of sight, its glow on the view's left edge
+  const putAt = (f: number) =>
+    page.evaluate((f) => {
+      const run = (
+        window as unknown as {
+          arcadeRun: { player: { x: number; y: number }; redX: number; limitX: number };
+        }
+      ).arcadeRun;
+      const left = run.redX - 0.5;
+      run.player = { x: Math.round(left + f * (run.limitX - left)), y: run.player.y };
+    }, f);
+  await putAt(0.5);
+  // the view glides there (about 0.4 s): about half way along the zone (the player put there
+  // again as the fire comes on)
+  await expect
+    .poll(async () => (await putAt(0.5), (await arcadeState(page))!.zone.offset / room), {
+      timeout: 5_000,
+    })
+    .toBeGreaterThan(0.35);
+  const mid = (await arcadeState(page))!;
+  expect(mid.zone.offset).toBeLessThan(0.65 * room);
+  expect(mid.zone.glow).toBeGreaterThan(0.2);
+  // just short of the limit: the view (nearly) at the zone's right edge (the limit in sight),
+  // the fire further out of sight: its glow fainter
+  await expect
+    .poll(async () => {
+      await putAt(0.97);
+      const s = (await arcadeState(page))!;
+      return s.zone.cols - s.window.cols - s.zone.offset;
+    })
+    .toBeLessThan(0.08 * room);
+  const ahead = (await arcadeState(page))!;
+  expect(ahead.zone.glow).toBeLessThan(mid.zone.glow);
+  // the view keeps its cells: only where it stands changes
+  expect(ahead.window.cols).toBeCloseTo(start.window.cols, 1);
 });
 
 test('standing still, the fire ends the run; R starts a new run; Escape gives it up: the menu over its cave, Play a new one', async ({

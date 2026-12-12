@@ -19,8 +19,11 @@ seed and its moves, and ranked.
   the player dies when it reaches the middle of their cell. Drawn as a wall of fire (breathing
   gradient, waving flames, embers).
 - **The reach**: the player may go no further than `reachAt(redX)` columns ahead of the fire,
-  20 at first, growing to 30 by column 170, barred like a wall; the view follows the fire, with
-  a darkened glimpse past the reach growing from 0 to 5 columns.
+  30 at first, growing to 45 by column 170, barred like a wall (the user, 2026-12-13: 1.5 times
+  as far as before). The view keeps its size (2/3 of the reach plus the glimpse) and scrolls in
+  that zone with the player: still in its first and last fifth, a smooth curve between, eased
+  (0.4 s); a darkened glimpse past the reach growing from 0 to 5 columns, and a red glow on the
+  view's left edge while the fire is out of sight.
 - **The cave**: hand-drawn pieces of 7, 9, 11 or 13 rows, upside-down flips allowed, no left-right
   mirror; the open band grows with the distance (7 rows, 9 from column 36, 11 from 110, 13 from
   180, inside a 15-row strip); a piece goes in a band 0 to 2 rows higher than itself, the rest of
