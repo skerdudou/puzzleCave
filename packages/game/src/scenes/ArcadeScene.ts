@@ -784,14 +784,14 @@ export class ArcadeScene extends Phaser.Scene {
 
   /** Direction `dir` pressed by `id` (a key's code, or the d-pad). */
   private press(id: string, dir: Dir): void {
-    this.dirs.down(id, dir, this.clock.live);
+    this.dirs.down(id, dir, this.clock.live, this.run.elapsedMs);
     this.tryMove();
   }
 
   /** The move pressed, else the one held, if the run allows a move now. */
   private tryMove(): void {
     if (!this.clock.live || !this.run.canMove()) return;
-    const move = this.dirs.take();
+    const move = this.dirs.take(this.run.elapsedMs);
     if (!move) return;
     const { dir, pressed } = move;
     const events = this.run.move(dir);
