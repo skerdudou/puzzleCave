@@ -149,14 +149,19 @@ export const BANDS: readonly (readonly [number, number])[] = [
 ];
 
 /**
- * The red zone's speed, columns a second: the same all run long (the user's choice, 2026-12-13).
- * The difficulty grows with the pieces (water, then keys and doors, the cave widening) and the
- * rocks; a ramp on top of them made the late pieces impossible to play in time.
+ * The red zone's speed, columns a second (the user's choice, 2026-12-13): RED_SPEED until
+ * RED_RAMP_FROM_S, then up to RED_SPEED_MAX at RED_RAMP_TO_S, steady after. The difficulty grows
+ * mostly with the pieces (water, then keys and doors, the cave widening) and the rocks: a faster
+ * fire made the late pieces impossible to play in time.
  */
-export const RED_SPEED = 2.2;
-/** The red zone's speed at `seconds` into the run (constant: RED_SPEED). */
-export function redSpeed(_seconds: number): number {
-  return RED_SPEED;
+export const RED_SPEED = 1.8;
+export const RED_SPEED_MAX = 2.2;
+const RED_RAMP_FROM_S = 120;
+const RED_RAMP_TO_S = 240;
+/** The red zone's speed at `seconds` into the run. */
+export function redSpeed(seconds: number): number {
+  const k = (seconds - RED_RAMP_FROM_S) / (RED_RAMP_TO_S - RED_RAMP_FROM_S);
+  return RED_SPEED + (RED_SPEED_MAX - RED_SPEED) * Math.min(1, Math.max(0, k));
 }
 
 /** Rocks start falling at this many seconds into the run. */
@@ -164,20 +169,50 @@ export const ROCKS_FROM_S = 60;
 /** How long a fallen rock bars its cell before it breaks, ticks (2 s). */
 export const ROCK_TICKS = 80;
 /**
- * The rocks come in waves: ROCK_WAVE_S long every ROCK_CYCLE_S (from ROCKS_FROM_S on), each
- * announced by a quake QUAKE_TICKS before its first rock; nothing falls between two waves.
+ * The rocks come in waves (from ROCKS_FROM_S on), each announced by a quake QUAKE_TICKS before
+ * its first rock; nothing falls between two waves. A wave ROCK_WAVE_S long every ROCK_CYCLE_S,
+ * then, from ROCKS_MORE_FROM_S over ROCKS_MORE_S, longer and closer: ROCK_WAVE_MAX_S every
+ * ROCK_CYCLE_MIN_S (the run held hard once its fire is steady).
  */
 export const ROCK_WAVE_S = 5;
 export const ROCK_CYCLE_S = 16;
+const ROCK_WAVE_MAX_S = 8;
+const ROCK_CYCLE_MIN_S = 10;
+const ROCKS_MORE_FROM_S = 300;
+const ROCKS_MORE_S = 180;
 const QUAKE_TICKS = 20;
 const TICKS_A_SECOND = 1000 / TICK_MS;
 
+/** Each wave's first tick and length (ticks), for the longest run: made once. */
+const WAVES: readonly { start: number; length: number }[] = (() => {
+  const out: { start: number; length: number }[] = [];
+  let start = ROCKS_FROM_S * TICKS_A_SECOND;
+  while (start < MAX_RUN_TICKS) {
+    const k = Math.min(1, Math.max(0, (start / TICKS_A_SECOND - ROCKS_MORE_FROM_S) / ROCKS_MORE_S));
+    const length = Math.round((ROCK_WAVE_S + (ROCK_WAVE_MAX_S - ROCK_WAVE_S) * k) * TICKS_A_SECOND);
+    const cycle = Math.round(
+      (ROCK_CYCLE_S + (ROCK_CYCLE_MIN_S - ROCK_CYCLE_S) * k) * TICKS_A_SECOND,
+    );
+    out.push({ start, length });
+    start += cycle;
+  }
+  return out;
+})();
+
 /** How many ticks into its rock wave tick `tick` is, or null between two waves (or before). */
 export function rockWave(tick: number): number | null {
-  const from = ROCKS_FROM_S * TICKS_A_SECOND;
-  if (tick < from) return null;
-  const phase = (tick - from) % (ROCK_CYCLE_S * TICKS_A_SECOND);
-  return phase < ROCK_WAVE_S * TICKS_A_SECOND ? phase : null;
+  // the last wave started at or before `tick` (a binary search: the replay asks at every tick)
+  let lo = 0;
+  let hi = WAVES.length - 1;
+  if (hi < 0 || tick < WAVES[0]!.start) return null;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (WAVES[mid]!.start <= tick) lo = mid;
+    else hi = mid - 1;
+  }
+  const w = WAVES[lo]!;
+  const phase = tick - w.start;
+  return phase < w.length ? phase : null;
 }
 
 /** Ticks between two rocks of a wave, and between a rock's shadow and its fall, at `seconds`. */

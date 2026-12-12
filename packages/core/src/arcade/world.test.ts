@@ -9,6 +9,7 @@ import {
   REACH_MAX,
   reachAt,
   rockWave,
+  redSpeed,
   ROCKS_FROM_S,
   ROCK_TICKS,
   ROWS,
@@ -374,5 +375,41 @@ describe('arcade pieces and phases, for the statistics', () => {
   it('tells the phase of a column: the band it is in (walls, water, keys and doors, 13 rows)', () => {
     expect([0, 35, 36, 109, 110, 179, 180].map(phaseOfColumn)).toEqual([0, 0, 1, 1, 2, 2, 3]);
     expect(phaseOfColumn(-3)).toBe(0);
+  });
+});
+
+describe('the fire and the rocks over a long run', () => {
+  it('the fire: 1.8 columns a second, up to 2.2 between 2 and 4 minutes, then steady', () => {
+    expect(redSpeed(0)).toBe(1.8);
+    expect(redSpeed(120)).toBe(1.8);
+    expect(redSpeed(180)).toBeCloseTo(2.0, 10);
+    expect(redSpeed(240)).toBeCloseTo(2.2, 10);
+    expect(redSpeed(600)).toBeCloseTo(2.2, 10);
+  });
+
+  const TPS = 1000 / TICK_MS;
+  /** The share of the ticks of [from, to) seconds that fall within a rock wave. */
+  const busy = (from: number, to: number) => {
+    let n = 0;
+    for (let t = from * TPS; t < to * TPS; t++) n += +(rockWave(t) !== null);
+    return n / ((to - from) * TPS);
+  };
+
+  it('rocks in waves of 5 s every 16 s until 5 minutes, then longer and closer, 8 s every 10 s from 8 minutes', () => {
+    expect(rockWave(ROCKS_FROM_S * TPS - 1)).toBeNull();
+    expect(rockWave(ROCKS_FROM_S * TPS)).toBe(0);
+    expect(rockWave((ROCKS_FROM_S + 5) * TPS)).toBeNull();
+    expect(rockWave((ROCKS_FROM_S + 16) * TPS)).toBe(0);
+    expect(busy(ROCKS_FROM_S, 300)).toBeCloseTo(5 / 16, 1);
+    expect(busy(500, 800)).toBeCloseTo(8 / 10, 1);
+    // each wave starts at 0 and counts up without a jump: the quake comes once per wave
+    let starts = 0;
+    for (let t = 1; t < 900 * TPS; t++) {
+      const w = rockWave(t);
+      const prev = rockWave(t - 1);
+      if (w === 0) starts++;
+      if (w !== null && w > 0) expect(prev).toBe(w - 1);
+    }
+    expect(starts).toBeGreaterThan(60);
   });
 });

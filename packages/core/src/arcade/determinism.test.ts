@@ -55,10 +55,10 @@ describe('arcade determinism', () => {
 });
 
 const REFERENCE = {
-  tick: 282,
-  player: { x: 12, y: 7 },
+  tick: 345,
+  player: { x: 12, y: 9 },
   status: 'dead',
   cause: 'red',
-  moves: 54,
+  moves: 64,
   strip: 2655943592,
 };
