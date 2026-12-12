@@ -11,7 +11,7 @@ const GLOW = 20;
 const FLAME = [0xc4221c, 0xff6a1f, 0xffc23a, 0xfff1a8] as const;
 const FLAMES_TEX = 'ARCADE_FLAMES';
 /**
- * The flames' simulation: their root (just off the screen's edge: the view shows BEHIND of a
+ * The flames' simulation: their root (just off the window's edge: the view shows BEHIND of a
  * column behind the front), then the tongues; cells of 2 art px …
  */
 const FLAMES_BODY = 2;
@@ -27,7 +27,7 @@ const FLAMES_WARM = 45;
 /** The flames' root, art px behind the fire's front (the tongues reach past it). */
 const FLAMES_BACK = 12;
 /**
- * How far left of its place the fire is drawn at the countdown's start, art px: past the screen's
+ * How far left of its place the fire is drawn at the countdown's start, art px: past the window's
  * left edge (the view shows BEHIND of a column behind the front) with its tongues and its glow.
  */
 export const FIRE_SLIDE = 48;
@@ -96,11 +96,23 @@ export class ArcadeFire {
   }
 
   /**
+   * No fire at all (the arcade's menu, before a run): its glow, flames and embers hidden until
+   * the next draw.
+   */
+  hide(): void {
+    this.heat.setVisible(false);
+    this.flames.setVisible(false);
+    this.sparks.clear().setVisible(false);
+    this.embers = [];
+  }
+
+  /**
    * The red zone as a wall of fire: a glow from dark red behind to orange at the front, breathing;
    * flames licking past the front, each 2 art px band its own tongue, waving; embers flying off.
    * `front` and `leftEdge` in art px of the strip.
    */
   draw(front: number, leftEdge: number): void {
+    this.sparks.setVisible(true);
     const now = performance.now();
     const dt = Math.min(0.1, (now - (this.lastFrame || now)) / 1000);
     this.lastFrame = now;
@@ -178,7 +190,7 @@ export class ArcadeFire {
   }
 
   /**
-   * One step of the flames (the classic "fire" effect, turned to burn rightwards): the screen's
+   * One step of the flames (the classic "fire" effect, turned to burn rightwards): the window's
    * edge hot, and each cell takes its left neighbour's heat, from a row or so up or down, blurred
    * with its neighbours, cooled at random. Over the body (behind the front) it hardly cools: a
    * mass of fire flowing to the front. There each row's heat is cut by the spots: tongues of

@@ -39,20 +39,13 @@ import { showNotice } from '../notice';
 import { statsAttempt, statsFinished } from '../stats';
 import { playSfx, sfxFor, type Sfx } from '../sfx';
 import { BumpGate } from '../input/bumpGate';
-import {
-  dpadDirAt,
-  dpadHitBox,
-  dpadLayout,
-  dpadLayoutSide,
-  isLandscape,
-  isTouchDevice,
-} from '../touch';
-import { arrowPixels, iconPixels } from '../render/frame';
+import { isLandscape, isTouchDevice } from '../touch';
+import { DPAD, DpadControl } from '../input/dpadControl';
+import { iconPixels } from '../render/frame';
 import {
   COLORS,
   dpr,
   hex,
-  paintFrame,
   makeButton,
   placeIconBefore,
   sameWidth,
@@ -62,8 +55,6 @@ import {
   uiScale,
 } from '../ui';
 
-/** D-pad buttons on a touch screen, CSS px per side (above the 44 px minimum: the main control). */
-const DPAD = 56;
 /** Master mode colour, and the countdown's warning colour. */
 const MASTER_COLOR = '#9be7ff';
 const WARN_COLOR = '#ff6b5e';
@@ -99,13 +90,8 @@ export class GameScene extends Phaser.Scene {
     if (this.dragMoved || this.zonePress) this.undoHold.stop();
     else this.handle({ type: 'undo' });
   });
-  /** the finger on the d-pad (it went down there), and the direction it holds (null: none) */
-  private padPointer: number | null = null;
-  private padDir: Dir | null = null;
-  /** the d-pad direction under (x, y), game px: null at its centre, undefined off it */
-  private padDirAt: (x: number, y: number) => Dir | null | undefined = () => undefined;
-  /** each d-pad button's frame, painted held or not */
-  private readonly padPaint = new Map<Dir, (held: boolean) => void>();
+  /** the on-screen d-pad (touch), made with the HUD */
+  private dpad: DpadControl | null = null;
   /** a board cell on the screen, CSS px */
   private cellCss = 0;
   /** continuous drags in progress, by pointer id */
@@ -238,7 +224,7 @@ export class GameScene extends Phaser.Scene {
         this.dragMoved = false;
         this.zonePress = false;
         // a press on the d-pad has already started (its first attempt has been tried)
-        if (p.id !== this.padPointer) {
+        if (p.id !== this.dpad?.pointer) {
           this.gate.reset();
         }
         if (over.length) {
@@ -256,8 +242,6 @@ export class GameScene extends Phaser.Scene {
       },
     );
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      // the d-pad: the finger slides from one direction to another, or off it
-      if (p.id === this.padPointer) this.padFollow(p);
       // a finger that slides off its tap zone stops, like one sliding off a d-pad button
       if (this.zoneHeld?.id === p.id && (!p.isDown || this.zoneUnder(p) !== this.zoneHeld.dir))
         this.releaseZone(p.id);
@@ -274,7 +258,6 @@ export class GameScene extends Phaser.Scene {
     });
     // touchend and touchcancel both come as a pointer up (outside: released off the canvas)
     const release = (p: Phaser.Input.Pointer) => {
-      if (p.id === this.padPointer) this.padEnd();
       this.drags.delete(p.id);
       this.hold.release(p.id);
       this.releaseZone(p.id);
@@ -314,8 +297,8 @@ export class GameScene extends Phaser.Scene {
       this.hold.reset();
       this.drags.clear();
       this.zoneHeld = null;
-      this.padPointer = null;
-      this.padDir = null;
+      this.dpad?.destroy();
+      this.dpad = null;
       this.ambience.destroy();
       this.board.destroy();
     });
@@ -424,7 +407,7 @@ export class GameScene extends Phaser.Scene {
     this.timedOut = true;
     this.hold.reset();
     this.releaseZone();
-    this.padEnd();
+    this.dpad?.end();
     this.drags.clear();
     this.timeText?.setText(`${t('timeLeft')} ${formatTime(0)}`).setColor(WARN_COLOR);
     vibrate('fail', app.data.settings.vibration);
@@ -500,8 +483,9 @@ export class GameScene extends Phaser.Scene {
   protected buildHud(): void {
     for (const o of this.hud) o.destroy();
     this.hud = [];
-    // the d-pad's frames went with the HUD: nothing left to repaint
-    this.padPaint.clear();
+    // the d-pad goes with the HUD (its finger let go)
+    this.dpad?.destroy();
+    this.dpad = null;
     const w = this.scale.width;
     const narrow = this.narrow();
     const y = px(26);
@@ -695,7 +679,6 @@ export class GameScene extends Phaser.Scene {
     });
     this.hold.reset();
     this.releaseZone();
-    this.padEnd();
     // the bottom of the header: every text drawn so far (buttons, counters, name, MASTER) and
     // the key's icon
     const header = boundsOf(
@@ -721,45 +704,21 @@ export class GameScene extends Phaser.Scene {
     };
     if (isTouchDevice()) {
       const side = this.sidePad();
-      const pad = side
-        ? dpadLayoutSide(w, this.scale.height, px(DPAD), px(16))
-        : dpadLayout(w, this.scale.height, px(DPAD));
-      // one touch area for the whole d-pad, a little bigger than its buttons and cut in an X
-      // from its centre (dpadDirAt): corners count, and a finger slides from one direction to
-      // another without lifting
-      const hit = dpadHitBox(pad, w, this.scale.height);
-      const padBox = { x: hit.x / dpr(), y: hit.y / dpr(), w: hit.w / dpr(), h: hit.h / dpr() };
-      this.zoneArea = besideColumn(zoneArea(viewW, viewH, headerBottom, { box: padBox, side }));
-      this.padEnd();
-      const zone = this.add
-        .rectangle(hit.x, hit.y, hit.w, hit.h, hex(COLORS.panel), 0)
-        .setOrigin(0)
-        .setInteractive();
-      this.padDirAt = (x, y) => (zone.active ? dpadDirAt(pad, hit, x, y) : undefined);
-      zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
-        // a new finger takes over the d-pad, and presses even the direction already held (a
-        // second thumb's tap on it is a move)
-        this.padPointer = p.id;
-        this.padDir = null;
-        this.padFollow(p);
+      // a direction held on the d-pad moves at once, then with the hold to repeat while the
+      // finger stays on it
+      const dpad = new DpadControl(this, {
+        side,
+        onDir: (dir, p) => {
+          if (!dir) return this.hold.release(p.id);
+          // a new direction: it may be tried even if refused before
+          this.gate.reset();
+          this.hold.press(p.id, dir, () => dpad.holding(p, dir));
+        },
       });
-      this.hud.push(zone);
-      for (const dir of ['up', 'down', 'left', 'right'] as const) {
-        const r = pad[dir];
-        // the frame lights up while its direction is held
-        const frame = this.add.graphics().setPosition(r.x, r.y);
-        const paint = (held: boolean) => paintFrame(frame, Math.round(r.w), Math.round(r.h), held);
-        paint(false);
-        this.padPaint.set(dir, paint);
-        // a pixel arrow on a 7×7 grid, about 42 % of the button, centred
-        const cell = Math.max(1, Math.round((0.42 * Math.min(r.w, r.h)) / 7 / px(2))) * px(2);
-        const gx = r.x + (r.w - 7 * cell) / 2;
-        const gy = r.y + (r.h - 7 * cell) / 2;
-        const arrow = this.add.graphics().fillStyle(hex(COLORS.text), 1);
-        for (const [c, row] of arrowPixels(dir))
-          arrow.fillRect(Math.round(gx + c * cell), Math.round(gy + row * cell), cell, cell);
-        this.hud.push(frame, arrow);
-      }
+      this.dpad = dpad;
+      const pad = dpad.pad;
+      this.zoneArea = besideColumn(zoneArea(viewW, viewH, headerBottom, { box: dpad.box, side }));
+      this.hud.push(...dpad.objects);
       // the sound button: in the top right corner, above the d-pad's column and off its touch
       // area (landscape), or at the left edge on the d-pad's bottom row (portrait). With full
       // screen offered, its icon takes the top right corner in landscape (the sound button then
@@ -777,17 +736,12 @@ export class GameScene extends Phaser.Scene {
       }
       // for the e2e tests: button centres in CSS pixels, once drawn (Phaser hit-tests a new
       // interactive object only from its next pre-update on)
-      const dpad = Object.fromEntries(
-        Object.entries(pad).map(([d, r]) => [
-          d,
-          [(r.x + r.w / 2) / dpr(), (r.y + r.h / 2) / dpr()],
-        ]),
-      );
+      const centres = dpad.centres();
       const hud = this.hud;
       setDebug({ dpad: null, hudButtons: null });
       this.events.once(Phaser.Scenes.Events.PRE_UPDATE, () =>
         this.events.once(Phaser.Scenes.Events.RENDER, () => {
-          if (this.hud === hud) setDebug({ dpad, hudButtons });
+          if (this.hud === hud) setDebug({ dpad: centres, hudButtons });
         }),
       );
     } else {
@@ -1067,34 +1021,6 @@ export class GameScene extends Phaser.Scene {
     setDebug({ settings: { ...s } });
   }
 
-  /**
-   * The finger on the d-pad moved (or went down): the direction under it is held, with the hold
-   * to repeat, a new one at once (no lift needed); none at the centre; off the d-pad it stops.
-   */
-  private padFollow(p: Phaser.Input.Pointer): void {
-    const dir = p.isDown ? this.padDirAt(p.x, p.y) : undefined;
-    if (dir === undefined) return this.padEnd();
-    if (dir === this.padDir) return;
-    this.padShow(dir);
-    if (!dir) return this.hold.release(p.id);
-    // a new direction: it may be tried even if refused before
-    this.gate.reset();
-    this.hold.press(p.id, dir, () => p.isDown && this.padPointer === p.id && this.padDir === dir);
-  }
-
-  /** The finger on the d-pad is lifted, cancelled or slid off: it stops. */
-  private padEnd(): void {
-    if (this.padPointer !== null) this.hold.release(this.padPointer);
-    this.padPointer = null;
-    this.padShow(null);
-  }
-
-  /** The d-pad's frames: `dir`'s held, the others not. */
-  private padShow(dir: Dir | null): void {
-    this.padDir = dir;
-    for (const [d, paint] of this.padPaint) paint(d === dir);
-  }
-
   /** The drag's distance per move, CSS px: a board cell (dynamic mode) or the gauge's (fixed). */
   private dragStep(): number {
     const s = app.data.settings;
@@ -1116,7 +1042,7 @@ export class GameScene extends Phaser.Scene {
     const dir = zoneAt(x, y, this.zoneArea);
     if (!dir) return;
     this.releaseZone();
-    this.padEnd();
+    this.dpad?.end();
     this.zonePress = true;
     this.zoneHeld = { id: p.id, dir };
     this.lightZone(dir);
@@ -1277,7 +1203,7 @@ export class GameScene extends Phaser.Scene {
     this.controls.reset();
     this.hold.reset();
     this.releaseZone();
-    this.padEnd();
+    this.dpad?.end();
     const result: RunResult = {
       moves: this.session.state.moves,
       timeMs: Math.round(this.clock.elapsed(now)),

@@ -25,8 +25,8 @@ import {
 } from '../ui';
 
 export interface ArcadeRankingData {
-  /** the scene Back and Escape return to (the arcade starts a new run there) */
-  from: 'Arcade' | 'Menu';
+  /** the scene Back and Escape return to (the arcade opens on its menu, over a new cave) */
+  from: 'Arcade';
   /** laid out again (a resize): the board already fetched is shown again */
   relayout?: boolean;
 }
@@ -45,7 +45,7 @@ let lastBoard: { entries: ArcadeBoardRow[] | null } | null = null;
  * comes, a message offline. Back or Escape returns where it was opened.
  */
 export class ArcadeRankingScene extends Phaser.Scene {
-  private data_: ArcadeRankingData = { from: 'Menu' };
+  private data_: ArcadeRankingData = { from: 'Arcade' };
   /** which layout an answer arriving is for (a resize or a new visit makes another) */
   private gen = 0;
   private scroll = 0;
@@ -66,7 +66,7 @@ export class ArcadeRankingScene extends Phaser.Scene {
   }
 
   init(data: ArcadeRankingData): void {
-    this.data_ = data ?? { from: 'Menu' };
+    this.data_ = data ?? { from: 'Arcade' };
   }
 
   create(): void {

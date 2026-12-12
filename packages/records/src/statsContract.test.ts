@@ -62,7 +62,7 @@ describe('stats contract', () => {
     data.stats = { id: ID, since: 0, changed: 0 };
     const day = 24 * 3600 * 1000;
     countArcadeRun(data, DEV_1, { ms: 47_000, cause: 'rock', phase: 2, piece: 'maze11' }, 1000);
-    countArcadeRun(data, DEV_1, { ms: 3000, cause: 'red', phase: 0, piece: 'start' }, 40 * day);
+    countArcadeRun(data, DEV_1, { ms: 3000, cause: 'red', phase: 0, piece: 'open' }, 40 * day);
     countArcadeRun(data, DEV_2, { ms: 900_000, cause: 'water', phase: 3, piece: 'ferry13' }, 500);
     const totals = new StatsTracker(memory(), 'k').next(data, '1.2.0')!;
     expect(totals.arcade).toMatchObject({ runs: 3, bestMs: 900_000 });

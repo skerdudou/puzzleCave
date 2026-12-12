@@ -352,7 +352,7 @@ describe('stats', () => {
     const data = withId(null);
     const { stats, hide } = setup(data);
     stats.start();
-    stats.arcadeRun({ ms: 20_000, cause: 'red', phase: 0, piece: 'start' });
+    stats.arcadeRun({ ms: 20_000, cause: 'red', phase: 0, piece: 'open' });
     await hide(20 * MIN);
     expect(calls).toEqual([]);
     expect(data.play).toBeUndefined();

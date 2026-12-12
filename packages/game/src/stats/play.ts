@@ -378,9 +378,11 @@ export function arcadeRunEnd(run: arcade.ArcadeRun): ArcadeRunEnd {
 /**
  * An arcade run ended on this device: counted in its day (the days older than ARCADE_DAYS
  * dropped), its duration bucket, its death (cause and phase) and the piece it died on; the best
- * raised only when beaten.
+ * raised only when beaten. A run that ended on the start (the player still on its open stretch: no
+ * game played) counts nowhere: no run, no duration, no death, no piece.
  */
 export function countArcadeRun(d: SaveData, device: string, run: ArcadeRunEnd, now: number): void {
+  if (run.piece === arcade.START_PIECE) return;
   const c = own(d, device, now);
   const a = (c.arcade ??= { runs: 0, bestMs: 0, byDay: {}, durations: [], deaths: {}, pieces: {} });
   const ms = Math.max(0, Math.round(run.ms));

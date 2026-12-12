@@ -237,7 +237,7 @@ describe('arcade runs', () => {
       }),
     );
     // a shorter run: counted, the best kept; past the last bucket, in the last one
-    countArcadeRun(d, A, { ms: 3000, cause: 'red', phase: 0, piece: 'start' }, NOW + 1);
+    countArcadeRun(d, A, { ms: 3000, cause: 'red', phase: 0, piece: 'open' }, NOW + 1);
     countArcadeRun(d, A, { ms: 3_600_000, cause: 'rock', phase: 2, piece: 'maze11' }, NOW + 2);
     const a = d.play!.devices[A]!.arcade!;
     expect(a.runs).toBe(3);
@@ -246,9 +246,24 @@ describe('arcade runs', () => {
     expect(a.durations).toHaveLength(40);
     expect([a.durations[0], a.durations[3], a.durations[39]]).toEqual([1, 1, 1]);
     expect(a.deaths).toEqual({ 'rock:2': 2, 'red:0': 1 });
-    expect(a.pieces).toEqual({ maze11: 2, start: 1 });
+    expect(a.pieces).toEqual({ maze11: 2, open: 1 });
     countArcadeRun(d, A, { ms: 1000, cause: 'water', phase: 1, piece: 'ford7' }, NOW + 3);
     expect(d.play!.devices[A]!.arcade!.bestMs).toBe(3_600_000);
+  });
+
+  test('a run ended on the start counts nowhere: no run, no duration, no death, no piece', () => {
+    const d = defaultSave();
+    countArcadeRun(d, A, { ms: 5000, cause: 'red', phase: 0, piece: arcade.START_PIECE }, NOW);
+    expect(d.play?.devices[A]?.arcade).toBeUndefined();
+    countArcadeRun(d, A, { ms: 9000, cause: 'rock', phase: 2, piece: 'maze11' }, NOW + 1);
+    countArcadeRun(d, A, { ms: 20_000, cause: 'water', phase: 1, piece: 'start' }, NOW + 2);
+    const a = d.play!.devices[A]!.arcade!;
+    expect(a.runs).toBe(1);
+    expect(a.bestMs).toBe(9000);
+    expect(a.byDay).toEqual({ [day(NOW)]: 1 });
+    expect(a.durations.reduce((s, n) => s + n, 0)).toBe(1);
+    expect(a.deaths).toEqual({ 'rock:2': 1 });
+    expect(a.pieces).toEqual({ maze11: 1 });
   });
 
   test("the run's end as the core has it: the cause, the phase and the piece under the player", () => {
@@ -269,9 +284,9 @@ describe('arcade runs', () => {
 
   test('byDay keeps the last 30 days only', () => {
     const d = defaultSave();
-    countArcadeRun(d, A, { ms: 1000, cause: 'red', phase: 0, piece: 'start' }, NOW - 30 * DAY);
-    countArcadeRun(d, A, { ms: 1000, cause: 'red', phase: 0, piece: 'start' }, NOW - 29 * DAY);
-    countArcadeRun(d, A, { ms: 1000, cause: 'red', phase: 0, piece: 'start' }, NOW);
+    countArcadeRun(d, A, { ms: 1000, cause: 'red', phase: 0, piece: 'open' }, NOW - 30 * DAY);
+    countArcadeRun(d, A, { ms: 1000, cause: 'red', phase: 0, piece: 'open' }, NOW - 29 * DAY);
+    countArcadeRun(d, A, { ms: 1000, cause: 'red', phase: 0, piece: 'open' }, NOW);
     expect(d.play!.devices[A]!.arcade!.byDay).toEqual({
       [day(NOW - 29 * DAY)]: 1,
       [day(NOW)]: 1,

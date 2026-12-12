@@ -19,8 +19,8 @@ test('before "GO !": a press made and released does nothing', () => {
 
 test('before "GO !": a direction still held walks once the run is live (held, not pressed)', () => {
   const input = new ArcadeInput();
-  input.down('finger', 'up', false);
-  input.down('finger', 'right', false);
+  input.down('dpad', 'up', false);
+  input.down('dpad', 'right', false);
   expect(input.take()).toEqual({ dir: 'right', pressed: false });
 });
 
@@ -29,7 +29,8 @@ test('the last direction held leads; letting all go (blur, hidden) keeps nothing
   input.down('ArrowUp', 'up', false);
   input.down('ArrowLeft', 'left', false);
   expect(input.take()?.dir).toBe('left');
-  expect(input.holds('ArrowLeft')).toBe('left');
+  input.up('ArrowLeft');
+  expect(input.take()?.dir).toBe('up');
   input.releaseAll();
   expect(input.take()).toBeNull();
 });

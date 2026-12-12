@@ -101,3 +101,21 @@ seed and its moves, and ranked.
 - 5 languages (fr, en, de, es, it); screens fit 320×568; keyboard and touch.
 - The core stays deterministic across engines: no `Math.random`, no `Date`, no locale-dependent
   call in `packages/core/src/arcade`; floats only from `+`, `*`, `/` (IEEE, the same everywhere).
+
+## Revision 2026-12-12 (the user, after the first release in the preview)
+
+1. **A menu of its own.** The main menu's "Arcade" opens an arcade menu: the title, the
+   player's best (and their place when ranked), **Jouer** (the countdown, then the run),
+   **Classement** (the top 100), **Retour** (the main menu). No "how to play" screen. The arcade
+   music plays from this menu. The end screen's "Menu" and Escape during a run go back to it;
+   the ranking screen opened from it returns to it.
+2. **Controls: the keyboard or a d-pad, nothing else.** On a touch screen the arcade shows the
+   levels' d-pad (at the bottom in portrait, at the right side in landscape, as in a level); a
+   button held walks on at 10 steps a second. The drag joystick goes: no swipe, no tap zones in
+   the arcade.
+3. **The same view for everyone.** The view is a fixed window counted in cells: the fire's
+   BEHIND columns, the reach and the preview past it, over the band's rows (as today's
+   `zoomTo` computes them), scaled as large as fits the free space (beside or above the d-pad),
+   centred, and everything outside it opaque (deep rock). Whatever the screen (portrait,
+   landscape, desktop), a player sees exactly the same cells; only their size changes. The
+   rules and the replay are unchanged: runs already ranked stay valid.

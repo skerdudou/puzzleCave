@@ -270,7 +270,7 @@ const fr = {
   arcadeAgain: 'Rejouer',
   arcadeRanking: 'Classement',
   arcadeHintKeys: 'Flèches : fuis le feu !',
-  arcadeHintTouch: 'Glisse le doigt : fuis le feu !',
+  arcadeHintTouch: 'Les flèches : fuis le feu !',
 } as const;
 
 export type MessageKey = keyof typeof fr;
@@ -543,7 +543,7 @@ const en: Record<MessageKey, string> = {
   arcadeAgain: 'Play again',
   arcadeRanking: 'Ranking',
   arcadeHintKeys: 'Arrow keys: outrun the fire!',
-  arcadeHintTouch: 'Slide a finger: outrun the fire!',
+  arcadeHintTouch: 'The arrows: outrun the fire!',
 };
 
 const de: Record<MessageKey, string> = {
@@ -818,7 +818,7 @@ const de: Record<MessageKey, string> = {
   arcadeAgain: 'Nochmal',
   arcadeRanking: 'Rangliste',
   arcadeHintKeys: 'Pfeiltasten: flieh vor dem Feuer!',
-  arcadeHintTouch: 'Finger ziehen: flieh vor dem Feuer!',
+  arcadeHintTouch: 'Die Pfeile: flieh vor dem Feuer!',
 };
 
 const es: Record<MessageKey, string> = {
@@ -1091,7 +1091,7 @@ const es: Record<MessageKey, string> = {
   arcadeAgain: 'Otra vez',
   arcadeRanking: 'Clasificación',
   arcadeHintKeys: 'Flechas: ¡huye del fuego!',
-  arcadeHintTouch: 'Desliza el dedo: ¡huye del fuego!',
+  arcadeHintTouch: 'Las flechas: ¡huye del fuego!',
 };
 
 const it: Record<MessageKey, string> = {
@@ -1365,7 +1365,7 @@ const it: Record<MessageKey, string> = {
   arcadeAgain: 'Rigioca',
   arcadeRanking: 'Classifica',
   arcadeHintKeys: 'Frecce: scappa dal fuoco!',
-  arcadeHintTouch: 'Trascina il dito: scappa dal fuoco!',
+  arcadeHintTouch: 'Le frecce: scappa dal fuoco!',
 };
 
 /** Languages offered in Options, in that order. */

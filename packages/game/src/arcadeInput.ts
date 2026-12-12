@@ -2,8 +2,8 @@ import type { Dir } from '@puzzlecave/core';
 
 /**
  * The arcade's directions asked for: the last one pressed and not yet walked, and the ones held
- * (keys by their code, the finger as 'finger'), the last held leading. Before "GO !" a press is
- * not kept, but what is held counts once the run is live: a key or a finger held through the
+ * (keys by their code, the d-pad as 'dpad'), the last held leading. Before "GO !" a press is
+ * not kept, but what is held counts once the run is live: a key or a d-pad button held through the
  * countdown walks at "GO !", one pressed and let go meanwhile does nothing.
  */
 export class ArcadeInput {
@@ -19,11 +19,6 @@ export class ArcadeInput {
   /** `id` let go. */
   up(id: string): void {
     this.held.delete(id);
-  }
-
-  /** The direction `id` holds, if any. */
-  holds(id: string): Dir | undefined {
-    return this.held.get(id);
   }
 
   /** Everything let go (the window blurred, the game hidden: their releases go unseen). */

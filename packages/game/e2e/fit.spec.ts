@@ -74,7 +74,12 @@ function save(lang: string): string {
     masterBestTimeMs: 599_990,
     medals: { ...gold.medals, master: 'master' },
   };
-  return encodedSave({ version: 1, settings: { lang }, levels });
+  return encodedSave({
+    version: 1,
+    settings: { lang },
+    levels,
+    arcade: { best: 3_550 * 25, at: 1 },
+  });
 }
 
 const LANGS = ['en', 'fr', 'de', 'es', 'it'] as const;
@@ -349,6 +354,12 @@ test.describe('320×568 arcade', () => {
         at: Date.UTC(2026, 11, 9, 9, i),
       }));
       await page.addInitScript(() => localStorage.setItem('puzzlecave.e2e.records', '1'));
+      // the player's own run on the board (its fourth row): the arcade menu says the place
+      const mine = JSON.stringify({ ticks: rows[3]!.ticks, at: rows[3]!.at });
+      await page.addInitScript((m) => {
+        localStorage.setItem('puzzlecave.arcade.mine', m);
+        localStorage.setItem('puzzlecave.preview.arcade.mine', m);
+      }, mine);
       await page.route('http://records.test/arcade/board', (route) =>
         route.fulfill({
           json: { rows },
@@ -364,11 +375,31 @@ test.describe('320×568 arcade', () => {
       // Play, Arcade
       for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown');
       await page.keyboard.press('Enter');
+      // the arcade's menu over its cave, its place once the board is fetched: on the screen
+      // (scaled down to fit, like the end screen), its buttons apart
       await sceneIs(page, 'Arcade');
+      await expect.poll(() => field(page, 'arcadeMenu')).toBe(true);
+      await expect.poll(() => field(page, 'arcadeMenuRank')).toBe(4);
+      await check('arcade menu', false, true);
+      // Play
+      await page.keyboard.press('Enter');
+      await expect.poll(() => field(page, 'arcadeMenu')).toBe(false);
       await expect.poll(() => field(page, 'arcadeCountdown')).toBe(3);
       await check('arcade countdown', false, true);
       await expect.poll(() => field(page, 'arcadeCountdown')).toBe(0);
       await check('arcade run', false, true);
+      // the window of cells: as wide as the screen, under the heading, above the d-pad's touch
+      // area (its buttons and half a button around them)
+      await expect.poll(() => field(page, 'dpad')).toBeTruthy();
+      const pad = (await field(page, 'dpad')) as Record<'up' | 'left', [number, number]>;
+      const win = (
+        (await field(page, 'arcade')) as { window: Record<'x' | 'y' | 'w' | 'h', number> }
+      ).window;
+      const size = pad.left[1] - pad.up[1];
+      expect(win.x).toBeCloseTo(0, 1);
+      expect(win.w).toBeCloseTo(320, 1);
+      expect(win.y).toBeGreaterThanOrEqual(39);
+      expect(win.y + win.h).toBeLessThanOrEqual(pad.up[1] - size + 0.01);
       // standing still, the fire ends it
       await expect.poll(() => field(page, 'arcadeOver'), { timeout: 45_000 }).toBeTruthy();
       const end = await check('arcade end', false, true);

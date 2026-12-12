@@ -1,6 +1,6 @@
 import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test';
 import { arcade } from '@puzzlecave/core';
-import { encodedSave } from './storedSave';
+import { encodedSave, storedSave } from './storedSave';
 
 // The arcade mode, from the menu: its countdown, its run, its end screen, the ranking sent (the
 // records Worker stood in by page.route, as in records.spec.ts).
@@ -24,6 +24,8 @@ interface ArcadeState {
   player: { x: number; y: number };
   limitX: number;
   zoom: number;
+  /** the window of cells: its cells, its box on the screen (CSS px) */
+  window: { cols: number; rows: number; x: number; y: number; w: number; h: number };
 }
 const arcadeState = async (page: Page) => (await field(page, 'arcade')) as ArcadeState | undefined;
 
@@ -101,16 +103,43 @@ const participating = {
   trigram: 'ABC',
 };
 
-/** The menu, then its Arcade button clicked: the scene's countdown starts. */
-async function openArcade(page: Page): Promise<void> {
+/** Clicks a button of the scene on screen (its debug position). */
+async function clickButton(page: Page, id: string): Promise<void> {
+  await expect
+    .poll(async () => ((await field(page, 'buttons')) as Pc | undefined)?.[id])
+    .toBeTruthy();
+  const [x, y] = ((await field(page, 'buttons')) as Record<string, [number, number]>)[id]!;
+  await page.mouse.click(x, y);
+}
+
+/** The arcade's menu shown over its cave (its buttons answering). */
+const waitMenu = (page: Page) =>
+  expect
+    .poll(async () => `${await field(page, 'scene')} ${await field(page, 'arcadeMenu')}`)
+    .toBe('Arcade true');
+
+/** The menu, then its Arcade button clicked: the arcade's menu shows over its cave. */
+async function openArcadeMenu(page: Page): Promise<void> {
   await page.goto('/');
   await waitScene(page, 'Menu');
-  await expect
-    .poll(async () => ((await field(page, 'buttons')) as Pc | undefined)?.arcade)
-    .toBeTruthy();
-  const [x, y] = ((await field(page, 'buttons')) as Record<string, [number, number]>).arcade!;
-  await page.mouse.click(x, y);
-  await waitScene(page, 'Arcade');
+  await clickButton(page, 'arcade');
+  await waitMenu(page);
+}
+
+/**
+ * The arcade's menu, then Play: the countdown starts on the cave shown. On the menu nothing
+ * counts: no countdown, no tick, no d-pad (its place kept on a touch screen).
+ */
+async function openArcade(page: Page): Promise<void> {
+  await openArcadeMenu(page);
+  const seed = await field(page, 'arcadeSeed');
+  expect(await field(page, 'arcadeCountdown')).toBeNull();
+  expect((await arcadeState(page))?.tick).toBe(0);
+  expect(await field(page, 'dpad')).toBeNull();
+  await clickButton(page, 'arcadePlay');
+  await expect.poll(() => field(page, 'arcadeMenu')).toBe(false);
+  // the run is the one shown
+  expect(await field(page, 'arcadeSeed')).toBe(seed);
 }
 
 const countdown = (page: Page, n: number) =>
@@ -125,11 +154,24 @@ const live = (page: Page, ticks = 1) =>
 test.use({ locale: 'en-US' });
 test.setTimeout(90_000);
 
-test('Arcade opens from the menu, its countdown counts 3, 2, 1, GO and nothing moves meanwhile', async ({
+test('Arcade opens on its menu, nothing counting; Play: its countdown counts 3, 2, 1, GO and nothing moves meanwhile', async ({
   page,
 }) => {
   await preload(page);
-  await openArcade(page);
+  await openArcadeMenu(page);
+  // the menu over its cave: an arrow moves the focus, not the player; nothing ticks, no countdown
+  const shown = (await arcadeState(page))!;
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(1000);
+  expect((await arcadeState(page))?.tick).toBe(0);
+  expect((await arcadeState(page))?.player).toEqual(shown.player);
+  expect(await field(page, 'arcadeCountdown')).toBeNull();
+  expect(await field(page, 'arcadeMenu')).toBe(true);
+  // Play: the countdown on the cave shown
+  const seed = await field(page, 'arcadeSeed');
+  await clickButton(page, 'arcadePlay');
+  await expect.poll(() => field(page, 'arcadeMenu')).toBe(false);
+  expect(await field(page, 'arcadeSeed')).toBe(seed);
   await countdown(page, 3);
   const start = await arcadeState(page);
   expect(start?.tick).toBe(0);
@@ -162,7 +204,7 @@ test('a direction held through "GO !" walks at GO, at most 10 steps a second', a
   expect(s.player.x - start.player.x).toBeLessThanOrEqual(s.tick / 4 + 1);
 });
 
-test('standing still, the fire ends the run; R starts a new run; Escape goes back to the menu', async ({
+test('standing still, the fire ends the run; R starts a new run; Escape gives it up: the menu over its cave, Play a new one', async ({
   page,
 }) => {
   await preload(page);
@@ -173,8 +215,123 @@ test('standing still, the fire ends the run; R starts a new run; Escape goes bac
   await expect.poll(() => field(page, 'arcadeOver')).toBeNull();
   await countdown(page, 3);
   expect((await arcadeState(page))?.tick).toBe(0);
+  const seed = await field(page, 'arcadeSeed');
+  // Escape in the countdown: a rock on the player, then the menu over the same cave
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(() => (field(page, 'arcadeOver') as Promise<Over | null>).then((o) => o?.cause))
+    .toBe('quit');
+  await waitMenu(page);
+  expect(await field(page, 'arcadeSeed')).toBe(seed);
+  expect(await field(page, 'arcadeCountdown')).toBeNull();
+  expect((await arcadeState(page))?.tick).toBe(0);
+  // Play: a new run on a new cave
+  await page.keyboard.press('Enter');
+  await expect.poll(() => field(page, 'arcadeMenu')).toBe(false);
+  await countdown(page, 3);
+  expect(await field(page, 'arcadeSeed')).not.toBe(seed);
+  // Escape, Escape: the run given up, then the main menu
+  await page.keyboard.press('Escape');
+  await waitMenu(page);
   await page.keyboard.press('Escape');
   await waitScene(page, 'Menu');
+});
+
+test('a run given up counts nowhere: no best, nothing sent, no statistics; a death on the start counts in no statistics', async ({
+  page,
+}) => {
+  await preload(page, participating);
+  const w = await mockWorker(page);
+  await openArcade(page);
+  // well into the run: given up
+  await live(page, 120);
+  const seed = await field(page, 'arcadeSeed');
+  await page.keyboard.press('Escape');
+  const quit = (await expect
+    .poll(() => field(page, 'arcadeOver'))
+    .toBeTruthy()
+    .then(() => field(page, 'arcadeOver'))) as Over;
+  expect(quit.cause).toBe('quit');
+  expect(quit.ms).toBeGreaterThanOrEqual(120 * 25);
+  await waitMenu(page);
+  expect(await field(page, 'arcadeSeed')).toBe(seed);
+  // the cave as it was: its run stopped
+  const stopped = (await arcadeState(page))!.tick;
+  await page.waitForTimeout(500);
+  expect((await arcadeState(page))!.tick).toBe(stopped);
+  // no best on the panel, nothing sent or queued
+  const texts = await page.evaluate(() =>
+    (window as unknown as { __pcTexts: () => { text: string }[] })
+      .__pcTexts()
+      .map((b) => b.text)
+      .join('|'),
+  );
+  expect(texts).not.toContain('Best: ');
+  expect(w.submitted).toHaveLength(0);
+  expect((await page.evaluate((k) => localStorage.getItem(k), PENDING_KEY)) ?? '[]').toBe('[]');
+  // Play: a new cave; standing still, the fire ends it on the start: its best kept and sent, the
+  // save written (with whatever was counted so far): no arcade statistics at all
+  await clickButton(page, 'arcadePlay');
+  await expect.poll(() => field(page, 'arcadeMenu')).toBe(false);
+  const second = await field(page, 'arcadeSeed');
+  expect(second).not.toBe(seed);
+  const over = await waitOver(page);
+  expect(over.cause).toBe('red');
+  await expect.poll(() => w.submitted.length).toBe(1);
+  expect(arcade.parseArcadeRun(w.submitted[0]!.run)!.seed).toBe(second);
+  const save = (await storedSave(page))!;
+  expect(save.arcade?.best).toBe(over.ms);
+  expect(save.stats).toBeTruthy();
+  for (const device of Object.values(save.play?.devices ?? {}))
+    expect(device.arcade).toBeUndefined();
+});
+
+test('the arcade menu: Ranking and back return to it, Menu and Escape go to the main menu', async ({
+  page,
+}) => {
+  await preload(page);
+  await openArcadeMenu(page);
+  await clickButton(page, 'arcadeRanking');
+  await waitScene(page, 'ArcadeRanking');
+  await page.keyboard.press('Escape');
+  await waitMenu(page);
+  await clickButton(page, 'back');
+  await waitScene(page, 'Menu');
+  await clickButton(page, 'arcade');
+  await waitMenu(page);
+  await page.keyboard.press('Escape');
+  await waitScene(page, 'Menu');
+  // the keys: Play is focused at once, one arrow down focuses Ranking; Enter opens it
+  await clickButton(page, 'arcade');
+  await waitMenu(page);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await waitScene(page, 'ArcadeRanking');
+});
+
+test('the arcade menu shows the best after a run, with its place', async ({ page }) => {
+  await preload(page, participating);
+  await mockWorker(page, { rows: [{ by: 'ABC', ticks: 400, at: AT }] });
+  await openArcade(page);
+  const over = await waitOver(page);
+  expect(over.best).toBe(true);
+  // the run sent and ranked, then Escape: the main menu; Arcade again: its menu
+  await expect.poll(async () => ((await field(page, 'arcadeOver')) as Over).sent).toBe('ranked');
+  await page.keyboard.press('Escape');
+  await waitScene(page, 'Menu');
+  await clickButton(page, 'arcade');
+  await waitMenu(page);
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        (window as unknown as { __pcTexts: () => { text: string }[] })
+          .__pcTexts()
+          .map((b) => b.text)
+          .join('|'),
+      ),
+    )
+    .toContain('Best: ');
+  await expect.poll(() => field(page, 'arcadeMenuRank')).toBe(1);
 });
 
 test('a new best beating an empty board is sent once, and the end screen shows its rank', async ({
@@ -208,6 +365,69 @@ test('a new best beating an empty board is sent once, and the end screen shows i
   expect(await page.evaluate((k) => localStorage.getItem(k), PENDING_KEY)).toBe('[]');
   await page.waitForTimeout(500);
   expect(w.submitted).toHaveLength(1);
+  // the end screen's third button (Play again, Ranking, Menu): the main menu
+  const buttons = (
+    (await page.evaluate(() =>
+      (
+        window as unknown as {
+          __pcTexts: () => { button: boolean; x: number; y: number; w: number; h: number }[];
+        }
+      ).__pcTexts(),
+    )) as { button: boolean; x: number; y: number; w: number; h: number }[]
+  )
+    .filter((b) => b.button)
+    .sort((a, b) => a.y - b.y);
+  const menu = buttons[2]!;
+  await page.mouse.click(menu.x + menu.w / 2, menu.y + menu.h / 2);
+  await waitScene(page, 'Menu');
+});
+
+test("a run ranked, then Menu: the main menu; Arcade again, its menu says the run's place", async ({
+  page,
+}) => {
+  await preload(page, participating);
+  // the board with the run once ranked (second)
+  await mockWorker(page, {
+    rows: [
+      { by: 'XYZ', ticks: 900, at: AT - 1 },
+      { by: 'ABC', ticks: 400, at: AT },
+    ],
+    submit: { ok: true, rank: 2, ticks: 400, at: AT },
+  });
+  await openArcade(page);
+  const over = await waitOver(page);
+  expect(over.sent).toBe('ranked');
+  expect(over.rank).toBe(2);
+  // the end screen's Menu button (its third): the main menu, then Arcade again
+  // its buttons answer the pointer from the frame after they were made: a moment first
+  await page.waitForTimeout(500);
+  const buttons = (
+    (await page.evaluate(() =>
+      (
+        window as unknown as {
+          __pcTexts: () => { button: boolean; x: number; y: number; w: number; h: number }[];
+        }
+      ).__pcTexts(),
+    )) as { button: boolean; x: number; y: number; w: number; h: number }[]
+  )
+    .filter((b) => b.button)
+    .sort((a, b) => a.y - b.y);
+  const menu = buttons[2]!;
+  await page.mouse.click(menu.x + menu.w / 2, menu.y + menu.h / 2);
+  await waitScene(page, 'Menu');
+  await clickButton(page, 'arcade');
+  await waitMenu(page);
+  await expect.poll(() => field(page, 'arcadeMenuRank')).toBe(2);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { __pcTexts: () => { text: string }[] })
+          .__pcTexts()
+          .map((b) => b.text)
+          .join('|'),
+      ),
+    )
+    .toContain('Top 100: rank 2');
 });
 
 test('offline, the run is queued, then sent at the next launch', async ({ page }) => {
@@ -263,8 +483,9 @@ test('the page hidden for 3 s: the run does not tick meanwhile', async ({ page }
 });
 
 test.describe('touch', () => {
-  test.use({ viewport: { width: 390, height: 740 }, hasTouch: true, deviceScaleFactor: 2 });
+  test.use({ hasTouch: true, deviceScaleFactor: 2 });
 
+  /** One finger (id 1) down, moved or lifted at (x, y), CSS px. */
   const touch = (
     cdp: CDPSession,
     type: 'touchStart' | 'touchMove' | 'touchEnd',
@@ -275,23 +496,185 @@ test.describe('touch', () => {
       type,
       touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }],
     });
+  const dpad = async (page: Page) => {
+    await expect.poll(() => field(page, 'dpad')).toBeTruthy();
+    return (await field(page, 'dpad')) as Record<
+      'up' | 'down' | 'left' | 'right',
+      [number, number]
+    >;
+  };
+  const playerX = async (page: Page) => (await arcadeState(page))!.player.x;
 
-  test('a drag to the right walks right', async ({ page }) => {
+  for (const [name, viewport] of [
+    ['portrait', { width: 390, height: 740 }],
+    ['landscape', { width: 740, height: 360 }],
+  ] as const)
+    test.describe(name, () => {
+      test.use({ viewport });
+
+      test('the d-pad is the control, hidden on the menu with its place kept: Right held walks right, let go it stops; a drag on the cave does nothing', async ({
+        page,
+      }) => {
+        await preload(page);
+        await openArcadeMenu(page);
+        // the menu: no d-pad, its place kept: the window of cells the same for the countdown
+        expect(await field(page, 'dpad')).toBeNull();
+        const menuState = (await arcadeState(page))!;
+        await clickButton(page, 'arcadePlay');
+        await expect.poll(() => field(page, 'arcadeMenu')).toBe(false);
+        await countdown(page, 3);
+        const pad = await dpad(page);
+        const counting = (await arcadeState(page))!.window;
+        for (const k of ['x', 'y', 'w', 'h'] as const)
+          expect(Math.abs(counting[k] - menuState.window[k])).toBeLessThan(0.5);
+        // as in a level: at the bottom, centred, in portrait; at the right side in landscape
+        if (name === 'portrait') {
+          expect(pad.down[1]).toBeGreaterThan(viewport.height * 0.8);
+          expect(Math.abs(pad.up[0] - viewport.width / 2)).toBeLessThan(2);
+        } else {
+          expect(pad.left[0]).toBeGreaterThan(viewport.width * 0.7);
+          expect(Math.abs(pad.left[1] - viewport.height / 2)).toBeLessThan(2);
+        }
+        await countdown(page, 0);
+        await live(page, 1);
+        const cdp = await page.context().newCDPSession(page);
+        // a drag on the cave, away from the d-pad: no joystick any more
+        const before = await playerX(page);
+        await touch(cdp, 'touchStart', 60, 200);
+        for (let i = 1; i <= 10; i++) await touch(cdp, 'touchMove', 60 + i * 10, 200);
+        await page.waitForTimeout(400);
+        await touch(cdp, 'touchEnd', 160, 200);
+        expect(await playerX(page)).toBe(before);
+        // Right held: it walks on, at most 10 steps a second
+        const t0 = (await arcadeState(page))!.tick;
+        await touch(cdp, 'touchStart', ...pad.right);
+        await expect
+          .poll(() => playerX(page), { timeout: 5000 })
+          .toBeGreaterThanOrEqual(before + 3);
+        await touch(cdp, 'touchEnd', ...pad.right);
+        const s = (await arcadeState(page))!;
+        expect(s.player.x - before).toBeLessThanOrEqual((s.tick - t0) / 4 + 1);
+        // let go: it stands
+        await page.waitForTimeout(150);
+        const after = await playerX(page);
+        await page.waitForTimeout(400);
+        expect(await playerX(page)).toBe(after);
+      });
+    });
+
+  /** The d-pad's touch area, CSS px: its buttons and half a button around them, on the screen. */
+  const padBox = (pad: Record<'up' | 'down' | 'left' | 'right', [number, number]>) => {
+    const size = pad.left[1] - pad.up[1];
+    const x = Math.max(0, pad.left[0] - size);
+    const y = Math.max(0, pad.up[1] - size);
+    return { x, y, r: pad.right[0] + size, b: pad.down[1] + size };
+  };
+  type Win = ArcadeState['window'];
+  /**
+   * The window once laid out again for a new screen: its size no longer `was`'s (the rows easing
+   * in at the start change it by less than a pixel a frame).
+   */
+  const newWindow = async (page: Page, was: Win | null): Promise<Win> => {
+    if (was)
+      await expect
+        .poll(async () => {
+          const win = (await arcadeState(page))!.window;
+          return Math.max(Math.abs(win.w - was.w), Math.abs(win.h - was.h));
+        })
+        .toBeGreaterThan(5);
+    return (await arcadeState(page))!.window;
+  };
+  const SIZES = [
+    { width: 740, height: 360 },
+    { width: 900, height: 520 },
+    { width: 320, height: 568 },
+  ];
+
+  test('every screen sees the same window of cells, clear of the d-pad; a resize keeps the run going', async ({
+    page,
+  }) => {
+    await preload(page);
+    await page.setViewportSize(SIZES[0]!);
+    await openArcade(page);
+    // the countdown: the run stands at its start; the window fits each screen beside or above
+    // the d-pad, and shows the same cells
+    await countdown(page, 2);
+    const atStart: Win[] = [];
+    const boxes: ReturnType<typeof padBox>[] = [];
+    for (const size of SIZES) {
+      await page.setViewportSize(size);
+      const win = await newWindow(page, atStart.at(-1) ?? null);
+      expect((await arcadeState(page))!.tick).toBe(0);
+      // laid out again with the window (null until drawn): the d-pad for this screen
+      const pad = await dpad(page);
+      const box = padBox(pad);
+      // under the heading, on the screen, centred in its free space, not under the d-pad
+      expect(win.y).toBeGreaterThanOrEqual(39);
+      expect(win.x).toBeGreaterThanOrEqual(-0.01);
+      expect(win.x + win.w).toBeLessThanOrEqual(size.width + 0.01);
+      expect(win.y + win.h).toBeLessThanOrEqual(size.height + 0.01);
+      if (size.width > size.height) expect(win.x + win.w).toBeLessThanOrEqual(box.x + 0.01);
+      else expect(win.y + win.h).toBeLessThanOrEqual(box.y + 0.01);
+      atStart.push(win);
+      boxes.push(box);
+    }
+    // the columns exactly; the rows still easing in at the start (by a tenth or so, the same on
+    // every screen at the same moment): settled, they are compared exactly at the end
+    for (const win of atStart.slice(1)) {
+      expect(win.cols).toBe(atStart[0]!.cols);
+      expect(Math.abs(win.rows - atStart[0]!.rows)).toBeLessThan(0.25);
+    }
+    // the run going: a resize lays the window out again, the run goes on
+    await countdown(page, 0);
+    await live(page, 20);
+    const before = (await arcadeState(page))!;
+    await page.setViewportSize(SIZES[0]!);
+    const win = await newWindow(page, before.window);
+    expect(win.x + win.w).toBeLessThanOrEqual(padBox(await dpad(page)).x + 0.01);
+    await live(page, before.tick + 20);
+    // the run over (it stood still): its last view, the rows settled, the same cells on every
+    // screen; no d-pad on the end screen, its place kept: the window clear of it as in the run
+    await waitOver(page);
+    await page.waitForTimeout(2000);
+    const atEnd: Win[] = [];
+    for (const [i, size] of SIZES.entries()) {
+      await page.setViewportSize(size);
+      const win = await newWindow(page, atEnd.at(-1) ?? null);
+      expect(await field(page, 'dpad')).toBeNull();
+      const box = boxes[i]!;
+      expect(win.y).toBeGreaterThanOrEqual(39);
+      if (size.width > size.height) expect(win.x + win.w).toBeLessThanOrEqual(box.x + 0.01);
+      else expect(win.y + win.h).toBeLessThanOrEqual(box.y + 0.01);
+      atEnd.push(win);
+    }
+    for (const win of atEnd.slice(1)) {
+      expect(win.cols).toBe(atEnd[0]!.cols);
+      expect(win.rows).toBeCloseTo(atEnd[0]!.rows, 3);
+    }
+    expect(atEnd[0]!.cols).toBeGreaterThan(atStart[0]!.cols);
+    // Escape on the end screen: the main menu
+    await page.keyboard.press('Escape');
+    await waitScene(page, 'Menu');
+  });
+
+  test('Right held through "GO !" walks at GO; a new run while it is held starts with nothing held', async ({
+    page,
+  }) => {
     await preload(page);
     await openArcade(page);
-    await countdown(page, 0);
-    await live(page, 1);
-    const start = (await arcadeState(page))!;
+    const pad = await dpad(page);
+    await countdown(page, 2);
+    const start = await playerX(page);
     const cdp = await page.context().newCDPSession(page);
-    await touch(cdp, 'touchStart', 120, 400);
-    for (let i = 1; i <= 8; i++) await touch(cdp, 'touchMove', 120 + i * 8, 400);
-    await expect
-      .poll(async () => (await arcadeState(page))!.player.x, { timeout: 5000 })
-      .toBeGreaterThan(start.player.x);
-    await touch(cdp, 'touchEnd', 184, 400);
-    const after = (await arcadeState(page))!.player;
-    // lifted: it stands
-    await page.waitForTimeout(400);
-    expect((await arcadeState(page))!.player).toEqual(after);
+    await touch(cdp, 'touchStart', ...pad.right);
+    await countdown(page, 0);
+    await expect.poll(() => playerX(page), { timeout: 5000 }).toBeGreaterThan(start);
+    // R: a new run, the finger still down on the d-pad: it does not walk in the new run
+    await page.keyboard.press('r');
+    await countdown(page, 3);
+    const again = await playerX(page);
+    await live(page, 16);
+    expect(await playerX(page)).toBe(again);
+    await touch(cdp, 'touchEnd', ...pad.right);
   });
 });

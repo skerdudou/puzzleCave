@@ -3,14 +3,17 @@ import { arcade, type Dir } from '@puzzlecave/core';
 import { app } from '../app';
 import { ArcadeClock, type CountStep } from '../arcadeClock';
 import { ArcadeInput } from '../arcadeInput';
+import { fitWindow } from '../arcadeView';
 import { setDebug } from '../debug';
 import { formatTime } from '../format';
-import { t, type MessageKey } from '../i18n';
+import { getLang, t, type MessageKey } from '../i18n';
+import { DpadControl } from '../input/dpadControl';
 import { onSceneKeyDown } from '../input/sceneKeys';
 import { syncMusic } from '../music';
 import { showNotice } from '../notice';
 import { PREVIEW } from '../preview';
-import { fetchArcadeBoard, type ArcadeBoardRow } from '../records/arcadeApi';
+import { fetchArcadeBoard, lastArcadeRanked, type ArcadeBoardRow } from '../records/arcadeApi';
+import { arcadeRows } from '../records/arcadeBoard';
 import { arcadeSubmission, sendArcadeRun, type ArcadeSendOutcome } from '../records/arcadeSend';
 import { ArcadeFire, FIRE_SLIDE } from '../render/arcadeFire';
 import { ArcadePages } from '../render/arcadePages';
@@ -21,8 +24,17 @@ import { type Rgba } from '../render/upscale';
 import { playSfx, type Sfx } from '../sfx';
 import { statsArcadeRun } from '../stats';
 import { arcadeRunEnd } from '../stats/play';
-import { isTouchDevice } from '../touch';
-import { COLORS, copyToClipboard, makeButton, px, sameWidth, textStyle } from '../ui';
+import { isLandscape, isTouchDevice } from '../touch';
+import {
+  COLORS,
+  KeyFocus,
+  copyToClipboard,
+  dpr,
+  makeButton,
+  px,
+  sameWidth,
+  textStyle,
+} from '../ui';
 
 const { ArcadeRun, ROWS, TICK_MS, MOVE_TICKS, BANDS, bandAt, reachAt } = arcade;
 type Run = InstanceType<typeof ArcadeRun>;
@@ -31,6 +43,10 @@ const TILE = 16;
 const MOVE_MS = MOVE_TICKS * TICK_MS;
 /** A rock's fall from the top of the screen, its last ms before the impact. */
 const FALL_MS = 260;
+/** A run given up (Escape): its rock's shadow grows this long over the player, then it lands. */
+const QUIT_WARN_MS = 450;
+/** The crushed player shown this long before the menu comes over the cave. */
+const QUIT_SHOW_MS = 600;
 const ROCK_TEX = 'ARCADE_ROCK';
 /** The art of what stands on a cell. */
 const THING_TEX: Record<arcade.Thing, string> = { block: 'BLOCK', key: 'KEY', door: 'DOOR' };
@@ -45,6 +61,8 @@ const PREVIEW_MAX = 5;
 const PREVIEW_FULL_AT = 170;
 const preview = (redX: number): number =>
   PREVIEW_MAX * Math.min(1, Math.max(0, redX / PREVIEW_FULL_AT));
+/** Around the window of cells: opaque, the deep rock's colour (arcadePages' rockFill). */
+const DEEP_ROCK = 0x16141d;
 /** The words of each cause of death, on the run's end screen. */
 const CAUSE: Record<arcade.DeathCause, MessageKey> = {
   red: 'arcadeCaught',
@@ -99,12 +117,21 @@ const easeOut = (p: number): number => 1 - (1 - p) ** 3;
  * this scene only draws it (the fire: ArcadeFire, the terrain: ArcadePages) and feeds it the
  * moves, a tick at a time, after a countdown (ArcadeClock). A run over is the player's best
  * kept in the save, and sent to the arcade's ranking when it may enter it.
+ *
+ * The scene opens on its menu: the next run's cave already drawn, the player at the start, no
+ * fire and nothing ticking, under a panel like the end screen's (the title, the player's best and
+ * place, Play, Ranking and Menu). Play starts the countdown on that same cave. Escape during a
+ * run gives it up (a rock falls on the player; it counts nowhere), and the menu shows over the
+ * cave as it is; Play then starts a new run on a new cave. The run's end screen leaves for the
+ * main menu.
  */
 export class ArcadeScene extends Phaser.Scene {
   private run!: Run;
   private clock = new ArcadeClock(TICK_MS);
-  /** the direction pressed and not yet walked; the ones held (keyboard, finger) */
+  /** the direction pressed and not yet walked; the ones held (keyboard, d-pad) */
   private dirs = new ArcadeInput();
+  /** the levels' d-pad, the only touch control (touch screens only; none on the run's end) */
+  private dpad: DpadControl | null = null;
   /** the art smoothed (Options), as on the board */
   private smooth = true;
   /**
@@ -116,6 +143,11 @@ export class ArcadeScene extends Phaser.Scene {
   /** the rows in view (the zoom), easing towards the band's as the cave opens wider */
   private visRows = 9;
   private worldY = 0;
+  /**
+   * The window of cells on the screen, device px: the same `cols` × `rows` cells for every
+   * screen, only their size changes (zoomTo).
+   */
+  private win = { cols: 1, rows: 1, x: 0, y: 0, w: 1, h: 1 };
   private top = 0;
   private viewCols = 0;
   private camX = 0;
@@ -131,6 +163,8 @@ export class ArcadeScene extends Phaser.Scene {
   private player!: Phaser.GameObjects.Image;
   /** past the furthest column the player may reach: darkened */
   private beyond!: Phaser.GameObjects.Graphics;
+  /** everything around the window of cells: opaque, over the cave and under the heading */
+  private outside!: Phaser.GameObjects.Graphics;
   private timeText!: Phaser.GameObjects.Text;
   private keysText!: Phaser.GameObjects.Text;
   private bestText!: Phaser.GameObjects.Text;
@@ -141,6 +175,21 @@ export class ArcadeScene extends Phaser.Scene {
   /** the scene's first run (it may take its seed from the address) */
   private firstRun = true;
   private over: Phaser.GameObjects.Container | null = null;
+  /** the menu's panel over the cave to be played (null: a run, its countdown or its end) */
+  private menu: Phaser.GameObjects.Container | null = null;
+  /** the menu's buttons, for the keys and (their place on the screen) the e2e tests */
+  private menuItems: { id: string; button: Phaser.GameObjects.Text; press: () => void }[] = [];
+  private menuFocus: KeyFocus | null = null;
+  /** the end screen's keyboard focus (its buttons) */
+  private overFocus: KeyFocus | null = null;
+  /** the menu's buttons' centres last published (CSS px), to publish them again only on a change */
+  private menuShown = '';
+  /** the menu drawn once since its buttons were made: they answer the pointer */
+  private menuReady = false;
+  /** the cave shown not played yet (the menu's on entering): Play starts its countdown */
+  private fresh = true;
+  /** the run given up (Escape), its rock falling on the player: nothing ticks, no key */
+  private quitting = false;
   /**
    * The arcade board, fetched when the scene opens and after a run ranked (null: not known,
    * offline): a run that cannot enter it is not sent.
@@ -157,18 +206,37 @@ export class ArcadeScene extends Phaser.Scene {
     this.firstRun = true;
     this.board = null;
     this.makeRockTexture();
+    // the same music for the menu and the runs: never started again between them
     syncMusic(this, app.data.settings.sound, 'music-arcade');
-    this.fetchBoard();
-    this.start();
+    this.start(true);
     onSceneKeyDown(this, (e) => {
-      if (e.key === 'Escape') return void this.scene.start('Menu');
+      // the run given up, its rock falling: no key until the menu shows
+      if (this.quitting) return;
+      // Escape: from the menu or the run's end, back to the main menu; from a run (or its
+      // countdown), the run given up (a rock on the player), then the menu over its cave
+      if (e.key === 'Escape') {
+        // held down: one step only (not on to the main menu once the menu shows)
+        if (e.repeat) return;
+        if (this.menu) return void this.scene.start('Menu');
+        if (this.over) return void this.scene.start('Menu');
+        return void this.abandon();
+      }
       // C: the run so far as text (its seed and its moves), to send for a bug
       if (this.debug && e.key.toLowerCase() === 'c' && !e.repeat && !e.ctrlKey && !e.metaKey) {
         void this.copyRun();
         return;
       }
+      // the menu: arrows or Tab, then Enter; Enter alone plays
+      if (this.menu) {
+        if (this.menuFocus?.key(e)) return;
+        if (e.key === 'Enter' && !e.repeat) this.play();
+        return;
+      }
+      // the run's end: arrows or Tab among its buttons, Enter the one focused; R plays again
       if (this.over) {
-        if (!e.repeat && (e.key === 'Enter' || e.key.toLowerCase() === 'r')) this.start();
+        if (e.repeat) return;
+        if (this.overFocus?.key(e)) return;
+        if (e.key === 'Enter' || e.key.toLowerCase() === 'r') this.start();
         return;
       }
       const dir = CODE_DIRS[e.code];
@@ -180,13 +248,17 @@ export class ArcadeScene extends Phaser.Scene {
       } else if (e.key.toLowerCase() === 'r' && !e.repeat) this.start();
     });
     const up = (e: KeyboardEvent) => this.dirs.up(e.code);
-    const blur = () => this.dirs.releaseAll();
+    const blur = () => {
+      this.dpad?.end();
+      this.dirs.releaseAll();
+    };
     window.addEventListener('keyup', up);
     window.addEventListener('blur', blur);
     // nothing counts while the game is hidden (another app, the screen locked…): no tick, the
     // countdown waits too; the keys held are let go (their release goes unseen)
     const hidden = () => {
       this.clock.hide();
+      this.dpad?.end();
       this.dirs.releaseAll();
     };
     const visible = () => this.clock.show();
@@ -200,51 +272,42 @@ export class ArcadeScene extends Phaser.Scene {
       this.clock.show();
       this.pages?.destroy();
       this.pages = null;
-      setDebug({ arcadeCountdown: null });
+      this.dpad?.destroy();
+      this.dpad = null;
+      this.menu = null;
+      this.menuFocus = null;
+      this.menuItems = [];
+      setDebug({ arcadeCountdown: null, dpad: null, arcadeMenu: null });
     });
-    // touch: a joystick where the finger lands; held past a few px, it walks that way
-    let origin: { x: number; y: number; id: number } | null = null;
-    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      // the run's end has its buttons; before "GO !" the finger only holds a direction
-      if (this.over) return;
-      origin = { x: p.x, y: p.y, id: p.id };
-    });
-    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      if (!origin || origin.id !== p.id || !p.isDown) return;
-      const dx = p.x - origin.x;
-      const dy = p.y - origin.y;
-      if (Math.hypot(dx, dy) < px(14)) {
-        this.dirs.up('finger');
-        return;
-      }
-      const dir: Dir =
-        Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
-      if (this.dirs.holds('finger') !== dir) this.press('finger', dir);
-    });
-    const release = (p: Phaser.Input.Pointer) => {
-      if (origin?.id === p.id) origin = null;
-      this.dirs.up('finger');
+    // the d-pad laid out again for the new screen (at the side once in landscape), then the
+    // window of cells in the space it leaves
+    const onResize = () => {
+      this.makePad();
+      this.layout();
+      // the menu's buttons moved with it (for the e2e tests)
+      this.publishMenu();
     };
-    this.input.on('pointerup', release);
-    this.input.on('pointerupoutside', release);
-    const onResize = () => this.layout();
     this.scale.on('resize', onResize);
     this.events.once('shutdown', () => this.scale.off('resize', onResize));
   }
 
-  /** The arcade board in the background (only for a player taking part: it decides the sending). */
-  private fetchBoard(): void {
-    if (!app.data.ranking?.id) return;
-    void fetchArcadeBoard().then((rows) => {
-      if (rows) this.board = rows;
-    });
+  /**
+   * The arcade board in the background, kept for a player taking part (it decides the sending);
+   * `always`: fetched even for one who does not (the menu's place). Gives the rows (null: offline).
+   */
+  private async fetchBoard(always = false): Promise<ArcadeBoardRow[] | null> {
+    if (!app.data.ranking?.id && !always) return null;
+    const rows = await fetchArcadeBoard();
+    if (rows && app.data.ranking?.id) this.board = rows;
+    return rows;
   }
 
   /**
-   * A new run, a new seed, its countdown; the first one may come from the page's address
-   * (`?seed=123`, debugging only: a run sent for a bug, played again on the same cave).
+   * A new run, a new seed, its countdown (`menu`: the menu over its cave instead, the countdown
+   * waiting for Play); the first one may come from the page's address (`?seed=123`, debugging
+   * only: a run sent for a bug, played again on the same cave).
    */
-  private start(): void {
+  private start(menu = false): void {
     const asked =
       this.firstRun && this.debug ? Number(new URLSearchParams(location.search).get('seed')) : NaN;
     this.firstRun = false;
@@ -257,8 +320,20 @@ export class ArcadeScene extends Phaser.Scene {
     this.dirs.reset();
     this.over?.destroy();
     this.over = null;
-    this.visRows = bandAt(0).rows + 2;
+    this.menu?.destroy();
+    this.menu = null;
+    this.menuFocus = null;
+    this.menuItems = [];
+    this.fresh = menu;
+    this.quitting = false;
+    // the view eases out from the first band at a run's start; the menu opens on it already
+    // settled (the countdown then keeps it: nothing moves at Play)
+    this.camX = this.run.redX - BEHIND;
+    this.visRows = menu ? this.rowsInView() : bandAt(0).rows + 2;
     this.pages?.destroy();
+    // the d-pad goes with the rest (its finger let go), and comes back for the new run
+    this.dpad?.destroy();
+    this.dpad = null;
     this.children.removeAll(true);
     this.sunk?.stopFx();
     this.blocks.clear();
@@ -290,6 +365,8 @@ export class ArcadeScene extends Phaser.Scene {
       this.beyond,
       ...this.fire.objects,
     ]);
+    // over the cave and all it draws (the flames behind the window, the rocks falling into it…)
+    this.outside = this.add.graphics().setDepth(4);
     const band = this.add.rectangle(0, 0, 1, 1, COLORS.bg).setOrigin(0).setName('band');
     this.timeText = this.add.text(px(12), px(10), '', textStyle(16, COLORS.accent));
     this.keysText = this.add.text(0, px(12), '', textStyle(12, COLORS.text)).setDepth(6);
@@ -322,11 +399,17 @@ export class ArcadeScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0)
       .setDepth(8);
+    setDebug({ scene: 'Arcade', arcadeSeed: seed, arcadeOver: null, arcadeMenu: false });
+    // the menu: no fire, no countdown, no d-pad (its place kept) until Play
+    if (menu) {
+      this.fire.hide();
+      this.makeMenu();
+    }
+    this.makePad();
     this.layout();
     this.face('right');
-    this.showCount(3);
+    this.showCount(menu ? null : 3);
     this.draw();
-    setDebug({ scene: 'Arcade', arcadeSeed: seed, arcadeOver: null });
     // the run at hand, to try a later phase from the console
     if (this.debug) (window as unknown as { arcadeRun?: Run }).arcadeRun = this.run;
   }
@@ -340,35 +423,307 @@ export class ArcadeScene extends Phaser.Scene {
     band?.setSize(w, this.top);
     this.bestText.setPosition(w - px(12), px(12));
     this.seedText?.setPosition(px(8), h - px(6));
-    const cy = this.top + (h - this.top) / 2;
-    this.countText.setPosition(w / 2, cy);
-    this.hintText.setPosition(w / 2, cy + px(48)).setWordWrapWidth(w - px(32));
-    this.over?.setPosition(w / 2, cy);
     this.zoomTo(this.visRows);
   }
 
   /**
-   * The zoom for `rows` rows in view (the open band and its two walls), and the fire's BEHIND
-   * columns plus the reach ahead of it (growing with the cave), whichever is tighter (a wider
-   * screen shows more, darkened, past the reach). Any zoom, not a whole number of device pixels a
-   * cell: the view eases out smoothly (the art is smoothed anyway). The strip's middle row in the
-   * middle of the space under the heading.
+   * The countdown and its hint, in the middle of the window of cells (the hint just under the
+   * countdown, kept inside the window, so never in the d-pad's box); the panel (the run's end box
+   * or the menu's), in the middle of the free space, scaled down to fit it under the heading.
+   */
+  private placeCentred(): void {
+    const win = this.win;
+    const cx = win.x + win.w / 2;
+    const cy = win.y + win.h / 2;
+    this.countText.setPosition(cx, cy);
+    this.hintText.setWordWrapWidth(Math.max(px(40), win.w - px(32)));
+    const hintY = Math.min(cy + px(48), win.y + win.h - this.hintText.height - px(4));
+    this.hintText.setPosition(cx, Math.max(cy + this.countText.height / 2, hintY));
+    const box = this.over ?? this.menu;
+    if (box) {
+      const free = this.freeSpace();
+      const bg = box.list[0] as Phaser.GameObjects.Rectangle;
+      // a box taller than the free space (a short landscape screen) is scaled down to fit it
+      const scale = Math.min(1, free.h / Math.max(1, bg.height));
+      box.setScale(scale);
+      box.setPosition(free.x + free.w / 2, free.y + free.h / 2);
+    }
+  }
+
+  /** The panel's width: the end screen's and the menu's. */
+  private panelWidth(): number {
+    return Math.min(this.scale.width - px(24), px(300));
+  }
+
+  /** A line of a panel, centred, wrapped to its width. */
+  private panelLine(width: number, text: string, size: number, color: string) {
+    return this.add
+      .text(0, 0, text, { ...textStyle(size, color), align: 'center' })
+      .setOrigin(0.5, 0)
+      .setWordWrapWidth(width - px(16));
+  }
+
+  /**
+   * A panel over the cave (the run's end box, the menu): its lines and buttons top to bottom, each
+   * with the gap under it, on a dark box `width` wide. Gives the container (placed by
+   * placeCentred) and `stack`, to call again once a line has changed (it may take two lines).
+   */
+  private makePanel(
+    width: number,
+    parts: [Phaser.GameObjects.Text, number][],
+  ): { box: Phaser.GameObjects.Container; stack: () => void } {
+    const bg = this.add.rectangle(0, 0, width, 1, 0x000000, 0.75).setOrigin(0.5, 0);
+    const box = this.add.container(0, 0, [bg, ...parts.map(([o]) => o)]).setDepth(10);
+    // stacked, the box's middle at its container's place (the middle of the space under the
+    // heading)
+    const stack = () => {
+      let y = px(16);
+      for (const [o, gap] of parts) {
+        o.y = y;
+        y += o.height + gap;
+      }
+      y += px(10);
+      bg.setSize(width, y).setY(0);
+      for (const o of [bg, ...parts.map(([o]) => o)]) o.y -= y / 2;
+    };
+    stack();
+    return { box, stack };
+  }
+
+  /**
+   * The menu's panel, over the cave to be played: the title, the player's best (and the place it
+   * took in the top 100, once the board says so), then Play, Ranking and Back.
+   */
+  private makeMenu(): void {
+    const width = this.panelWidth();
+    const parts: [Phaser.GameObjects.Text, number][] = [];
+    const best = app.data.arcade?.best ?? 0;
+    // the title, the best: only the lines filled (the place added once the board gives it)
+    parts.push([this.panelLine(width, t('arcade'), 24, COLORS.accent), px(best ? 8 : 10)]);
+    if (best)
+      parts.push([
+        this.panelLine(width, t('arcadeBest', { time: formatTime(best) }), 12, COLORS.text),
+        px(10),
+      ]);
+    const column = [
+      { id: 'arcadePlay', label: t('play'), size: 14, press: () => this.play() },
+      { id: 'arcadeRanking', label: t('arcadeRanking'), size: 12, press: () => this.openRanking() },
+      { id: 'back', label: t('menu'), size: 12, press: () => this.scene.start('Menu') },
+    ];
+    const items = column.map((c) => ({
+      id: c.id,
+      button: makeButton(this, 0, 0, c.label, c.press, c.size).setOrigin(0.5, 0),
+      press: c.press,
+    }));
+    sameWidth(items.map((i) => i.button));
+    for (const i of items) parts.push([i.button, px(6)]);
+    const { box, stack } = this.makePanel(width, parts);
+    this.menu = box;
+    this.menuItems = items;
+    // the arcade is played at the keyboard: Jouer focused at once, Enter starts the next run
+    this.menuFocus = new KeyFocus(items, 'arcadePlay');
+    this.menuShown = '';
+    this.menuReady = false;
+    setDebug({ arcadeMenuRank: null, buttons: null });
+    // the buttons answer the pointer from the next pre-update on: the e2e tests are told the menu
+    // is there once it is drawn after that
+    this.events.once(Phaser.Scenes.Events.PRE_UPDATE, () =>
+      this.events.once(Phaser.Scenes.Events.RENDER, () => {
+        if (this.menu !== box) return;
+        this.menuReady = true;
+        setDebug({ arcadeMenu: true });
+        this.publishMenu();
+      }),
+    );
+    // the place under the best, once the board gives it, the panel stacked and placed again;
+    // nothing for a menu gone (Play, the scene left)
+    if (!best && !app.data.ranking?.id) return;
+    // the board (the place; for a player taking part, the board the sending needs too)
+    void this.fetchBoard(true).then((rows) => {
+      if (!rows || !best || this.menu !== box || !box.active) return;
+      const mine = arcadeRows(rows, getLang(), lastArcadeRanked()).find((r) => r.mine);
+      if (!mine) return;
+      const place = this.panelLine(width, t('arcadeRank', { n: mine.rank }), 11, COLORS.dim);
+      parts[1]![1] = px(4);
+      parts.splice(2, 0, [place, px(10)]);
+      box.add(place);
+      stack();
+      this.placeCentred();
+      this.publishMenu();
+      setDebug({ arcadeMenuRank: mine.rank });
+    });
+  }
+
+  /** The menu's buttons' centres on the screen (CSS px), for the e2e tests, once it is drawn. */
+  private publishMenu(): void {
+    if (!this.menu || !this.menuReady) return;
+    const buttons = Object.fromEntries(
+      this.menuItems.map(({ id, button: b }) => {
+        const c = b.getBounds();
+        return [id, [c.centerX / dpr(), c.centerY / dpr()]];
+      }),
+    );
+    const shown = JSON.stringify(buttons);
+    if (shown === this.menuShown) return;
+    this.menuShown = shown;
+    setDebug({ buttons });
+  }
+
+  /**
+   * Play, from the menu: on a cave not played yet, its panel goes and the countdown starts on it
+   * (the d-pad shows in the place kept for it: the window of cells does not move); over a run
+   * given up, a new run on a new cave.
+   */
+  private play(): void {
+    if (!this.menu) return;
+    if (!this.fresh) return void this.start();
+    this.fresh = false;
+    this.menu.destroy();
+    this.menu = null;
+    this.menuFocus = null;
+    this.menuItems = [];
+    this.clock.restart();
+    this.dirs.reset();
+    setDebug({ arcadeMenu: false, buttons: null });
+    this.showCount(3);
+    this.makePad();
+    this.layout();
+  }
+
+  /** The menu over the cave as it is (a run given up): Play starts a new one. */
+  private menuOver(): void {
+    this.quitting = false;
+    this.dpad?.destroy();
+    this.dpad = null;
+    setDebug({ dpad: null });
+    this.makeMenu();
+    this.layout();
+  }
+
+  /**
+   * Escape during a run or its countdown: the run given up. A rock falls on the player (its
+   * shadow growing, then the rock, as the run's rocks), the run stops there, then the menu shows
+   * over the cave as it is. It counts nowhere: no death, no statistics, no best, nothing sent.
+   */
+  private abandon(): void {
+    const r = this.run;
+    // already over (its end screen on its way): nothing to give up
+    if (r.status !== 'playing' || this.over || this.menu || this.quitting) return;
+    this.quitting = true;
+    this.dpad?.destroy();
+    this.dpad = null;
+    setDebug({ dpad: null });
+    this.dirs.reset();
+    this.tweens.killTweensOf(this.countText);
+    this.showCount(null);
+    this.layout();
+    setDebug({
+      arcadeOver: { cause: 'quit', ms: r.elapsedMs, best: false, sent: 'none', rank: null },
+    });
+    const { x, y } = r.player;
+    this.tweens.killTweensOf(this.player);
+    this.player.setPosition(x * TILE, y * TILE);
+    // the shadow over the player, growing darker, as a rock's warning; the rock in its last FALL_MS
+    const shadow = this.add.graphics();
+    const rock = this.sprite(x * TILE, -TILE, ROCK_TEX).setVisible(false);
+    this.world.add([shadow, rock]);
+    const alive = () => this.run === r && this.quitting && shadow.active;
+    this.tweens.addCounter({
+      from: 0,
+      to: 1,
+      duration: QUIT_WARN_MS,
+      onUpdate: (tw) => {
+        if (!alive()) return;
+        const t = tw.getValue() ?? 0;
+        shadow
+          .clear()
+          .fillStyle(0x000000, 0.2 + 0.5 * t)
+          .fillEllipse(x * TILE + 8, y * TILE + 11, 7 + 9 * t, 4 + 5 * t);
+        if (t >= 1 - FALL_MS / QUIT_WARN_MS && !rock.visible) {
+          rock.setVisible(true);
+          this.tweens.add({ targets: rock, y: y * TILE, duration: FALL_MS });
+        }
+      },
+    });
+    // the impact: the player crushed under the rock, then the menu over the cave
+    this.time.delayedCall(QUIT_WARN_MS, () => {
+      if (!alive()) return;
+      shadow.destroy();
+      this.tweens.killTweensOf(rock);
+      rock.setVisible(true).setY(y * TILE);
+      this.cameras.main.shake(120, 0.004);
+      playSfx('fail', app.data.settings.sfx);
+      this.player.setAlpha(0.45);
+      this.time.delayedCall(QUIT_SHOW_MS, () => {
+        if (this.run === r && this.quitting) this.menuOver();
+      });
+    });
+  }
+
+  /**
+   * The window of cells and its zoom: `rows` rows (the open band and its two walls) by the fire's
+   * BEHIND columns, the reach ahead of it and the preview past it (growing with the cave), as
+   * large as fits the free space (fitWindow), centred in it; everything around it opaque. The
+   * cells depend on the run only, never on the screen: no player sees further than another. Any
+   * zoom, not a whole number of device pixels a cell: the view eases out smoothly (the art is
+   * smoothed anyway). The strip's middle row in the middle of the window.
    */
   private zoomTo(rows: number): void {
+    const cols = BEHIND + reachAt(this.run.redX) + preview(this.run.redX);
+    const win = fitWindow(this.freeSpace(), cols, rows);
+    this.scale16 = Math.max(1 / TILE, win.scale / TILE);
+    this.win = { cols, rows, x: win.x, y: win.y, w: win.w, h: win.h };
+    this.viewCols = Math.ceil(cols) + 1;
+    this.world.setScale(this.scale16);
+    this.worldY = win.y + win.h / 2 - (ROWS * TILE * this.scale16) / 2;
+    this.paintOutside();
+    this.placeCentred();
+  }
+
+  /**
+   * The space for the window of cells, device px: the screen under the heading, less the d-pad's
+   * touch area on a touch screen (the space at its left in landscape, above it in portrait).
+   */
+  private freeSpace(): { x: number; y: number; w: number; h: number } {
     const w = this.scale.width;
     const h = this.scale.height;
-    const wide = BEHIND + reachAt(this.run.redX) + preview(this.run.redX);
-    const zoom = Math.min((h - this.top) / (rows * TILE), w / (wide * TILE));
-    this.scale16 = Math.max(1 / TILE, zoom);
-    this.viewCols = Math.ceil(w / (TILE * this.scale16)) + 1;
-    this.world.setScale(this.scale16);
-    this.worldY = this.top + (h - this.top) / 2 - (ROWS * TILE * this.scale16) / 2;
+    let right = w;
+    let bottom = h;
+    // on a touch screen, the d-pad's place kept even where it is not shown (the menu, a run
+    // given up, the end screen): the window of cells never moves when it shows or goes
+    const kept = isTouchDevice() ? DpadControl.boxFor(w, h, isLandscape(w, h)) : null;
+    const box = this.dpad?.box ?? kept;
+    if (box) {
+      if (isLandscape(w, h)) right = box.x * dpr();
+      else bottom = box.y * dpr();
+    }
+    return { x: 0, y: this.top, w: Math.max(1, right), h: Math.max(1, bottom - this.top) };
+  }
+
+  /**
+   * Everything around the window opaque, the deep rock's colour (the heading and the d-pad drawn
+   * over it). Its inner edges rounded into the window: never a sliver of a cell outside it.
+   */
+  private paintOutside(): void {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const l = Math.ceil(this.win.x);
+    const t = Math.ceil(this.win.y);
+    const r = Math.floor(this.win.x + this.win.w);
+    const b = Math.floor(this.win.y + this.win.h);
+    this.outside
+      .clear()
+      .fillStyle(DEEP_ROCK, 1)
+      .fillRect(0, 0, w, t)
+      .fillRect(0, b, w, h - b)
+      .fillRect(0, t, l, b - t)
+      .fillRect(r, t, w - r, b - t);
   }
 
   /** The rows to show: the widest band in view, its walls included. */
   private rowsInView(): number {
-    // up to the reach's edge, not the screen's: the screen's width follows the zoom, and the
-    // zoom following it back made the view breathe a pixel up and down
+    // up to the reach's edge, not to the preview's end: the preview is only a glimpse, and its
+    // bands must not change the zoom before the run gets there
     const edge = this.run.redX + reachAt(this.run.redX);
     let rows = 0;
     for (let x = Math.floor(this.camX); x <= edge; x += 4) rows = Math.max(rows, bandAt(x).rows);
@@ -396,7 +751,38 @@ export class ArcadeScene extends Phaser.Scene {
       .setScale(this.smooth ? 1 / SMOOTH_FACTOR : 1);
   }
 
-  /** Direction `dir` pressed by `id` (a key's code, or the finger). */
+  /**
+   * On a touch screen, the levels' d-pad (at the bottom, at the right side in landscape), made
+   * again for the screen; a button held is a direction held, like a key: it walks on at the
+   * run's pace, and one held through the countdown walks at "GO !". None on the menu (its place
+   * kept: freeSpace), the run given up or its end screen (their buttons), none without a touch
+   * screen.
+   */
+  private makePad(): void {
+    this.dpad?.destroy();
+    this.dpad = null;
+    if (!isTouchDevice() || this.over || this.menu || this.quitting) {
+      setDebug({ dpad: null });
+      return;
+    }
+    const dpad = new DpadControl(this, {
+      side: isLandscape(this.scale.width, this.scale.height),
+      onDir: (dir) => (dir ? this.press('dpad', dir) : this.dirs.up('dpad')),
+    });
+    // over the cave and its heading, under the run's end screen
+    for (const o of dpad.objects) o.setDepth(7);
+    this.dpad = dpad;
+    // for the e2e tests: the buttons' centres, CSS px, once drawn (Phaser hit-tests a new
+    // interactive object only from its next pre-update on)
+    setDebug({ dpad: null });
+    this.events.once(Phaser.Scenes.Events.PRE_UPDATE, () =>
+      this.events.once(Phaser.Scenes.Events.RENDER, () => {
+        if (this.dpad === dpad) setDebug({ dpad: dpad.centres() });
+      }),
+    );
+  }
+
+  /** Direction `dir` pressed by `id` (a key's code, or the d-pad). */
   private press(id: string, dir: Dir): void {
     this.dirs.down(id, dir, this.clock.live);
     this.tryMove();
@@ -417,10 +803,12 @@ export class ArcadeScene extends Phaser.Scene {
   }
 
   override update(_time: number, delta: number): void {
-    const shown = this.clock.frame(delta, this.run.status === 'playing');
+    // the menu, a run given up: nothing counts (no countdown, no tick)
+    const still = !!this.menu || this.quitting;
+    const shown = still ? null : this.clock.frame(delta, this.run.status === 'playing');
     if (shown !== null) this.showCount(shown);
     else if (this.clock.step === null && this.countText.visible) this.showCount(null);
-    while (this.run.status === 'playing' && this.clock.takeTick()) {
+    while (!still && this.run.status === 'playing' && this.clock.takeTick()) {
       this.tryMove();
       this.handle(this.run.advance());
     }
@@ -531,7 +919,7 @@ export class ArcadeScene extends Phaser.Scene {
           // the run's end, unless another run started meanwhile (R pressed while drowning)
           const run = this.run;
           this.time.delayedCall(e.cause === 'water' ? MOVE_MS : 0, () => {
-            if (this.run === run) this.gameOver();
+            if (this.run === run && !this.quitting && !this.menu) this.gameOver();
           });
           break;
         }
@@ -578,7 +966,7 @@ export class ArcadeScene extends Phaser.Scene {
     const redNow = r.redX + ahead;
     this.camX = redNow - BEHIND;
     // not rounded: with any zoom, a rounded offset moves against the cells by a pixel
-    this.world.setPosition(-this.camX * cell, this.worldY);
+    this.world.setPosition(this.win.x - this.camX * cell, this.worldY);
     this.pages?.draw(this.camX, this.viewCols);
     this.syncBlocks();
     // the player's sprite where the run has the player, once its slide is over
@@ -599,7 +987,7 @@ export class ArcadeScene extends Phaser.Scene {
         this.falling.add(this.sprite(rock.x * TILE, rock.y * TILE - drop, ROCK_TEX));
       }
     }
-    // past the reach: darkened, its edge marked
+    // past the reach (the preview): darkened, its edge marked
     const edge = r.limitX * TILE;
     const end = (this.camX + this.viewCols + 1) * TILE;
     this.beyond.clear();
@@ -609,10 +997,10 @@ export class ArcadeScene extends Phaser.Scene {
         .fillRect(edge, 0, end - edge, ROWS * TILE)
         .fillStyle(0xffffff, 0.12)
         .fillRect(edge, 0, 1, ROWS * TILE);
-    // during the countdown the flames slide in from the screen's left edge, in place at "GO !"
-    // (drawn only: the run's fire has not moved)
+    // during the countdown the flames slide in from the window's left edge, in place at "GO !"
+    // (drawn only: the run's fire has not moved); none on the menu over a cave not played yet
     const slide = FIRE_SLIDE * (1 - easeOut(this.clock.progress));
-    this.fire.draw(redNow * TILE - slide, (this.camX - 1) * TILE);
+    if (!(this.menu && this.fresh)) this.fire.draw(redNow * TILE - slide, (this.camX - 1) * TILE);
     this.timeText.setText(formatTime(r.elapsedMs));
     // the keys carried, beside the time (none: nothing shown)
     this.keysText
@@ -627,6 +1015,15 @@ export class ArcadeScene extends Phaser.Scene {
         player: r.player,
         limitX: r.limitX,
         zoom: this.scale16,
+        // the window of cells, its box in CSS px
+        window: {
+          cols: this.win.cols,
+          rows: this.win.rows,
+          x: this.win.x / dpr(),
+          y: this.win.y / dpr(),
+          w: this.win.w / dpr(),
+          h: this.win.h / dpr(),
+        },
       },
     });
   }
@@ -666,6 +1063,10 @@ export class ArcadeScene extends Phaser.Scene {
    */
   private gameOver(): void {
     const r = this.run;
+    // the d-pad goes (its finger let go): the end screen has its buttons
+    this.dpad?.destroy();
+    this.dpad = null;
+    setDebug({ dpad: null });
     const ms = r.elapsedMs;
     const before = app.data.arcade?.best ?? 0;
     const best = ms > before;
@@ -680,14 +1081,11 @@ export class ArcadeScene extends Phaser.Scene {
       this.board,
     );
     this.player.setAlpha(0.45);
-    const width = Math.min(this.scale.width - px(24), px(300));
+    const width = this.panelWidth();
     // the box's lines and buttons top to bottom, each with the gap under it
     const parts: [Phaser.GameObjects.Text, number][] = [];
     const line = (text: string, size: number, color: string, gap: number) => {
-      const o = this.add
-        .text(0, 0, text, { ...textStyle(size, color), align: 'center' })
-        .setOrigin(0.5, 0)
-        .setWordWrapWidth(width - px(16));
+      const o = this.panelLine(width, text, size, color);
       parts.push([o, px(gap)]);
       return o;
     };
@@ -703,45 +1101,33 @@ export class ArcadeScene extends Phaser.Scene {
     const status = line('', 11, COLORS.text, 10);
     const again = () => this.start();
     const ranking = () => this.openRanking();
+    // the main menu (the arcade left)
     const menu = () => this.scene.start('Menu');
     const buttons = [
       makeButton(this, 0, 0, t('arcadeAgain'), again, 14),
       makeButton(this, 0, 0, t('arcadeRanking'), ranking, 12),
       makeButton(this, 0, 0, t('menu'), menu, 12),
     ];
+    const presses = [again, ranking, menu];
     // the run as text (seed and moves), to send for a bug: the button, or C (debugging only)
     if (this.debug) {
       const text = arcade.formatArcadeRun(r);
-      const copy = makeButton(
-        this,
-        0,
-        0,
-        'Copy (C)',
-        () => {
-          void copyToClipboard(text, copy);
-        },
-        10,
-      );
+      const copyIt = () => void copyToClipboard(text, copy);
+      const copy = makeButton(this, 0, 0, 'Copy (C)', copyIt, 10);
       buttons.push(copy);
+      presses.push(copyIt);
     }
     sameWidth(buttons.slice(0, 3));
     for (const b of buttons) parts.push([b.setOrigin(0.5, 0), px(6)]);
-    const bg = this.add.rectangle(0, 0, width, 1, 0x000000, 0.75).setOrigin(0.5, 0);
-    const box = this.add.container(0, 0, [bg, ...parts.map(([o]) => o)]).setDepth(10);
-    // stacked, the box's middle at its container's place (the middle of the space under the
-    // heading); again once the status line is filled in (it may take two lines)
-    const stack = () => {
-      let y = px(16);
-      for (const [o, gap] of parts) {
-        o.y = y;
-        y += o.height + gap;
-      }
-      y += px(10);
-      bg.setSize(width, y).setY(0);
-      for (const o of [bg, ...parts.map(([o]) => o)]) o.y -= y / 2;
-    };
-    stack();
+    // stacked again once the status line is filled in
+    const { box, stack } = this.makePanel(width, parts);
     this.over = box;
+    // the keyboard among its buttons, as on the menu: Play again focused at once
+    const ids = ['arcadeAgain', 'arcadeRanking', 'arcadeMenu', 'arcadeCopy'];
+    this.overFocus = new KeyFocus(
+      buttons.map((button, i) => ({ id: ids[i]!, button, press: presses[i]! })),
+      'arcadeAgain',
+    );
     this.layout();
     const report = (o: ArcadeSendOutcome) =>
       setDebug({
@@ -758,7 +1144,8 @@ export class ArcadeScene extends Phaser.Scene {
       return;
     }
     void sendArcadeRun(submission).then((o) => {
-      if (o.sent === 'ranked') this.fetchBoard();
+      // ranked: the board again (the next sending decides on it)
+      if (o.sent === 'ranked') void this.fetchBoard();
       // a new run started meanwhile, or the scene left: nothing more to show
       if (this.run !== r || this.over !== box || !status.active) return;
       status.setText(
@@ -769,6 +1156,7 @@ export class ArcadeScene extends Phaser.Scene {
             : '',
       );
       stack();
+      this.placeCentred();
       report(o);
     });
   }
