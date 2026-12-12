@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Terrain } from '@puzzlecave/core';
-import { FOAM, SUNK_TEXTURES, WATERLINE, shownTerrain, sunkBlock, sunkCells } from './sunk';
+import { FOAM, SUNK_TEXTURES, WATERLINE, sunkBlock, sunkCells } from './sunk';
 import type { Rgba } from './upscale';
 
 /** A 16×16 art: an opaque square from (x0, y0) to (x1, y1), inclusive, colour (10, 20, 30). */
@@ -34,11 +34,10 @@ test('a light rim on the water touching the barrel at the line, nowhere else', (
   expect(px(out, 0, WATERLINE)[3]).toBe(0);
 });
 
-test('a sunk barrel shows as water; other cells as they are', () => {
+test('the cells where a barrel sank: water at the start, floor now', () => {
   const start: Terrain[] = ['water', 'water', 'floor', 'wall'];
   const now: Terrain[] = ['floor', 'water', 'floor', 'wall'];
   expect(sunkCells(start, now)).toEqual([0]);
-  expect(shownTerrain(start, now)).toEqual(['water', 'water', 'floor', 'wall']);
 });
 
 test('one texture a step, each name its own', () => {

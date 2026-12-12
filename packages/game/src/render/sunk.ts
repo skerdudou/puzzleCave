@@ -66,8 +66,3 @@ export function sunkCells(start: readonly Terrain[], now: readonly Terrain[]): n
   now.forEach((t, i) => t === 'floor' && start[i] === 'water' && cells.push(i));
   return cells;
 }
-
-/** The terrain as drawn with the barrels floating: a sunk barrel's cell still water. */
-export function shownTerrain(start: readonly Terrain[], now: readonly Terrain[]): Terrain[] {
-  return now.map((t, i) => (t === 'floor' && start[i] === 'water' ? 'water' : t));
-}

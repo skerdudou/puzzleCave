@@ -166,7 +166,6 @@ test('invalid settings replaced by defaults', () => {
     dust: true,
     vignette: true,
     smoothing: true,
-    floatingBlocks: true,
   });
 });
 
@@ -194,7 +193,6 @@ test('a save from before the drag, vibration and touch control options: defaults
     dust: true,
     vignette: true,
     smoothing: true,
-    floatingBlocks: true,
   });
 });
 
@@ -397,9 +395,12 @@ test('an exported file cannot be read as it is', () => {
 test('an exported file changed by hand is refused', () => {
   const file = exportSave(exported());
   const [head, body] = file.split('\n') as [string, string];
-  // each character of the body changed in turn: none passes the hash
+  // each character of the body changed in turn: none passes the hash. The change flips the top
+  // bit of its base64 value: before padding, a last character's low bits are not read at all
+  const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   for (let i = 0; i < body.length; i++) {
-    const c = body[i] === 'A' ? 'B' : 'A';
+    const v = B64.indexOf(body[i]!);
+    const c = v < 0 ? 'A' : B64[v ^ 32]!;
     const altered = `${head}\n${body.slice(0, i)}${c}${body.slice(i + 1)}\n`;
     expect(() => importSave(altered), `character ${i}`).toThrow();
   }

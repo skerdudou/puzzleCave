@@ -73,27 +73,6 @@ export function crop(img: Rgba, x: number, y: number, w: number, h: number): Rgb
   return { w, h, data };
 }
 
-/** Copies `w` × `h` pixels of `src` from (sx, sy) into `dst` at (dx, dy). */
-export function blit(
-  dst: Rgba,
-  src: Rgba,
-  sx: number,
-  sy: number,
-  w: number,
-  h: number,
-  dx: number,
-  dy: number,
-): void {
-  for (let r = 0; r < h; r++)
-    dst.data.set(
-      src.data.subarray(((sy + r) * src.w + sx) * 4, ((sy + r) * src.w + sx + w) * 4),
-      ((dy + r) * dst.w + dx) * 4,
-    );
-}
-
-/** A copy of an image (its own pixels). */
-export const copyRgba = (img: Rgba): Rgba => ({ w: img.w, h: img.h, data: img.data.slice() });
-
 /**
  * The part of an image `w` × `h` from (x, y), which may reach past its edges: there, the edge's
  * pixels repeat (a cell's texture with a border taken from its neighbours, or its own edge at the

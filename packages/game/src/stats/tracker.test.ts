@@ -260,7 +260,6 @@ describe('stats tracker settings', () => {
       dust: s.dust,
       vignette: s.vignette,
       smoothing: s.smoothing,
-      floatingBlocks: s.floatingBlocks,
     });
   });
 

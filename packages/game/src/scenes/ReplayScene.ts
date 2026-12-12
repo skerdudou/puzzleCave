@@ -166,7 +166,7 @@ export class ReplayScene extends Phaser.Scene {
       this.session.state,
       layout,
       app.data.settings.smoothing,
-      app.data.settings.floatingBlocks ? initialState(this.session.level).terrain : null,
+      initialState(this.session.level).terrain,
     );
     this.board.setTerrainTint(chapterTint(this.level.id));
     this.buildHud();

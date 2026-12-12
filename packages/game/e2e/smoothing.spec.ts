@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { initialState, step, type Dir, type GameState, parseSolution } from '@puzzlecave/core';
 import { loadPack } from '@puzzlecave/tiled';
-import { shownTerrain, sunkCells } from '../src/render/sunk';
+import { sunkCells } from '../src/render/sunk';
 import { terrainTexture } from '../src/render/terrainArt';
 import { SAVE_KEY } from '../src/save';
 import { encodedSave } from './storedSave';
@@ -50,12 +50,7 @@ function tilesOf(s: GameState): string[] {
   return s.terrain.map((_, i) => terrainTexture(s.terrain, s.width, i));
 }
 
-async function open(
-  page: Page,
-  smoothing: boolean,
-  errors: string[],
-  floatingBlocks = false,
-): Promise<void> {
+async function open(page: Page, smoothing: boolean, errors: string[]): Promise<void> {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript(
     ([k, v]) => localStorage.setItem(k!, v!),
@@ -63,7 +58,7 @@ async function open(
       SAVE_KEY,
       encodedSave({
         version: 2,
-        settings: { smoothing, floatingBlocks },
+        settings: { smoothing },
         levels: {},
         achievements: {},
       }),
@@ -74,35 +69,6 @@ async function open(
   await page.keyboard.press('Enter');
   await goToLevel(page, sinking.id);
 }
-
-test('smoothing on: a block sinks, the terrain is smoothed again; undone, it is back as it was', async ({
-  page,
-}) => {
-  const errors: string[] = [];
-  await open(page, true, errors);
-  await page.keyboard.press('Enter');
-  await expect.poll(async () => (await debug(page)).scene).toBe('Game');
-  const start = (await debug(page)).boardTerrain;
-  expect(start).toBeTruthy();
-  for (const d of sinking.moves) await page.keyboard.press(KEY[d]);
-  await expect.poll(async () => (await debug(page)).boardTerrain).not.toBe(start);
-  await page.keyboard.press('KeyU');
-  await expect.poll(async () => (await debug(page)).boardTerrain).toBe(start);
-  expect(errors).toEqual([]);
-});
-
-test("smoothing off: a block sinks, the cell and the water's banks around it change", async ({
-  page,
-}) => {
-  const errors: string[] = [];
-  await open(page, false, errors);
-  await page.keyboard.press('Enter');
-  await expect.poll(async () => (await debug(page)).scene).toBe('Game');
-  expect((await debug(page)).boardTerrain).toBeNull();
-  for (const d of sinking.moves) await page.keyboard.press(KEY[d]);
-  await expect.poll(async () => (await debug(page)).boardTiles).toEqual(tilesOf(sinking.after));
-  expect(errors).toEqual([]);
-});
 
 test('smoothing on: the replay bar jumps over a block sinking, back and forth', async ({
   page,
@@ -116,18 +82,21 @@ test('smoothing on: the replay bar jumps over a block sinking, back and forth', 
   const start = (await debug(page)).boardTerrain;
   const bar = (await debug(page)).replayBar!;
   await page.mouse.click(bar.x + bar.w, bar.y);
-  await expect.poll(async () => (await debug(page)).boardTerrain).not.toBe(start);
+  // the barrels sunk on the way show over the water; the terrain is never smoothed again
+  await expect.poll(async () => (await debug(page)).boardSunk?.length).toBeGreaterThan(0);
+  expect((await debug(page)).boardTerrain).toBe(start);
   await page.mouse.click(bar.x, bar.y);
   await expect.poll(async () => (await debug(page)).replayIndex).toBe(0);
-  await expect.poll(async () => (await debug(page)).boardTerrain).toBe(start);
+  await expect.poll(async () => (await debug(page)).boardSunk).toEqual([]);
+  expect((await debug(page)).boardTerrain).toBe(start);
   expect(errors).toEqual([]);
 });
 
-test('floating barrels, smoothing on: a block sinks, the terrain stays as it was, the barrel shows; undone, gone', async ({
+test('smoothing on: a block sinks, the terrain stays as it was, the barrel shows; undone, gone', async ({
   page,
 }) => {
   const errors: string[] = [];
-  await open(page, true, errors, true);
+  await open(page, true, errors);
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await debug(page)).scene).toBe('Game');
   const start = (await debug(page)).boardTerrain;
@@ -143,20 +112,14 @@ test('floating barrels, smoothing on: a block sinks, the terrain stays as it was
   expect(errors).toEqual([]);
 });
 
-test('floating barrels, smoothing off: a block sinks, its cell and the banks stay water', async ({
-  page,
-}) => {
+test('smoothing off: a block sinks, its cell and the banks stay water', async ({ page }) => {
   const errors: string[] = [];
-  await open(page, false, errors, true);
+  await open(page, false, errors);
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await debug(page)).scene).toBe('Game');
   for (const d of sinking.moves) await page.keyboard.press(KEY[d]);
   const cells = sunkCells(sinking.start.terrain, sinking.after.terrain);
   await expect.poll(async () => (await debug(page)).boardSunk).toEqual(cells);
-  const shown = {
-    ...sinking.after,
-    terrain: shownTerrain(sinking.start.terrain, sinking.after.terrain),
-  };
-  expect((await debug(page)).boardTiles).toEqual(tilesOf(shown));
+  expect((await debug(page)).boardTiles).toEqual(tilesOf(sinking.start));
   expect(errors).toEqual([]);
 });

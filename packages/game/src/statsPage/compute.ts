@@ -225,7 +225,6 @@ export const DETAIL_SETTINGS: readonly SettingDef[] = [
   { key: 'dust', name: 'Poussière', label: yesNo },
   { key: 'vignette', name: 'Vignettage', label: yesNo },
   { key: 'smoothing', name: 'Lissage', label: yesNo },
-  { key: 'floatingBlocks', name: 'Tonneaux à flot', label: yesNo },
   { key: 'platform', name: 'Plateforme' },
 ];
 

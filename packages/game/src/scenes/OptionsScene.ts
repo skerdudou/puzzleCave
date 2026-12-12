@@ -338,17 +338,10 @@ export class OptionsScene extends Phaser.Scene {
 
     // The on/off switches ("Dust: On"): one a line, all as wide as the longest of their words
     // either way, so that a switch pressed changes neither its width nor the lines.
-    type Switch = 'torchlight' | 'dust' | 'vignette' | 'smoothing' | 'floatingBlocks' | 'stats';
+    type Switch = 'torchlight' | 'dust' | 'vignette' | 'smoothing' | 'stats';
     const onOff = (key: Switch, on: boolean) =>
       t('labelValue', { label: t(key), value: on ? t('on') : t('off') });
-    const SWITCHES: Switch[] = [
-      'torchlight',
-      'dust',
-      'vignette',
-      'smoothing',
-      'floatingBlocks',
-      'stats',
-    ];
+    const SWITCHES: Switch[] = ['torchlight', 'dust', 'vignette', 'smoothing', 'stats'];
     const switchW = Math.max(
       ...SWITCHES.flatMap((k) =>
         [true, false].map((on) => {
@@ -472,13 +465,7 @@ export class OptionsScene extends Phaser.Scene {
       s[key],
       () => change(() => (s[key] = !s[key])),
     ];
-    switches([
-      graphic('torchlight'),
-      graphic('dust'),
-      graphic('vignette'),
-      graphic('smoothing'),
-      graphic('floatingBlocks'),
-    ]);
+    switches([graphic('torchlight'), graphic('dust'), graphic('vignette'), graphic('smoothing')]);
 
     // the progress: kept in a file, brought back from one (it replaces the progress) or erased;
     // both of those ask first

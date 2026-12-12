@@ -367,7 +367,6 @@ describe('settingRows', () => {
         'dust',
         'vignette',
         'smoothing',
-        'floatingBlocks',
         'platform',
       ].sort(),
     );

@@ -39,7 +39,6 @@ export interface StatsSettings {
   dust?: boolean;
   vignette?: boolean;
   smoothing?: boolean;
-  floatingBlocks?: boolean;
 }
 
 /**

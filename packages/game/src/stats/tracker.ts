@@ -132,7 +132,6 @@ export function settingsOf(data: SaveData, env: SendEnv): StatsSettings {
     dust: s.dust,
     vignette: s.vignette,
     smoothing: s.smoothing,
-    floatingBlocks: s.floatingBlocks,
   };
 }
 

@@ -26,8 +26,8 @@ let pageSerial = 0;
 export class ArcadePages {
   /** the pages, by page number (columns PAGE × n to PAGE × n + PAGE − 1) */
   private readonly pages = new Map<number, Phaser.GameObjects.Image>();
-  /** pages made again about a sunk barrel, hidden until it goes under (remakeAround) */
-  private readonly hidden = new Set<Phaser.GameObjects.Image>();
+  /** the cells where a barrel sank ("x,y"): drawn as water still */
+  private readonly sunk = new Set<string>();
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -53,54 +53,47 @@ export class ArcadePages {
   }
 
   /**
-   * A barrel sunk at column `x`: the cell's page, and its neighbours' (the banks around it), made
-   * again now, at the push (the run has the barrel sunk already): the smoothing's cost falls on
-   * the player's action, not on the frame the barrel goes under (a stutter on phones). Hidden
-   * until then: the function returned swaps each in for its old one (no frame without a page),
-   * to call when the barrel goes under.
+   * A barrel sunk at (x, y): the run has its cell as floor now, but it stays drawn as water, the
+   * barrel in it (ArcadeScene), as on the board. The pages already made do not change; one made
+   * again later draws the cell as water too.
    */
-  remakeAround(x: number): () => void {
-    const fresh = new Map<number, Phaser.GameObjects.Image>();
-    for (const p of new Set([x - 1, x, x + 1].map((c) => Math.floor(c / PAGE))))
-      if (this.pages.has(p)) {
-        const page = this.makePage(p, true);
-        fresh.set(p, page);
-        this.hidden.add(page);
-      }
-    return () => {
-      for (const [p, page] of fresh) {
-        // dropped meanwhile with the others (a new run, the scene left): nothing more to do
-        if (!this.hidden.delete(page)) continue;
-        if (this.pages.has(p)) this.swapPage(p, page);
-        // its old page went meanwhile (behind the fire): not needed
-        else drop(this.scene, page);
-      }
-    };
+  sank(x: number, y: number): void {
+    this.sunk.add(`${x},${y}`);
   }
 
-  /** Every page gone, the hidden ones waiting to be swapped in too, and their textures. */
+  /** The terrain drawn at cell (x, y): a sunk barrel's cell as water, the fallen rocks' floor. */
+  terrainAt(x: number, y: number): Terrain {
+    const c = this.sunk.has(`${x},${y}`) ? 'water' : this.run.cell(x, y);
+    return c === 'rock' ? 'floor' : c;
+  }
+
+  /** The terrain's art drawn at cell (x, y) when it is drawn as water (its banks); else null. */
+  waterArt(x: number, y: number): string | null {
+    if (this.terrainAt(x, y) !== 'water') return null;
+    const around: Terrain[] = [];
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) around.push(this.terrainAt(x + dx, y + dy));
+    return terrainTexture(around, 3, 4);
+  }
+
+  /** Every page gone, and their textures. */
   destroy(): void {
     for (const p of [...this.pages.keys()]) this.dropPage(p);
-    for (const page of this.hidden) drop(this.scene, page);
-    this.hidden.clear();
   }
 
   /**
    * Page `p`: its columns' art assembled (with a column more each side, so that the smoothing
-   * meets the next page's without a seam), through xBR when smoothing, as one texture. `later`:
-   * made now but hidden and not put in place (the caller swaps it in with `swapPage`).
+   * meets the next page's without a seam), through xBR when smoothing, as one texture; a sunk
+   * barrel's cell is drawn as the water it was.
    */
-  private makePage(p: number, later = false): Phaser.GameObjects.Image {
+  private makePage(p: number): void {
     const x0 = p * PAGE - 1;
     const cols = PAGE + 2;
     // the terrain read one more column each side again: the walls' joins, the banks
     const tw = cols + 2;
     const terrain: Terrain[] = [];
     for (let y = 0; y < ROWS; y++)
-      for (let i = 0; i < tw; i++) {
-        const c = this.run.cell(x0 - 1 + i, y);
-        terrain.push(c === 'rock' ? 'floor' : c);
-      }
+      for (let i = 0; i < tw; i++) terrain.push(this.terrainAt(x0 - 1 + i, y));
     const small: Rgba = {
       w: cols * TILE,
       h: ROWS * TILE,
@@ -135,15 +128,7 @@ export class ArcadePages {
       .setOrigin(0)
       .setScale(1 / F);
     this.world.addAt(img, 0);
-    if (later) return img.setVisible(false);
-    this.swapPage(p, img);
-    return img;
-  }
-
-  /** Page `p` replaced by `img`: the old one goes only now, no frame without a page. */
-  private swapPage(p: number, img: Phaser.GameObjects.Image): void {
-    this.dropPage(p);
-    this.pages.set(p, img.setVisible(true));
+    this.pages.set(p, img);
   }
 
   private dropPage(p: number): void {

@@ -79,10 +79,25 @@ describe('stats contract', () => {
       if (choice === undefined) delete data.ranking;
       else data.ranking = { choice, id: choice === 'off' ? null : ID, changed: 1 };
       const totals = new StatsTracker(memory(), 'k').next(data, '1.1.4', env)!;
-      expect(Object.keys(totals.settings!)).toHaveLength(17);
+      expect(Object.keys(totals.settings!)).toHaveLength(16);
       expect(totals.settings!.ranking).toBe(choice ?? 'none');
       const wire = JSON.parse(JSON.stringify(totals)) as unknown;
       expect(parseTotals(wire, () => true)).toEqual(totals);
     }
+  });
+
+  it('totals from an older client, with floatingBlocks in the settings, still parse', () => {
+    const data = defaultSave();
+    data.stats = { id: ID, since: 0, changed: 0 };
+    const totals = new StatsTracker(memory(), 'k').next(data, '1.1.4', {
+      lang: 'fr',
+      cloud: true,
+      platform: 'web',
+    })!;
+    const wire = JSON.parse(JSON.stringify(totals)) as { settings: Record<string, unknown> };
+    wire.settings.floatingBlocks = true;
+    const parsed = parseTotals(wire, () => true);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.settings).toMatchObject({ floatingBlocks: true });
   });
 });

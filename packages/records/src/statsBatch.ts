@@ -36,6 +36,7 @@ export interface StatsSettings {
   dust?: boolean;
   vignette?: boolean;
   smoothing?: boolean;
+  /** Kept for older clients (v1.1.x still send it); the current game no longer does. */
   floatingBlocks?: boolean;
 }
 
@@ -111,6 +112,7 @@ const SETTING_TYPES: Record<keyof StatsSettings, 'string' | 'number' | 'boolean'
   dust: 'boolean',
   vignette: 'boolean',
   smoothing: 'boolean',
+  // kept for older clients (v1.1.x still send it); the current game no longer does
   floatingBlocks: 'boolean',
 };
 

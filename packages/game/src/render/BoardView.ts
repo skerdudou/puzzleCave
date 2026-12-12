@@ -12,10 +12,11 @@ import {
   pebbles,
   recoil,
 } from './bumpFx';
-import { SUNK_STEPS, WATERLINE, shownTerrain, sunkCells, sunkKey } from './sunk';
+import { sunkCells } from './sunk';
+import { SunkBarrels } from './sunkBarrels';
 import { SMOOTH_FACTOR, SPRITE_PAD, addPixels, smoothKey, texturePixels } from './smoothing';
 import { cropClamped, type Rgba } from './upscale';
-import { xbr, xbrPatch } from './xbr';
+import { xbr } from './xbr';
 import { mixTowards } from './ambience';
 import { playerArt } from './playerArt';
 import { terrainTexture } from './terrainArt';
@@ -44,42 +45,17 @@ const GRAVEL_TILT_DEG = 10;
 /** data key of a sprite drawn around its centre: its offset from the cell's corner (px) */
 const CENTRED = 'centred';
 
-/**
- * The terrain smoothed whole: the terrain it shows, its art assembled (`small`) and through xBR
- * (`big`). A change (a block sinking, an undo, a replay's jump) is patched into it in place.
- */
-interface SmoothTerrain {
-  terrain: Terrain[];
-  small: Rgba;
-  big: Rgba;
-}
-/** each texture's art pixels (assembling a terrain again around a changed cell) */
+/** each texture's art pixels (assembling the terrain, finding the open water) */
 const tilePixels = new Map<string, Rgba>();
 /**
- * The smoothed terrain is drawn one texture a cell: a change sends the GPU only the cells it
- * touches. Each texture has a border of BORDER texels taken from its neighbours, so that the
- * smooth drawing blends a cell's edge with its real neighbour (no seam); the frame CELL_FRAME is
- * the cell itself.
+ * The smoothed terrain is drawn one texture a cell. Each texture has a border of BORDER texels
+ * taken from its neighbours, so that the smooth drawing blends a cell's edge with its real
+ * neighbour (no seam); the frame CELL_FRAME is the cell itself.
  */
 const BORDER = 1;
 const CELL_FRAME = 'cell';
-/**
- * Around the art pixels that changed, how far the smoothed ones may change, art px: xBR's reach
- * (2), and the next cell's border texel (a quarter of an art px, so 1).
- */
-const CELL_REACH = 3;
 let cellSerial = 0;
 
-/** A sunk barrel at rest: its last step. */
-const SUNK_REST = SUNK_STEPS[SUNK_STEPS.length - 1]!;
-/** Each step of a barrel sinking, ms. */
-const SINK_STEP_MS = 110;
-/** A sunk barrel stepped on stays down this long, ms. */
-const DIP_MS = 280;
-const SPLASH_MS = 480;
-const RIPPLE_MS = 750;
-const DROP_COLOR = 0xb4b9ff;
-const RING_COLOR = 0x6c72d6;
 /** A bump's choc (its pebbles are the gravel's greys, PEBBLE_*). */
 const CHOC_COLOR = 0xc9ccd6;
 /** How strongly the pebbles scattered on the floor show (they only dress it up). */
@@ -108,15 +84,6 @@ function withPebbles(art: Rgba, pebbles: readonly Pebble[]): Rgba {
     }
   return { w: art.w, h: art.h, data };
 }
-/** A splash's drops (the same each time): where they start, how they fly (art px per ms). */
-const DROPS = Array.from({ length: 7 }, (_, n) => {
-  const a = Math.sin((n + 1) * 12.9898) * 43758.5453;
-  const b = Math.sin((n + 1) * 78.233) * 12543.123;
-  const r = a - Math.floor(a);
-  const q = b - Math.floor(b);
-  return { dx: (r - 0.5) * 9, vx: (r - 0.5) * 0.035, vy: -0.05 - q * 0.04 };
-});
-
 interface Pending {
   stop: () => void;
   finish: () => void;
@@ -138,54 +105,35 @@ export class BoardView {
   private terrainTint: number | null = null;
   /** the art smoothed (smoothing.ts) */
   private smoothing: boolean;
-  /** the smoothed terrain the cells' textures show */
-  private smooth: SmoothTerrain | null = null;
   /** each cell's texture of the smoothed terrain */
   private cellKeys: string[] = [];
-  /** the terrain that image shows (a block sinking changes it) */
-  private terrainNow: Terrain[] = [];
-  /** the smoothed terrain is to be drawn again before the next frame */
-  private terrainQueued = false;
   /** the terrain the smoothed image shows (its description) */
   private shownTerrain: string | null = null;
   private height = 0;
   /**
-   * The level's terrain at its start, when the barrels float (Options): a barrel pushed into the
-   * water stays there, its cell drawn as water (the smoothed terrain never changes); null, the
-   * cell is drawn as the floor it is.
+   * The terrain drawn: the level's at its start, for good. A barrel pushed into the water stays
+   * there, its cell still drawn as water (the board's terrain never changes during a level).
    */
-  private readonly start: readonly Terrain[] | null;
-  /** the barrels sunk, by cell (over the water, under the other things) */
-  private sunk: (Phaser.GameObjects.Image | null)[] = [];
-  private sunkLayer: Phaser.GameObjects.Container | null = null;
+  private readonly start: readonly Terrain[];
+  /** the barrels sunk, their splashes and ripples (over the water, under the other things) */
+  private sunk: SunkBarrels | null = null;
   /** the pebbles at the foot of each barrel resting on gravel, by cell */
   private feet: (Phaser.GameObjects.Image | null)[] = [];
-  /** the splashes and ripples, over the sunk barrels */
-  private fxLayer: Phaser.GameObjects.Container | null = null;
   /** the effects drawn over the things (a bump's choc) */
   private topFxLayer: Phaser.GameObjects.Container | null = null;
-  /** the effects running (a splash, a ripple, a barrel stepped on): stopped with the things */
-  private fx: { stop: () => void }[] = [];
-  /** the sunk barrel's art (which of its pixels hide the water under a ripple) */
-  private sunkArt: Rgba | null = null;
 
   constructor(
     scene: Phaser.Scene,
     state: GameState,
     layout: BoardLayout,
-    smoothing = false,
-    start: readonly Terrain[] | null = null,
+    smoothing: boolean,
+    start: readonly Terrain[],
   ) {
     this.scene = scene;
     this.layout = layout;
     this.smoothing = smoothing;
     this.start = start;
     this.rebuild(state);
-  }
-
-  /** The terrain drawn for `terrain`: a sunk barrel's cell still water when the barrels float. */
-  private drawnTerrain(terrain: readonly Terrain[]): Terrain[] {
-    return this.start ? shownTerrain(this.start, terrain) : terrain.slice();
   }
 
   /** A texture as drawn with the smoothing, and the scale that draws it 16 px a cell. */
@@ -211,38 +159,24 @@ export class BoardView {
 
   rebuild(state: GameState): void {
     this.finishAll();
-    // the same board (an undo, a restart, a replay's jump back): the terrain's images stay, only
-    // the cells that change are drawn again; the things on it are drawn anew
-    const same =
-      !!this.root?.active &&
-      state.width === this.width &&
-      state.height === this.height &&
-      this.terrain.length === state.terrain.length;
-    this.width = state.width;
-    this.height = state.height;
-    this.terrainNow = this.drawnTerrain(state.terrain);
-    this.terrainQueued = false;
-    if (same) {
-      this.stopFx();
+    // the board drawn already (an undo, a restart, a replay's jump back): its terrain never
+    // changes, only the things on it are drawn anew
+    if (this.root?.active) {
+      this.sunk?.stopFx();
       this.items?.destroy();
-      if (this.smoothing) this.updateCells();
-      else
-        this.terrain.forEach((img, i) => {
-          const key = this.tex(this.terrainKey(i))[0];
-          if (img.texture.key !== key) img.setTexture(key);
-        });
       this.drawItems(state);
       return;
     }
-    this.stopFx();
-    this.root?.destroy();
+    this.width = state.width;
+    this.height = state.height;
+    this.sunk?.stopFx();
     const root = this.scene.add.container(this.layout.x, this.layout.y).setScale(this.layout.scale);
     this.root = root;
     this.terrain = [];
     if (this.smoothing) {
       // the terrain smoothed whole (walls, water and floor continue from one cell to the next),
       // drawn a texture a cell
-      this.updateCells();
+      this.smoothCells();
       this.terrain = state.terrain.map((_, i) => {
         const img = this.scene.add
           .image(
@@ -267,11 +201,11 @@ export class BoardView {
         return img;
       });
     this.applyTerrainTint();
-    // a few pebbles on the floor, under everything else (the floor never turns into anything);
-    // the smoothed terrain has them painted in already (paintCell)
+    // a few pebbles on the floor, under everything else; the smoothed terrain has them painted
+    // in already (paintCell)
     if (!this.smoothing) {
       const decor = this.scene.add.graphics();
-      for (const p of floorPebbles(state.terrain, state.width, TILE))
+      for (const p of floorPebbles(this.start, state.width, TILE))
         drawPebble(decor, p.x, p.y, FLOOR_PEBBLE_ALPHA);
       root.add(decor);
     }
@@ -284,12 +218,20 @@ export class BoardView {
     this.items = items;
     this.root!.add(items);
     // the barrels sunk, then their splashes and ripples, under the other things
-    this.sunkLayer = this.scene.add.container(0, 0);
-    this.fxLayer = this.scene.add.container(0, 0);
-    items.add([this.sunkLayer, this.fxLayer]);
-    this.sunk = state.terrain.map(() => null);
-    if (this.start)
-      for (const i of sunkCells(this.start, state.terrain)) this.addSunk(i, SUNK_REST);
+    const sunk = new SunkBarrels({
+      scene: this.scene,
+      image: (x, y, key) => this.image(x, y, key),
+      texture: (key) => this.tex(key)[0],
+      waterArt: (x, y) => {
+        if (x < 0 || y < 0 || x >= this.width || y >= this.height) return null;
+        const i = y * this.width + x;
+        return this.start[i] === 'water' ? this.terrainKey(i) : null;
+      },
+    });
+    this.sunk = sunk;
+    items.add([sunk.layer, sunk.fxLayer]);
+    for (const i of sunkCells(this.start, state.terrain))
+      sunk.place(i % this.width, Math.floor(i / this.width));
     this.feet = state.objects.map(() => null);
     this.objects = state.objects.map((o, i) => {
       if (!o) return null;
@@ -368,7 +310,7 @@ export class BoardView {
           break;
         case 'moved':
           this.slide(this.player, e.to, durationMs);
-          if (this.sunk[this.at(e.to)]) this.stepOnSunk(this.at(e.to), durationMs);
+          this.sunk?.stepOn(e.to.x, e.to.y, durationMs);
           break;
         case 'pushed': {
           const from = this.at(e.from);
@@ -397,28 +339,10 @@ export class BoardView {
           const i = this.at(e.at);
           const img = this.objects[i] ?? null;
           this.objects[i] = null;
-          if (this.start) {
-            // the barrel stays in the water: the terrain drawn does not change
-            this.later(durationMs, () => {
-              img?.destroy();
-              this.sink(i);
-              this.report();
-            });
-            break;
-          }
-          this.terrainNow[i] = 'floor';
+          // the barrel stays in the water: the terrain drawn does not change
           this.later(durationMs, () => {
             img?.destroy();
-            if (this.smoothing) return this.refreshTerrain();
-            // the cell, and the banks of the water around it
-            for (let dy = -1; dy <= 1; dy++)
-              for (let dx = -1; dx <= 1; dx++) {
-                const x = (i % this.width) + dx;
-                const y = Math.floor(i / this.width) + dy;
-                if (x < 0 || y < 0 || x >= this.width || y >= this.height) continue;
-                const j = y * this.width + x;
-                this.terrain[j]?.setTexture(this.tex(this.terrainKey(j))[0]);
-              }
+            this.sunk?.sink(e.at.x, e.at.y);
             this.report();
           });
           break;
@@ -443,7 +367,7 @@ export class BoardView {
   /** The board gone, and the smoothed terrains it made (the level is left). */
   destroy(): void {
     this.finishAll();
-    this.stopFx();
+    this.sunk?.stopFx();
     this.root?.destroy();
     this.root = null;
     this.items = null;
@@ -451,7 +375,6 @@ export class BoardView {
     for (const key of this.cellKeys)
       if (this.scene.textures.exists(key)) this.scene.textures.remove(key);
     this.cellKeys = [];
-    this.smooth = null;
   }
 
   /** The player turned to `dir`: seen from the front, the back or in profile. */
@@ -462,22 +385,7 @@ export class BoardView {
 
   /** The art of the terrain at cell `i` (after its neighbours: walls' joins, banks, shadows). */
   private terrainKey(i: number): string {
-    return terrainTexture(this.terrainNow, this.width, i);
-  }
-
-  /**
-   * The smoothed terrain drawn again once, before the next frame: blocks sinking in one batch of
-   * moves (a replay's jump) cost one xBR, not one each.
-   */
-  private refreshTerrain(): void {
-    if (this.terrainQueued) return;
-    this.terrainQueued = true;
-    this.scene.events.once(Phaser.Scenes.Events.PRE_RENDER, () => {
-      this.terrainQueued = false;
-      if (!this.root?.active) return;
-      this.updateCells();
-      this.report();
-    });
+    return terrainTexture(this.start, this.width, i);
   }
 
   /** For the e2e tests: the smoothed terrain shown (its description), else each cell's art. */
@@ -485,25 +393,8 @@ export class BoardView {
     setDebug({
       boardTerrain: this.smoothing ? this.shownTerrain : null,
       boardTiles: this.smoothing ? null : this.terrain.map((img) => img.texture.key),
-      boardSunk: this.sunk.flatMap((img, i) => (img ? [i] : [])),
+      boardSunk: (this.sunk?.cells() ?? []).map((c) => this.at(c)).sort((a, b) => a - b),
     });
-  }
-
-  /** A sunk barrel at cell `i`, sunk `by` art px. */
-  private addSunk(i: number, by: number): Phaser.GameObjects.Image {
-    const img = this.image((i % this.width) * TILE, Math.floor(i / this.width) * TILE, sunkKey(by));
-    this.sunkLayer!.add(img);
-    this.sunk[i] = img;
-    return img;
-  }
-
-  /** The barrel arrived in the water at cell `i`: it sinks a step at a time, a splash, ripples. */
-  private sink(i: number): void {
-    const img = this.addSunk(i, SUNK_STEPS[0]);
-    this.fxLater(SINK_STEP_MS, () => img.active && img.setTexture(this.tex(sunkKey(SUNK_REST))[0]));
-    this.splash(i);
-    this.ripple(i, 0, 1);
-    this.ripple(i, 200, 0.7);
   }
 
   /**
@@ -548,7 +439,7 @@ export class BoardView {
     if (kind === 'hero') return;
     const c = contactPoint(dest, dir);
     if (kind === 'gravel') {
-      this.effect(BUMP_OUT_MS, PEBBLES_MS, (g, t) => {
+      this.sunk?.effect(BUMP_OUT_MS, PEBBLES_MS, (g, t) => {
         for (const p of pebbles(dir, t)) {
           const x = Math.round(c.x + p.x);
           const y = Math.round(c.y + p.y);
@@ -563,7 +454,7 @@ export class BoardView {
       });
       return;
     }
-    this.effect(
+    this.sunk?.effect(
       BUMP_OUT_MS,
       CHOC_MS,
       (g, t) => {
@@ -575,113 +466,8 @@ export class BoardView {
             1,
           );
       },
-      this.topFxLayer,
+      this.topFxLayer ?? undefined,
     );
-  }
-
-  /** The player stepping onto the sunk barrel at cell `i`: it gives 1 px, a small ripple. */
-  private stepOnSunk(i: number, durationMs: number): void {
-    const img = this.sunk[i];
-    if (!img) return;
-    const y = Math.floor(i / this.width) * TILE;
-    const land = Math.max(0, durationMs * 0.6);
-    this.fxLater(land, () => img.active && img.setY(y + 1));
-    this.fxLater(land + DIP_MS, () => img.active && img.setY(y));
-    this.ripple(i, land, 0.55);
-  }
-
-  private fxLater(ms: number, fn: () => void): void {
-    if (ms <= 0) return void fn();
-    const timer = this.scene.time.delayedCall(ms, fn);
-    this.fx.push({ stop: () => timer.remove(false) });
-  }
-
-  /** An effect drawn `ms` long from `delay`, `draw(g, 0..1)` each frame, then gone. */
-  private effect(
-    delay: number,
-    ms: number,
-    draw: (g: Phaser.GameObjects.Graphics, t: number) => void,
-    layer = this.fxLayer,
-  ): void {
-    if (!layer) return;
-    const g = this.scene.add.graphics();
-    layer.add(g);
-    const tween = this.scene.tweens.addCounter({
-      from: 0,
-      to: 1,
-      delay,
-      duration: ms,
-      onUpdate: (tw) => {
-        if (!g.active) return;
-        g.clear();
-        draw(g, tw.getValue() ?? 0);
-      },
-      onComplete: () => g.destroy(),
-    });
-    this.fx.push({
-      stop: () => {
-        tween.stop();
-        g.destroy();
-      },
-    });
-  }
-
-  private stopFx(): void {
-    const list = this.fx;
-    this.fx = [];
-    for (const f of list) f.stop();
-  }
-
-  /** Drops thrown up from the water line of cell `i`, falling back. */
-  private splash(i: number): void {
-    const [cx, cy] = this.waterCentre(i);
-    this.effect(0, SPLASH_MS, (g, t) => {
-      const age = t * SPLASH_MS;
-      g.fillStyle(DROP_COLOR, age > SPLASH_MS * 0.75 ? 0.5 : 1);
-      for (const p of DROPS) {
-        const x = Math.round(cx + p.dx + p.vx * age);
-        const y = Math.round(cy + p.vy * age + 0.00032 * age * age);
-        if (y <= cy + 1) g.fillRect(x, y, 1, 1);
-      }
-    });
-  }
-
-  /** A ring spreading over the water around cell `i`, on the open water's pixels only. */
-  private ripple(i: number, delay: number, strength: number): void {
-    const [cx, cy] = this.waterCentre(i);
-    this.effect(delay, RIPPLE_MS, (g, t) => {
-      const rx = 6 + t * 9;
-      const ry = rx * 0.55;
-      g.fillStyle(RING_COLOR, (1 - t) * strength);
-      for (let y = Math.floor(cy - ry - 1); y <= cy + ry + 1; y++)
-        for (let x = Math.floor(cx - rx - 1); x <= cx + rx + 1; x++) {
-          const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
-          if (Math.abs(d - 1) < 0.9 / ry && this.openWater(x, y)) g.fillRect(x, y, 1, 1);
-        }
-    });
-  }
-
-  /** Where a sunk barrel's splash and ripples start: its middle, just above the water line. */
-  private waterCentre(i: number): [number, number] {
-    return [(i % this.width) * TILE + 7.5, Math.floor(i / this.width) * TILE + WATERLINE - 2];
-  }
-
-  /** Art pixel (x, y) of the board shows the open water (not a bank, not a sunk barrel's lid). */
-  private openWater(x: number, y: number): boolean {
-    const [cx, cy] = [Math.floor(x / TILE), Math.floor(y / TILE)];
-    if (x < 0 || y < 0 || cx >= this.width || cy >= this.height) return false;
-    const i = cy * this.width + cx;
-    if (this.terrainNow[i] !== 'water') return false;
-    const [ax, ay] = [x - cx * TILE, y - cy * TILE];
-    const art = this.art(this.terrainKey(i));
-    const water = this.art('WATER');
-    const k = (ay * TILE + ax) * 4;
-    for (let c = 0; c < 3; c++) if (art.data[k + c] !== water.data[c]) return false;
-    if (this.sunk[i]) {
-      this.sunkArt ??= texturePixels(this.scene.textures, sunkKey(SUNK_REST));
-      if (this.sunkArt.data[k + 3]! > 0) return false;
-    }
-    return true;
   }
 
   /** A texture's art pixels (kept). */
@@ -691,101 +477,15 @@ export class BoardView {
     return art;
   }
 
-  /**
-   * The cells' textures brought to the terrain now. The smoothed terrain shown is patched in
-   * place where the art changed (xbrPatch over the pixels that differ, not even whole cells), and
-   * only the cells those pixels reach are sent to the GPU: a block sinking costs a few cells, an
-   * undo as much the other way. The whole terrain is smoothed at first, for another level, or
-   * when many cells change at once (a replay's long jump).
-   */
-  private updateCells(): void {
-    const id = `${this.width}:${this.terrainNow.join(',')}`;
-    const n = this.terrainNow.length;
-    const prev = this.smooth;
-    if (!prev || prev.terrain.length !== n || this.cellKeys.length !== n)
-      return this.wholeCells(id);
-    const changed = new Set<number>();
-    this.terrainNow.forEach((t, i) => t !== prev.terrain[i] && changed.add(i));
-    if (!changed.size) return void (this.shownTerrain = id);
-    // many changes at once (a replay's long jump): smoothed whole, faster than patch by patch
-    if (changed.size * 9 > n / 2) return this.wholeCells(id);
-    // around each changed cell, apart (two blocks sunk far apart are two small patches, not one
-    // box over the board between them): it and its neighbours (whose art follows it: the water's
-    // banks) painted again, all first; then xBR again over the box of the pixels that really
-    // differ there, and the cells it reaches sent, each once
-    const around = (i: number) => {
-      const [cx, cy] = [i % this.width, Math.floor(i / this.width)];
-      const cells: number[] = [];
-      for (let y = Math.max(0, cy - 1); y <= Math.min(this.height - 1, cy + 1); y++)
-        for (let x = Math.max(0, cx - 1); x <= Math.min(this.width - 1, cx + 1); x++)
-          cells.push(y * this.width + x);
-      return cells;
-    };
-    prev.terrain = this.terrainNow.slice();
-    this.shownTerrain = id;
-    const boxes = new Map<number, ReturnType<BoardView['paintCell']>>();
-    for (const i of changed)
-      for (const j of around(i)) if (!boxes.has(j)) boxes.set(j, this.paintCell(prev.small, j));
-    const toSend = new Set<number>();
-    const cell = (v: number, max: number) => Math.min(max - 1, Math.max(0, Math.floor(v / TILE)));
-    for (const i of changed) {
-      let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-      for (const j of around(i)) {
-        const box = boxes.get(j);
-        if (box)
-          [x0, y0, x1, y1] = [
-            Math.min(x0, box.x0),
-            Math.min(y0, box.y0),
-            Math.max(x1, box.x1),
-            Math.max(y1, box.y1),
-          ];
-      }
-      if (x0 > x1) continue;
-      xbrPatch(prev.small, prev.big, { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 });
-      for (let y = cell(y0 - CELL_REACH, this.height); y <= cell(y1 + CELL_REACH, this.height); y++)
-        for (let x = cell(x0 - CELL_REACH, this.width); x <= cell(x1 + CELL_REACH, this.width); x++)
-          toSend.add(y * this.width + x);
-    }
-    for (const i of toSend) this.sendCell(i, prev.big);
-  }
-
-  /** The whole terrain assembled from the art, through xBR, and every cell sent. */
-  private wholeCells(id: string): void {
+  /** The whole terrain assembled from the art, through xBR, and every cell sent (once a level). */
+  private smoothCells(): void {
     const w = this.width * TILE;
     const h = this.height * TILE;
     const small: Rgba = { w, h, data: new Uint8Array(w * h * 4) };
-    this.terrainNow.forEach((_, i) => this.paintCell(small, i));
+    this.start.forEach((_, i) => this.paintCell(small, i));
     const big = xbr(small);
-    // the same board before (a replay's long jump): only the cells that differ are sent
-    const old =
-      this.smooth &&
-      this.smooth.big.w === big.w &&
-      this.smooth.big.h === big.h &&
-      this.cellKeys.length === this.terrainNow.length
-        ? this.smooth.big
-        : null;
-    this.smooth = { terrain: this.terrainNow.slice(), small, big };
-    this.shownTerrain = id;
-    for (let i = 0; i < this.terrainNow.length; i++)
-      if (!old || this.cellDiffers(old, big, i)) this.sendCell(i, big);
-  }
-
-  /** Cell `i`'s smoothed pixels, its border included, differ between `a` and `b`. */
-  private cellDiffers(a: Rgba, b: Rgba, i: number): boolean {
-    const size = TILE * SMOOTH_FACTOR;
-    const [cx, cy] = [i % this.width, Math.floor(i / this.width)];
-    const x0 = Math.max(0, cx * size - BORDER);
-    const x1 = Math.min(a.w, (cx + 1) * size + BORDER);
-    for (
-      let y = Math.max(0, cy * size - BORDER);
-      y < Math.min(a.h, (cy + 1) * size + BORDER);
-      y++
-    ) {
-      const from = (y * a.w + x0) * 4;
-      const to = (y * a.w + x1) * 4;
-      for (let k = from; k < to; k++) if (a.data[k] !== b.data[k]) return true;
-    }
-    return false;
+    this.shownTerrain = `${this.width}:${this.start.join(',')}`;
+    for (let i = 0; i < this.start.length; i++) this.sendCell(i, big);
   }
 
   /** Cell `i` of the smoothed terrain `big` as its texture, with its border; its image follows. */
@@ -813,43 +513,17 @@ export class BoardView {
     if (old && textures.exists(old)) textures.remove(old);
   }
 
-  /**
-   * Cell `i`'s art into the assembled terrain `small`; the box of the pixels that changed (art
-   * px, inclusive), or null.
-   */
-  private paintCell(
-    small: Rgba,
-    i: number,
-  ): { x0: number; y0: number; x1: number; y1: number } | null {
-    const key = this.terrainKey(i);
-    let art = tilePixels.get(key);
-    if (!art) tilePixels.set(key, (art = texturePixels(this.scene.textures, key)));
-    if (this.terrainNow[i] === 'floor')
+  /** Cell `i`'s art into the assembled terrain `small`. */
+  private paintCell(small: Rgba, i: number): void {
+    let art = this.art(this.terrainKey(i));
+    if (this.start[i] === 'floor')
       art = withPebbles(art, cellPebbles(i % this.width, Math.floor(i / this.width), TILE));
     const [ox, oy] = [(i % this.width) * TILE, Math.floor(i / this.width) * TILE];
-    let box: { x0: number; y0: number; x1: number; y1: number } | null = null;
     for (let y = 0; y < TILE; y++)
-      for (let x = 0; x < TILE; x++) {
-        const a = (y * TILE + x) * 4;
-        const b = ((oy + y) * small.w + ox + x) * 4;
-        if (
-          art.data[a] === small.data[b] &&
-          art.data[a + 1] === small.data[b + 1] &&
-          art.data[a + 2] === small.data[b + 2] &&
-          art.data[a + 3] === small.data[b + 3]
-        )
-          continue;
-        small.data.set(art.data.subarray(a, a + 4), b);
-        box = box
-          ? {
-              x0: Math.min(box.x0, ox + x),
-              y0: Math.min(box.y0, oy + y),
-              x1: Math.max(box.x1, ox + x),
-              y1: Math.max(box.y1, oy + y),
-            }
-          : { x0: ox + x, y0: oy + y, x1: ox + x, y1: oy + y };
-      }
-    return box;
+      small.data.set(
+        art.data.subarray(y * TILE * 4, (y + 1) * TILE * 4),
+        ((oy + y) * small.w + ox) * 4,
+      );
   }
 
   private applyTerrainTint(): void {

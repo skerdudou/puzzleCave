@@ -15,6 +15,7 @@ import { arcadeSubmission, sendArcadeRun, type ArcadeSendOutcome } from '../reco
 import { ArcadeFire, FIRE_SLIDE } from '../render/arcadeFire';
 import { ArcadePages } from '../render/arcadePages';
 import { playerArt } from '../render/playerArt';
+import { SunkBarrels } from '../render/sunkBarrels';
 import { SMOOTH_FACTOR, SPRITE_PAD, addPixels, smoothKey, smoothSprite } from '../render/smoothing';
 import { type Rgba } from '../render/upscale';
 import { playSfx, type Sfx } from '../sfx';
@@ -122,6 +123,8 @@ export class ArcadeScene extends Phaser.Scene {
   private pages: ArcadePages | null = null;
   private fire!: ArcadeFire;
   private blocks = new Map<string, Phaser.GameObjects.Image>();
+  /** the barrels sunk in the water (the cell stays drawn as water), their splashes and ripples */
+  private sunk: SunkBarrels | null = null;
   private rockImgs = new Map<string, Phaser.GameObjects.Image>();
   private shadows!: Phaser.GameObjects.Graphics;
   private falling!: Phaser.GameObjects.Container;
@@ -257,6 +260,7 @@ export class ArcadeScene extends Phaser.Scene {
     this.visRows = bandAt(0).rows + 2;
     this.pages?.destroy();
     this.children.removeAll(true);
+    this.sunk?.stopFx();
     this.blocks.clear();
     this.rockImgs.clear();
     this.world = this.add.container(0, 0);
@@ -267,9 +271,25 @@ export class ArcadeScene extends Phaser.Scene {
     // slides them in
     this.fire = new ArcadeFire(this);
     this.player = this.sprite(0, 0, 'player', 2);
-    // the rocks' shadows over the player: a rock aimed at the player darkens them
-    this.world.add([this.player, this.shadows, this.falling, this.beyond, ...this.fire.objects]);
     this.pages = new ArcadePages(this, this.world, this.run, this.smooth);
+    const pages = this.pages;
+    // the barrels sunk over the terrain (its pages, at the bottom), under the things and the
+    // player; the rocks' shadows over the player: a rock aimed at the player darkens them
+    this.sunk = new SunkBarrels({
+      scene: this,
+      image: (x, y, key) => this.sprite(x, y, key),
+      texture: (key) => smoothKey(key, this.smooth),
+      waterArt: (x, y) => pages.waterArt(x, y),
+    });
+    this.world.add([
+      this.sunk.layer,
+      this.sunk.fxLayer,
+      this.player,
+      this.shadows,
+      this.falling,
+      this.beyond,
+      ...this.fire.objects,
+    ]);
     const band = this.add.rectangle(0, 0, 1, 1, COLORS.bg).setOrigin(0).setName('band');
     this.timeText = this.add.text(px(12), px(10), '', textStyle(16, COLORS.accent));
     this.keysText = this.add.text(0, px(12), '', textStyle(12, COLORS.text)).setDepth(6);
@@ -439,6 +459,7 @@ export class ArcadeScene extends Phaser.Scene {
       switch (e.type) {
         case 'moved':
           this.placePlayer(MOVE_MS);
+          this.sunk?.stepOn(e.to.x, e.to.y, MOVE_MS);
           sound ??= 'step';
           break;
         case 'pushed': {
@@ -460,11 +481,14 @@ export class ArcadeScene extends Phaser.Scene {
           const k = `${e.at.x},${e.at.y}`;
           const img = this.blocks.get(k);
           this.blocks.delete(k);
-          // the pages about the barrel smoothed now, at the push, swapped in once it is under
-          const swap = this.pages?.remakeAround(e.at.x);
+          // the barrel stays in the water, its lid above the surface, as on the board (the
+          // terrain drawn does not change)
+          this.pages?.sank(e.at.x, e.at.y);
+          const sunk = this.sunk;
           this.time.delayedCall(MOVE_MS, () => {
             img?.destroy();
-            swap?.();
+            // the run started again meanwhile: its board is another
+            if (sunk === this.sunk) sunk?.sink(e.at.x, e.at.y);
           });
           sound = 'sink';
           break;
@@ -615,6 +639,7 @@ export class ArcadeScene extends Phaser.Scene {
         img.destroy();
         this.blocks.delete(k);
       }
+    this.sunk?.dropBefore(from - 2);
     for (let x = from; x < from + this.viewCols + 2; x++)
       for (let y = 0; y < ROWS; y++) {
         const thing = this.run.thing(x, y);
