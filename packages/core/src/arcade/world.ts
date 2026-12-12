@@ -13,8 +13,10 @@ import { DELTA } from '../state';
 import type { Dir } from '../types';
 import {
   CHUNKS,
+  FAMILY_SIZES,
   MAX_FILL,
   STRIP_ROWS,
+  familyOf,
   flipped,
   leftDoors,
   rightDoors,
@@ -89,6 +91,15 @@ const VARIANTS: readonly Variant[] = CHUNKS.flatMap((def) =>
     columns: Array.from({ length: rows[0]!.length }, (_, x) => rows.map((r) => r[x]).join('')),
   })),
 );
+
+/**
+ * A piece's weight in the draw: a family weighs as one piece, shared among its variants. In
+ * whole numbers (the least common multiple of the families' sizes over its own), for a replay
+ * exact everywhere.
+ */
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+const SHARES = [...FAMILY_SIZES.values()].reduce((m, n) => (m * n) / gcd(m, n), 1);
+const weightOf = (def: ChunkDef): number => SHARES / FAMILY_SIZES.get(familyOf(def))!;
 
 /** No event (shared: a tick or a refused move makes no list). */
 const NONE: readonly ArcadeEvent[] = Object.freeze([]);
@@ -197,7 +208,7 @@ export class ArcadeRun {
   private readonly pieces: string[] = [];
   private readonly gen: Rng;
   private readonly fall: Rng;
-  private lastChunk: string | null = null;
+  private lastFamily: string | null = null;
   /** pieces laid, and the open columns laid instead when none met the strip's end (tested rare) */
   chunksLaid = 0;
   fallbacks = 0;
@@ -504,7 +515,8 @@ export class ArcadeRun {
   /**
    * The next piece: one of this phase's (most often of its own level), 0 to MAX_FILL rows lower
    * than the band, upside down or not, at a height in the band where at least one of its left
-   * doors meets the strip's end (the rest of the band rock); never the same piece twice in a row.
+   * doors meets the strip's end (the rest of the band rock); never two of one family in a row,
+   * a family weighing as one piece however many variants it has.
    * None fits (it should not happen): an open column, the way goes on.
    */
   private addChunk(): void {
@@ -516,7 +528,7 @@ export class ArcadeRun {
     for (const v of VARIANTS) {
       const def = v.def;
       const h = def.rows.length;
-      if (def.level > phase || def.id === this.lastChunk) continue;
+      if (def.level > phase || familyOf(def) === this.lastFamily) continue;
       if (h > band.rows || h < band.rows - MAX_FILL) continue;
       for (let top = band.top; top <= band.top + band.rows - h; top++) {
         let meets = false;
@@ -534,8 +546,18 @@ export class ArcadeRun {
     }
     const own = fits.filter((f) => f.def.level === phase);
     const pool = own.length && this.gen.next() < 0.6 ? own : fits;
-    const choice = this.gen.pick(pool);
-    this.lastChunk = choice.def.id;
+    let total = 0;
+    for (const f of pool) total += weightOf(f.def);
+    let left = this.gen.int(total);
+    let choice = pool[0]!;
+    for (const f of pool) {
+      left -= weightOf(f.def);
+      if (left < 0) {
+        choice = f;
+        break;
+      }
+    }
+    this.lastFamily = familyOf(choice.def);
     this.chunksLaid++;
     // the piece's columns, the rock of the band around them
     const h = choice.def.rows.length;

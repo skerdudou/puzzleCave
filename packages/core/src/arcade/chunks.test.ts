@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fromAscii } from '../ascii';
 import { solve } from '../solver';
-import { CHUNKS, CHUNK_HEIGHTS, flipped, leftDoors, rightDoors } from './chunks';
+import { CHUNKS, CHUNK_HEIGHTS, familyOf, flipped, leftDoors, rightDoors } from './chunks';
 
 /** The most rows a piece's edge may open. */
 const MAX_DOORS = 3;
@@ -60,6 +60,18 @@ function withoutIt(
   }
   return seen;
 }
+
+describe('arcade families', () => {
+  it('names each piece once, and each family after a piece of the catalogue that names none', () => {
+    const ids = CHUNKS.map((d) => d.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const def of CHUNKS) {
+      const head = CHUNKS.find((d) => d.id === familyOf(def));
+      expect(head, def.id).toBeDefined();
+      expect(head!.family, def.id).toBeUndefined();
+    }
+  });
+});
 
 describe('arcade pieces', () => {
   for (const def of CHUNKS)

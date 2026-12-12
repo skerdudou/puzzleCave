@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Dir } from '../types';
-import { CHUNKS, flipped } from './chunks';
+import { CHUNKS, familyOf, flipped } from './chunks';
 import { Rng } from './rng';
 import {
   ArcadeRun,
@@ -240,6 +240,27 @@ function findCell(pred: (run: ArcadeRun, x: number, y: number) => boolean) {
 }
 
 describe('arcade strip', () => {
+  it('never lays two pieces of one family in a row, and lays the variants too', () => {
+    const family = new Map(CHUNKS.map((d) => [d.id, familyOf(d)]));
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 60; seed++) {
+      const run = new ArcadeRun(seed);
+      run.makeUpTo(400);
+      let last: string | null = null;
+      for (let x = 0; x < 400; x++) {
+        const id = run.pieceAt(x);
+        if (id === last || !family.has(id)) continue;
+        seen.add(id);
+        if (last && family.has(last))
+          expect(family.get(id), `seed ${seed} at ${x}: ${last} then ${id}`).not.toBe(
+            family.get(last),
+          );
+        last = id;
+      }
+    }
+    for (const def of CHUNKS.filter((d) => d.family)) expect(seen, def.id).toContain(def.id);
+  });
+
   it('almost always finds a piece meeting the strip’s end (few doors, but enough)', () => {
     let laid = 0;
     let fallbacks = 0;

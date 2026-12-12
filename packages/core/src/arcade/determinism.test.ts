@@ -33,7 +33,7 @@ describe('arcade determinism', () => {
   it('plays a reference run as it always has (a rules change breaks this on purpose)', () => {
     const run = botRun(12345, 4000);
     const again = replayArcade(12345, run.moves, run.tick)!;
-    // pinned on 2026-12-09: a change of the pieces or rules changes them (on purpose or not)
+    // pinned on 2026-12-09, the strip again on 2026-12-12 (variants and families): a change of the pieces or rules changes them (on purpose or not)
     expect({
       tick: again.tick,
       player: again.player,
@@ -60,5 +60,5 @@ const REFERENCE = {
   status: 'dead',
   cause: 'red',
   moves: 73,
-  strip: 2586855237,
+  strip: 2655943592,
 };
