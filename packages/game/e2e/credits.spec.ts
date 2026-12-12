@@ -48,3 +48,22 @@ test('the credits link the privacy page (a new tab)', async ({ page, context }) 
   expect(new URL(tab.url()).pathname).toMatch(/\/privacy\.html$/);
   await expect(tab.locator('h1').first()).toHaveText(/privacy/i);
 });
+
+test('the credits link the source code on GitHub (a new tab)', async ({ page, context }) => {
+  // no network: GitHub answered here
+  await context.route('https://github.com/**', (r) =>
+    r.fulfill({ contentType: 'text/html', body: '<h1>puzzleCave</h1>' }),
+  );
+  await page.goto('/');
+  await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
+  const [x, y] = (await debug(page)).buttons!.credits!;
+  await page.mouse.click(x, y);
+  await expect.poll(async () => (await debug(page)).scene).toBe('Credits');
+  expect(await texts(page)).toContain('Source code (GitHub)');
+  const [sx, sy] = (await debug(page)).buttons!.source!;
+  const opened = context.waitForEvent('page');
+  await page.mouse.click(sx, sy);
+  const tab = await opened;
+  await tab.waitForLoadState();
+  expect(tab.url()).toBe('https://github.com/skerdudou/puzzleCave');
+});

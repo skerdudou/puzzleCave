@@ -15,6 +15,9 @@ export const CREDITS = [
   'creditFont',
 ] as const;
 
+/** The game's source code. */
+export const SOURCE_URL = 'https://github.com/skerdudou/puzzleCave';
+
 /**
  * The credits (main menu › Credits): the music's author asks for them in the game itself
  * (soundimage.org), the other works with them under their licenses. Escape, the browser's Back
@@ -45,7 +48,22 @@ export class CreditsScene extends Phaser.Scene {
       () => window.open('privacy.html', '_blank', 'noopener'),
       12,
     ).setOrigin(0.5, 0);
-    y = privacy.getBounds().bottom + px(16);
+    // the game's source, on GitHub, in a new tab: beside the privacy page, the pair centred
+    const source = makeButton(
+      this,
+      cx,
+      y + px(8),
+      t('sourceCode'),
+      () => window.open(SOURCE_URL, '_blank', 'noopener'),
+      12,
+    ).setOrigin(0.5, 0);
+    const gap = px(24);
+    const wp = privacy.getBounds().width;
+    const ws = source.getBounds().width;
+    const left = cx - (wp + gap + ws) / 2;
+    privacy.setX(left + wp / 2);
+    source.setX(left + wp + gap + ws / 2);
+    y = Math.max(privacy.getBounds().bottom, source.getBounds().bottom) + px(16);
     const back = () => this.scene.start('Menu');
     headerBand(
       this,
@@ -61,10 +79,14 @@ export class CreditsScene extends Phaser.Scene {
     this.events.once('shutdown', () => this.scale.off('resize', onResize));
     syncMusic(this, app.data.settings.sound, 'music-menu');
     const p = privacy.getBounds();
+    const s = source.getBounds();
     setDebug({
       scene: 'Credits',
       creditsBottom: y,
-      buttons: { privacy: [p.centerX / dpr(), p.centerY / dpr()] },
+      buttons: {
+        privacy: [p.centerX / dpr(), p.centerY / dpr()],
+        source: [s.centerX / dpr(), s.centerY / dpr()],
+      },
     });
   }
 }
