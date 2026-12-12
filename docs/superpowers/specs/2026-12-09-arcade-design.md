@@ -15,8 +15,8 @@ seed and its moves, and ranked.
 - **The run** (`packages/core/src/arcade`, pure and deterministic): ticks of 25 ms; a move at
   most every 4 ticks (so two moves never share a tick); a run is its seed and its moves
   `(tick, dir)`, and `replayArcade` plays it again exactly.
-- **The fire**: comes from the left at `redSpeed(s) = min(3.5, max(1.5, 0.8 + 0.02 s))` columns a
-  second (a floor of 1.5, `RED_FLOOR`, until the ramp passes it at 35 s); the player dies when it reaches the middle of their cell. Drawn as a wall of fire (breathing
+- **The fire**: comes from the left at 1.8 columns a second, rising to 2.2 between 2 and 4 minutes, steady after (the user, 2026-12-13: a faster fire made the late pieces unplayable in time);
+  the player dies when it reaches the middle of their cell. Drawn as a wall of fire (breathing
   gradient, waving flames, embers).
 - **The reach**: the player may go no further than `reachAt(redX)` columns ahead of the fire,
   20 at first, growing to 30 by column 170, barred like a wall; the view follows the fire, with
@@ -31,7 +31,7 @@ seed and its moves, and ranked.
   first; water (deadly), barrels (sink into water as a bridge) and gravel (a barrel may leave it,
   never come back) from column 36; keys and doors, in harder pieces, from column 110; the band of
   13 rows from 180.
-- **Rocks**: from 60 s, in waves of 5 s every 16 s, each announced by a quake; a rock's shadow
+- **Rocks**: from 60 s, in waves of 5 s every 16 s, from 5 minutes growing to 8 s every 10 s at 8 minutes, each announced by a quake; a rock's shadow
   grows for about a second (1.1 s, shortening to 0.7 s as the run goes), drawn over the player; under it at the impact, the player dies; a
   fallen rock bars its cell 2 s, then breaks.
 - **The view**: the art smoothed through xBR (terrain by pages of 8 columns), the zoom easing out
