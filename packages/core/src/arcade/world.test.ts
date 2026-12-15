@@ -415,10 +415,10 @@ describe('arcade pieces and phases, for the statistics', () => {
 });
 
 describe('the fire and the rocks over a long run', () => {
-  it('the fire: 1.8 columns a second, up to 2.2 between 2 and 4 minutes, then steady', () => {
-    expect(redSpeed(0)).toBe(1.8);
-    expect(redSpeed(120)).toBe(1.8);
-    expect(redSpeed(180)).toBeCloseTo(2.0, 10);
+  it('the fire: 2 columns a second, up to 2.2 between 2 and 4 minutes, then steady', () => {
+    expect(redSpeed(0)).toBe(2);
+    expect(redSpeed(120)).toBe(2);
+    expect(redSpeed(180)).toBeCloseTo(2.1, 10);
     expect(redSpeed(240)).toBeCloseTo(2.2, 10);
     expect(redSpeed(600)).toBeCloseTo(2.2, 10);
   });

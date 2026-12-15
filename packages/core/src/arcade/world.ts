@@ -179,12 +179,13 @@ export const BANDS: readonly (readonly [number, number])[] = [
 ];
 
 /**
- * The red zone's speed, columns a second (the user's choice, 2026-12-13): RED_SPEED until
+ * The red zone's speed, columns a second (the user's choice, 2026-12-13; the floor 2 since
+ * 2026-12-15, the ceiling kept): RED_SPEED until
  * RED_RAMP_FROM_S, then up to RED_SPEED_MAX at RED_RAMP_TO_S, steady after. The difficulty grows
  * mostly with the pieces (water, then keys and doors, the cave widening) and the rocks: a faster
  * fire made the late pieces impossible to play in time.
  */
-export const RED_SPEED = 1.8;
+export const RED_SPEED = 2;
 export const RED_SPEED_MAX = 2.2;
 const RED_RAMP_FROM_S = 120;
 const RED_RAMP_TO_S = 240;
