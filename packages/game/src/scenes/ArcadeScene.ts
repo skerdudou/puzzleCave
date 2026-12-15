@@ -1018,8 +1018,11 @@ export class ArcadeScene extends Phaser.Scene {
   private draw(dt = 0): void {
     const r = this.run;
     const cell = TILE * this.scale16;
-    // the view goes with the fire, smoothly between ticks (where the fire will be, part way)
-    const ahead = r.status === 'playing' ? (arcade.redSpeed(r.seconds) * this.clock.acc) / 1000 : 0;
+    // the view goes with the fire, smoothly between ticks (where the fire will be, part way);
+    // none while the next tick still has it standing still (a clock): else the view would lean
+    // ahead and spring back at each tick
+    const moving = r.status === 'playing' && r.tick + 1 > r.stillUntil;
+    const ahead = moving ? (arcade.redSpeed(r.seconds) * this.clock.acc) / 1000 : 0;
     const redNow = r.redX + ahead;
     // the player's sprite where the run has the player, once its slide is over
     if (!this.tweens.isTweening(this.player))
