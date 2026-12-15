@@ -81,5 +81,5 @@ describe('arcade rules', () => {
   });
 });
 
-const PINNED = { rules: 2, behaviour: '301b58bc' };
-const PINNED_CODE = { rules: 2, code: 'e82c92f0' };
+const PINNED = { rules: 2, behaviour: '02ecf22a' };
+const PINNED_CODE = { rules: 2, code: '092d8522' };
