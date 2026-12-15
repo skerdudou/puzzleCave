@@ -38,9 +38,17 @@ export function arcadeSubmission(
   return { run: run.text, id, by };
 }
 
-/** What became of a run sent: its place, kept to be sent later, or nothing to say. */
+/**
+ * What became of a run sent: its place; kept to be sent later (no connection: queued; the
+ * records Worker not updated yet: later); refused for rules the Worker no longer takes (the game
+ * not updated in time: outdated); or nothing to say.
+ */
 export type ArcadeSendOutcome =
-  { sent: 'ranked'; rank: number } | { sent: 'queued' } | { sent: 'none' };
+  | { sent: 'ranked'; rank: number }
+  | { sent: 'queued' }
+  | { sent: 'later' }
+  | { sent: 'outdated' }
+  | { sent: 'none' };
 
 /**
  * Sends a run: queued first (a page closed while sending loses nothing), then the queue flushed
@@ -58,6 +66,8 @@ export async function sendArcadeRun(
   const answer = (await deps.flush()).find((a) => a.run === s.run)?.answer;
   if (!answer) return { sent: 'queued' };
   if (answer.ok) return { sent: 'ranked', rank: answer.rank };
+  if (answer.reason === 'outdated') return { sent: 'outdated' };
   // refused, but worth trying again: still in the queue (arcadePending keeps it)
+  if (answer.reason === 'newer') return { sent: 'later' };
   return ARCADE_RETRY.has(answer.reason) ? { sent: 'queued' } : { sent: 'none' };
 }

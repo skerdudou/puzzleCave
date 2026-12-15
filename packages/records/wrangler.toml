@@ -10,6 +10,8 @@ preview_urls = false
 [vars]
 ALLOWED_ORIGINS = "https://skerdudou.github.io"
 REPO = "skerdudou/puzzleCave"
+# "1": older arcade rules replayed until their day (src/arcadeRules); "0" until the arcade is released
+ARCADE_GRACE = "0"
 
 [triggers]
 crons = ["17 3 * * *"]

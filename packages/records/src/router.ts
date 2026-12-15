@@ -28,6 +28,8 @@ export interface Env {
   REPO: string;
   /** a secret: fine-grained token, this repository only, Issues: write */
   GITHUB_TOKEN: string;
+  /** "1": older arcade rules replayed while accepted (arcadeRules); else only the current ones */
+  ARCADE_GRACE?: string;
   /** a secret: the bearer key of GET /stats (unset: the route answers 503) */
   STATS_KEY?: string;
 }
@@ -359,7 +361,7 @@ export async function handle(request: Request, env: Env, deps: Deps = {}): Promi
       if (!postAllowed(request, env)) return json({ ok: false, reason: 'origin' }, cors, {}, 403);
       const body = await readBody(request, ARCADE_MAX_BODY);
       if (!body) return json({ ok: false, reason: 'bad-request' }, cors, {}, 400);
-      const out = await submitArcade(body.input, arcadeStore, Date.now());
+      const out = await submitArcade(body.input, arcadeStore, Date.now(), env.ARCADE_GRACE === '1');
       return json(out.body, cors, {}, out.status);
     }
     const route = Object.hasOwn(RANKING_ROUTES, pathname) ? RANKING_ROUTES[pathname] : undefined;

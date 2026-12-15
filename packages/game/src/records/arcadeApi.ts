@@ -28,6 +28,10 @@ export type ArcadeReason =
   | 'seed-taken'
   | 'not-ranked'
   | 'no-ranking'
+  /** rules no longer accepted: the game was not updated in time (the run is dropped) */
+  | 'outdated'
+  /** rules newer than the Worker's (deployed after the game): sent again later */
+  | 'newer'
   | 'server';
 
 /** The Worker's answer to a run (mirrors packages/records, which the game does not import). */

@@ -24,6 +24,14 @@ import {
 } from './chunks';
 import { Rng } from './rng';
 
+/**
+ * The rules' number: what a list of moves does (the pieces, the fire, the reach, the rocks, the
+ * bonuses). A run's text carries it; the records Worker replays an older run with a frozen copy of
+ * its rules (packages/records/src/arcadeRules). Any change to what a run plays like takes a new
+ * number, a frozen copy of the old rules first (DEVELOPMENT.md › Arcade rules).
+ */
+export const RULES = 1;
+
 export const TICK_MS = 25;
 /** The longest run the records Worker replays (15 min): its CPU is bounded. */
 export const MAX_RUN_TICKS = 36000;
@@ -639,25 +647,58 @@ const DIR_CHAR: Record<Dir, string> = { up: 'u', down: 'd', left: 'l', right: 'r
 const CHAR_DIR: Record<string, Dir> = { u: 'up', d: 'down', l: 'left', r: 'right' };
 
 /**
- * A run as text, to send (a ranked run to the records Worker, a bug to look at): `arcade <seed>
- * <end tick> <moves>`, each move its tick and its direction's letter (`12r`), comma-separated.
+ * A run as text, to send (a ranked run to the records Worker, a bug to look at): `arcade/<rules>
+ * <seed> <end tick> <moves>`, each move its tick and its direction's letter (`12r`),
+ * comma-separated. (The texts written before the rules' number, `arcade <seed> …`, are rules 1.)
  */
 export function formatArcadeRun(run: ArcadeRun): string {
   const moves = run.moves.map((m) => `${m.tick}${DIR_CHAR[m.dir]}`).join(',');
-  return `arcade ${run.seed} ${run.tick} ${moves}`.trimEnd();
+  return `arcade/${RULES} ${run.seed} ${run.tick} ${moves}`.trimEnd();
 }
 
-/** formatArcadeRun's text read back, or null if it is not one. */
-export function parseArcadeRun(
-  text: string,
-): { seed: number; end: number; moves: ArcadeMove[] } | null {
-  const m = /^arcade (\d+) (\d+)(?: ([\dudlr,]*))?$/.exec(text.trim());
+/** A run's text read back: its rules' number, seed, end tick and moves. */
+export interface ParsedArcadeRun {
+  rules: number;
+  seed: number;
+  end: number;
+  moves: ArcadeMove[];
+}
+
+/** formatArcadeRun's text read back (of any rules' number), or null if it is not one. */
+export function parseArcadeRun(text: string): ParsedArcadeRun | null {
+  const m = /^arcade(?:\/([1-9]\d{0,5}))? (\d+) (\d+)(?: ([\dudlr,]*))?$/.exec(text.trim());
   if (!m) return null;
   const moves: ArcadeMove[] = [];
-  for (const part of (m[3] ?? '').split(',').filter(Boolean)) {
+  for (const part of (m[4] ?? '').split(',').filter(Boolean)) {
     const mv = /^(\d+)([udlr])$/.exec(part);
     if (!mv) return null;
     moves.push({ tick: Number(mv[1]), dir: CHAR_DIR[mv[2]!]! });
   }
-  return { seed: Number(m[1]), end: Number(m[2]), moves };
+  return { rules: Number(m[1] ?? 1), seed: Number(m[2]), end: Number(m[3]), moves };
+}
+
+/** A run replayed by replayParsed: what the records Worker ranks and keeps. */
+export interface ReplayedArcadeRun {
+  seed: number;
+  /** the ticks it lasted: its score */
+  ticks: number;
+  /** whether it ended (a run still going at its end tick is no run) */
+  dead: boolean;
+  /** the run as this rules' formatArcadeRun writes it */
+  text: string;
+}
+
+/**
+ * A parsed run played again with these rules (the records Worker's entry point, the same in each
+ * frozen copy of older rules): null for a move refused, or a run longer than MAX_RUN_TICKS.
+ */
+export function replayParsed(p: ParsedArcadeRun): ReplayedArcadeRun | null {
+  const run = replayArcade(p.seed, p.moves, p.end);
+  if (!run) return null;
+  return {
+    seed: run.seed,
+    ticks: run.tick,
+    dead: run.status === 'dead',
+    text: formatArcadeRun(run),
+  };
 }

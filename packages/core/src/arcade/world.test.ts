@@ -19,6 +19,9 @@ import {
   phaseOfColumn,
   TICK_MS,
   replayArcade,
+  replayParsed,
+  MAX_RUN_TICKS,
+  RULES,
 } from './world';
 
 const strip = (run: ArcadeRun, cols: number): string =>
@@ -311,22 +314,45 @@ describe('arcade keys, doors and gravel', () => {
 });
 
 describe('arcade run as text', () => {
-  it('reads back what it writes, and replays to the same end', () => {
+  it('reads back what it writes, its rules number first, and replays to the same end', () => {
     const run = randomRun(21, 2000);
     const text = formatArcadeRun(run);
-    expect(text).toMatch(/^arcade 21 \d+ /);
+    expect(text).toMatch(new RegExp(`^arcade/${RULES} 21 \\d+ `));
     const back = parseArcadeRun(text)!;
+    expect(back.rules).toBe(RULES);
     expect(back.seed).toBe(21);
     expect(back.moves).toEqual(run.moves);
     const again = replayArcade(back.seed, back.moves, back.end)!;
     expect(again.player).toEqual(run.player);
     expect(again.tick).toBe(run.tick);
+    expect(replayParsed(back)).toEqual({
+      seed: 21,
+      ticks: run.tick,
+      dead: run.status === 'dead',
+      text,
+    });
+  });
+
+  it('reads a text written before the rules number as rules 1', () => {
+    expect(parseArcadeRun('arcade 5 8 4r')).toEqual({
+      rules: 1,
+      seed: 5,
+      end: 8,
+      moves: [{ tick: 4, dir: 'right' }],
+    });
+    expect(parseArcadeRun('arcade/7 5 0')).toEqual({ rules: 7, seed: 5, end: 0, moves: [] });
   });
 
   it('refuses what is not a run', () => {
     expect(parseArcadeRun('hello')).toBeNull();
     expect(parseArcadeRun('arcade 1 2 3x')).toBeNull();
-    expect(parseArcadeRun('arcade 5 0')).toEqual({ seed: 5, end: 0, moves: [] });
+    expect(parseArcadeRun('arcade/0 1 2')).toBeNull();
+    expect(parseArcadeRun('arcade/x 1 2')).toBeNull();
+    expect(parseArcadeRun('arcade 5 0')).toEqual({ rules: 1, seed: 5, end: 0, moves: [] });
+  });
+
+  it('replays nothing longer than the Worker does', () => {
+    expect(replayParsed({ rules: RULES, seed: 1, end: MAX_RUN_TICKS + 1, moves: [] })).toBeNull();
   });
 });
 

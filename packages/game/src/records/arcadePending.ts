@@ -18,7 +18,7 @@ export interface ArcadeSent {
 }
 
 /** Answers after which the run is tried again at a later launch. */
-export const ARCADE_RETRY: ReadonlySet<string> = new Set(['network', 'server', 'origin']);
+export const ARCADE_RETRY: ReadonlySet<string> = new Set(['network', 'server', 'origin', 'newer']);
 // (everything else is dropped without a message)
 
 /** At most this many runs wait (the longest ones, which rank best). */

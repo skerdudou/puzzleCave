@@ -1257,7 +1257,11 @@ export class ArcadeScene extends Phaser.Scene {
           ? t('arcadeRank', { n: o.rank })
           : o.sent === 'queued'
             ? t('arcadeQueued')
-            : '',
+            : o.sent === 'later'
+              ? t('arcadeLater')
+              : o.sent === 'outdated'
+                ? t('arcadeOutdated')
+                : '',
       );
       stack();
       this.placeCentred();

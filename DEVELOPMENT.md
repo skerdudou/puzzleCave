@@ -262,6 +262,30 @@ release is built without the button. Without the mode, the release neither downl
 music at start-up nor precaches it (`vite.config.ts` leaves `Chasing-Villains.mp3` out of the
 service worker), and `build-site.sh` fails if the release's `sw.js` names it.
 
+### Arcade rules
+
+The records Worker scores an arcade run by replaying it. `arcade.RULES`
+(`packages/core/src/arcade/world.ts`) numbers what a list of moves does: the pieces, the fire, the
+reach, the rocks, the bonuses. A run's text carries it (`arcade/<rules> <seed> <end> <moves>`; a text
+without it is rules 1). The Worker replays the current rules with the core and older ones with a
+frozen copy (`packages/records/src/arcadeRules/v<N>/`), each until its day in `frozen.json`, but
+only with its variable `ARCADE_GRACE` set to `1` (`wrangler.toml`; `0` until the arcade is in the
+release). Otherwise, or after that day, an older run is refused as `outdated`, and the game says
+so on the end screen. A run of rules newer than the Worker's is refused as `newer` and the game
+sends it again later.
+
+To change the rules (`packages/core/src/arcade/rules.test.ts` fails on any change to the engine
+and tells you to do this):
+
+1. Before the change, run `npm run arcade:freeze`. It copies the current engine into
+   `arcadeRules/v<RULES>/`, records its print and `acceptUntil` (today + 7 days) in
+   `frozen.json`, and regenerates `frozen.gen.ts`. Never edit a frozen copy: a test checks its print.
+2. Raise `RULES`, make the change, and pin the new prints in `rules.test.ts`.
+3. Deploy the Worker together with the preview (`npm run deploy` in `packages/records`).
+
+A change to the engine that no run can feel (a comment, a rename, a refactor) needs only the code
+print re-pinned. `acceptUntil` can be moved by hand in `frozen.json`; deploy the Worker afterwards.
+
 ## Live records (Cloudflare Worker)
 
 `packages/records` is a Cloudflare Worker (free plan) that keeps a top 10 of the best solutions of

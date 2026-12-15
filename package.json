@@ -21,6 +21,7 @@
     "improve": "tsx packages/tools/src/cli.ts improve",
     "plan": "tsx packages/tools/src/cli.ts plan",
     "subgoal": "tsx packages/tools/src/cli.ts subgoal",
+    "arcade:freeze": "tsx packages/records/scripts/freezeArcade.ts",
     "longrun": "tsx packages/tools/src/cli.ts longrun",
     "certify": "tsx packages/tools/src/cli.ts certify",
     "explore": "tsx packages/tools/src/cli.ts explore",

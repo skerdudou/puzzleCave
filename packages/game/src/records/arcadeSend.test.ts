@@ -76,6 +76,15 @@ describe('sendArcadeRun', () => {
     ).toEqual({ sent: 'queued' });
   });
 
+  test('the Worker not updated yet: kept, sent later; the game not updated in time: said', async () => {
+    expect(
+      await sendArcadeRun(sub, deps([{ run: TEXT, answer: { ok: false, reason: 'newer' } }])),
+    ).toEqual({ sent: 'later' });
+    expect(
+      await sendArcadeRun(sub, deps([{ run: TEXT, answer: { ok: false, reason: 'outdated' } }])),
+    ).toEqual({ sent: 'outdated' });
+  });
+
   test('refused for good (not ranked, seed taken…): nothing said', async () => {
     for (const reason of ['not-ranked', 'seed-taken', 'bad-run'] as const)
       expect(

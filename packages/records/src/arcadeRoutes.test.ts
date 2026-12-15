@@ -154,7 +154,7 @@ describe('POST /arcade/submit', () => {
       'nonsense',
       '',
       // a move at a tick the run is long past
-      r.run.replace(/^arcade (\d+) (\d+)/, 'arcade $1 $2 0r,0r'),
+      r.run.replace(/^(arcade\/\d+ \d+ \d+)/, '$1 0r,0r'),
       // a run not dead at its end
       'arcade 5 100',
       'arcade 5 0',
@@ -163,6 +163,17 @@ describe('POST /arcade/submit', () => {
         status: 200,
         body: { ok: false, reason: 'bad-run' },
       });
+    expect(await store.board()).toEqual([]);
+  });
+
+  it('refuses a run of rules newer than its own (newer: the game sends it again later)', async () => {
+    const store = new MemoryArcadeStore();
+    const r = played(5);
+    const ahead = r.run.replace(/^arcade\/\d+/, `arcade/${arcade.RULES + 1}`);
+    expect((await submit(store, { run: ahead, id: ME })).body).toEqual({
+      ok: false,
+      reason: 'newer',
+    });
     expect(await store.board()).toEqual([]);
   });
 

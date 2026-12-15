@@ -1,7 +1,9 @@
 // The arcade routes: GET /arcade/board gives the top 100, POST /arcade/submit takes a run's text
-// and ranks it. Every run is played again with the core's deterministic engine: the score is the
-// replay's ticks, never what the client claims.
+// and ranks it. Every run is played again with the deterministic engine of its rules (the core's,
+// or a frozen copy of older ones: arcadeRules): the score is the replay's ticks, never what the
+// client claims.
 import { arcade, isTrigramAllowed } from '@puzzlecave/core';
+import { engineFor, rulesOf } from './arcadeRules';
 import { ARCADE_TOP, type ArcadeRow, type ArcadeStore } from './arcadeStore';
 import { ownerOf, RANKING_ID_RE } from './owner';
 import { ANONYMOUS } from './submit';
@@ -14,6 +16,10 @@ export type ArcadeReason =
   | 'seed-taken'
   | 'not-ranked'
   | 'no-ranking'
+  /** rules no longer accepted (the game was not updated in time) */
+  | 'outdated'
+  /** rules newer than this Worker's (it is deployed after the game): worth sending again */
+  | 'newer'
   | 'server';
 
 /** A route's answer and its HTTP status. */
@@ -40,12 +46,14 @@ const before = (ticks: number, at: number, row: ArcadeRow) =>
 
 /**
  * POST /arcade/submit `{run, id?, by?}`: `run` is formatArcadeRun's text, `by` ANONYMOUS (the
- * default) or an allowed trigram. A run sent without an id is never ranked.
+ * default) or an allowed trigram. A run sent without an id is never ranked. `grace`: older rules
+ * are replayed while accepted (the Worker's ARCADE_GRACE), else only the current ones.
  */
 export async function submitArcade(
   input: unknown,
   store: ArcadeStore,
   now: number,
+  grace = false,
 ): Promise<ArcadeAnswer> {
   const f = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
   const { run: text, id, by = ANONYMOUS } = f;
@@ -54,14 +62,18 @@ export async function submitArcade(
     return refused('bad-request', 400);
   if (typeof by !== 'string' || (by !== ANONYMOUS && !isTrigramAllowed(by)))
     return refused('bad-request', 400);
-  const parsed = arcade.parseArcadeRun(text);
+  const rules = rulesOf(text);
+  if (rules === null) return refused('bad-run');
+  const engine = engineFor(rules, now, grace);
+  if (engine === 'newer' || engine === 'outdated') return refused(engine);
+  const parsed = engine.parseArcadeRun(text);
   if (!parsed) return refused('bad-run');
   if (parsed.end > arcade.MAX_RUN_TICKS) return refused('too-long');
   if (id === undefined) return refused('no-ranking');
   // the run is played again: a refused move, or a player not dead by the end, is no run
-  const played = arcade.replayArcade(parsed.seed, parsed.moves, parsed.end);
-  if (!played || played.status !== 'dead') return refused('bad-run');
-  const ticks = played.tick;
+  const played = engine.replayParsed(parsed);
+  if (!played || !played.dead) return refused('bad-run');
+  const ticks = played.ticks;
   const owner = await ownerOf(id);
   const rows = await store.board();
   const own = rows.find((r) => r.owner === owner);
@@ -77,7 +89,7 @@ export async function submitArcade(
     by,
     ticks,
     at: now,
-    run: arcade.formatArcadeRun(played),
+    run: played.text,
   });
   // the board as it is now (others may have written meanwhile)
   const rank = (await store.board()).findIndex((r) => r.owner === owner) + 1;

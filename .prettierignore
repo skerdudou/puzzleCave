@@ -3,3 +3,4 @@ dist
 levels
 *.md
 packages/game/public
+packages/records/src/arcadeRules/v*/
