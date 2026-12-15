@@ -13,8 +13,25 @@ import { onSceneKeyDown } from '../input/sceneKeys';
 import { konamiEntered } from '../konami';
 import { preloadMusic, syncMusic } from '../music';
 import { PREVIEW, PREVIEW_SHA } from '../preview';
-import { COLORS, KeyFocus, dpr, makeButton, px, sameWidth, textStyle } from '../ui';
+import { menuBlockLayout } from '../menuLayout';
+import { COLORS, KeyFocus, dpr, makeButton, px, sameWidth, textStyle, uiScale } from '../ui';
 import { version } from '../../package.json';
+
+/** The title and the column placed by menuBlockLayout (their origins at their centres). */
+function placeMenuBlock(
+  title: Phaser.GameObjects.Text,
+  buttons: readonly Phaser.GameObjects.Text[],
+  height: number,
+): void {
+  const { titleY, buttonYs } = menuBlockLayout(
+    height,
+    title.height,
+    buttons.map((b) => b.height),
+    dpr() * uiScale(),
+  );
+  title.setY(titleY);
+  buttons.forEach((b, i) => b.setY(buttonYs[i]!));
+}
 
 export class MenuScene extends Phaser.Scene {
   constructor() {
@@ -23,7 +40,7 @@ export class MenuScene extends Phaser.Scene {
   create(): void {
     const cx = this.scale.width / 2;
     const cy = this.scale.height / 2;
-    this.add.text(cx, cy - px(90), 'puzzleCave', textStyle(36, COLORS.accent)).setOrigin(0.5);
+    const title = this.add.text(cx, cy, 'puzzleCave', textStyle(36, COLORS.accent)).setOrigin(0.5);
     // the version (package.json), small and dim at the bottom; on the preview of main
     // (src/preview.ts), which commit too, and whether author mode (?dev) is on
     const where = PREVIEW ? ` · preview · main · ${PREVIEW_SHA}${app.author ? ' · dev' : ''}` : '';
@@ -44,14 +61,19 @@ export class MenuScene extends Phaser.Scene {
       { id: 'achievements', label: t('achievements'), size: 16, press: trophies },
     ];
     const items: { id: string; button: Phaser.GameObjects.Text; press: () => void }[] = column.map(
-      (c, i) => ({
+      (c) => ({
         id: c.id,
-        button: makeButton(this, cx, cy + (i === 0 ? 0 : px(8 + 48 * i)), c.label, c.press, c.size),
+        button: makeButton(this, cx, cy, c.label, c.press, c.size),
         press: c.press,
       }),
     );
     // one column of buttons as wide as the widest
     sameWidth(items.map((i) => i.button));
+    placeMenuBlock(
+      title,
+      items.map((i) => i.button),
+      this.scale.height,
+    );
     // the arcade's music decoded meanwhile, so that a run starts with it
     if (ARCADE_ON && app.data.settings.sound) preloadMusic(this, 'music-arcade');
     // the credits: small, in the bottom left corner (off the menu's column)

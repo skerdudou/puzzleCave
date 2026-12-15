@@ -57,7 +57,7 @@ const BEHIND = 0.5;
  * The play zone (the fire's BEHIND columns, the whole reach and the preview) is this many times
  * as wide as the view's reach: the view shows part of it, scrolling with the player.
  */
-const ZONE = 1.5;
+const ZONE = 2;
 /** The red glow on the view's left edge while the fire is out of sight: its width, cells. */
 const GLOW_CELLS = 2.5;
 /** Its strongest alpha, at the view's very edge. */
@@ -124,7 +124,7 @@ const easeOut = (p: number): number => 1 - (1 - p) ** 3;
 /**
  * The arcade mode: an endless cave going right, a wall of fire coming from the left, faster and
  * faster; water, then falling rocks. The play zone follows the fire: the player can go no further
- * than its right edge (reachAt, a rule of the run). The view shows two thirds of the zone's reach
+ * than its right edge (reachAt, a rule of the run). The view shows half of the zone's reach
  * and scrolls in it with the player (cameraOffset); the fire out of sight, a red glow on the
  * view's left edge tells how near it is. The run's rules are the core's (arcade/world.ts);
  * this scene only draws it (the fire: ArcadeFire, the terrain: ArcadePages) and feeds it the
@@ -689,7 +689,7 @@ export class ArcadeScene extends Phaser.Scene {
 
   /**
    * The window of cells and its zoom: `rows` rows (the open band and its two walls) by the fire's
-   * BEHIND columns, two thirds of the reach (1 / ZONE) and the preview past it (growing with the
+   * BEHIND columns, half of the reach (1 / ZONE) and the preview past it (growing with the
    * cave), as large as fits the free space (fitWindow), centred in it; everything around it
    * opaque. The play zone is as wide with the whole reach: the view scrolls in it (draw). The
    * cells depend on the run only, never on the screen: no player sees further than another. Any

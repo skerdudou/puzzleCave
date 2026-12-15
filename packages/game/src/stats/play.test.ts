@@ -449,6 +449,29 @@ describe('arcade runs', () => {
       ).toEqual(play({ devices: { [A]: counts({ launches: 1 }) } }));
   });
 
+  test('sanitise takes out the runs ended on the start (counted before they counted nowhere)', () => {
+    const old = arcadeOf({
+      runs: 5,
+      bestMs: 90000,
+      byDay: { '2026-12-10': 1, '2026-12-11': 2, '2026-12-14': 2 },
+      durations: [3, 1, 1],
+      deaths: { 'red:0': 2, 'water:1': 3 },
+      pieces: { start: 2, ford7: 3 },
+    });
+    const raw = play({ devices: { [A]: counts({ arcade: old }) } });
+    expect(sanitisePlay(JSON.parse(JSON.stringify(raw)))!.devices[A]!.arcade).toEqual(
+      arcadeOf({
+        runs: 3,
+        bestMs: 90000,
+        // the oldest days lose them (the start runs were counted before 2026-12-12)
+        byDay: { '2026-12-11': 1, '2026-12-14': 2 },
+        durations: [1, 1, 1],
+        deaths: { 'water:1': 3 },
+        pieces: { ford7: 3 },
+      }),
+    );
+  });
+
   test('keepOnly keeps the own arcade counts, a copy', () => {
     const p = play({
       devices: { [A]: counts({ arcade: arcadeOf({ runs: 2, pieces: { a: 1 } }) }) },

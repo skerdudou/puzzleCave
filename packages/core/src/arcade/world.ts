@@ -33,11 +33,11 @@ export const ROWS = STRIP_ROWS;
 /**
  * How far ahead of the red front the player may go, columns: past it, the way is barred like a
  * wall (the screen's right edge). The run goes on at the fire's pace, not the player's. REACH at
- * first, growing with the cave to REACH_MAX. The screen shows two thirds of it at a time and
+ * first, growing with the cave to REACH_MAX. The screen shows half of it at a time and
  * scrolls along with the player (the view, wider as it eases out, stays filled).
  */
-export const REACH = 30;
-export const REACH_MAX = 45;
+export const REACH = 40;
+export const REACH_MAX = 60;
 /** Where the reach is the widest: about where the cave is (BANDS' last step). */
 const REACH_FULL_AT = 170;
 

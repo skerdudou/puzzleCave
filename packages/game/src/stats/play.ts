@@ -111,14 +111,38 @@ function sanitiseArcade(raw: unknown): ArcadeCounts | undefined {
   const deaths = keyedCounts(raw.deaths, DEATH_KEY, 12);
   const pieces = keyedCounts(raw.pieces, PIECE_KEY, ARCADE_MAX_PIECES);
   if (!byDay || !deaths || !pieces) return undefined;
-  return {
+  return withoutStartRuns({
     runs: raw.runs,
     bestMs: raw.bestMs,
     byDay,
     durations: [...(durations as number[])],
     deaths,
     pieces,
+  });
+}
+
+/**
+ * The counts less the runs ended on the start, which the game counted until 2026-12-12 (they
+ * count nowhere since: countArcadeRun): each was a run, a death to the fire in phase 0, in the
+ * first duration bucket, on a day among the oldest. Taken out where the save is read, so that the
+ * saves sent to the stats send them clean (the user, 2026-12-15).
+ */
+function withoutStartRuns(a: ArcadeCounts): ArcadeCounts {
+  const n = a.pieces[arcade.START_PIECE] ?? 0;
+  if (n === 0) return a;
+  delete a.pieces[arcade.START_PIECE];
+  a.runs = Math.max(0, a.runs - n);
+  const less = (rec: Record<string, number>, key: string, by: number): number => {
+    const taken = Math.min(rec[key] ?? 0, by);
+    if ((rec[key] ?? 0) - taken > 0) rec[key] = rec[key]! - taken;
+    else delete rec[key];
+    return taken;
   };
+  less(a.deaths, 'red:0', n);
+  if (a.durations.length > 0) a.durations[0] = Math.max(0, a.durations[0]! - n);
+  let left = n;
+  for (const day of Object.keys(a.byDay).sort()) if (left > 0) left -= less(a.byDay, day, left);
+  return a;
 }
 
 function sanitiseCounts(raw: unknown): DeviceCounts | undefined {

@@ -206,17 +206,17 @@ test('a direction held through "GO !" walks at GO, at most 10 steps a second', a
   expect(s.player.x - start.player.x).toBeLessThanOrEqual(s.tick / 4 + 1);
 });
 
-test('the view scrolls in a zone 1.5 times as wide: at its left at the start, at its right with the player far ahead, the fire then glowing on its edge', async ({
+test('the view scrolls in a zone twice as wide: at its left at the start, at its right with the player far ahead, the fire then glowing on its edge', async ({
   page,
 }) => {
   await preload(page);
   await openArcade(page);
   await live(page, 4);
   const start = (await arcadeState(page))!;
-  // the reach is 30 columns at first; the view shows two thirds of it, the zone all of it
-  expect(start.limitX - start.redX).toBeGreaterThanOrEqual(29);
-  expect(start.limitX - start.redX).toBeLessThanOrEqual(30);
-  expect(start.zone.cols - start.window.cols).toBeCloseTo(10, 0);
+  // the reach is 40 columns at first; the view shows half of it, the zone all of it
+  expect(start.limitX - start.redX).toBeGreaterThanOrEqual(39);
+  expect(start.limitX - start.redX).toBeLessThanOrEqual(40);
+  expect(start.zone.cols - start.window.cols).toBeCloseTo(20, 0);
   // the player near the zone's left edge: the view near its left too
   const room = start.zone.cols - start.window.cols;
   expect(start.zone.offset).toBeLessThan(0.25 * room);
