@@ -15,7 +15,7 @@ seed and its moves, and ranked.
 - **The run** (`packages/core/src/arcade`, pure and deterministic): ticks of 25 ms; a move at
   most every 4 ticks (so two moves never share a tick); a run is its seed and its moves
   `(tick, dir)`, and `replayArcade` plays it again exactly.
-- **The fire**: comes from the left at 1.5 columns a second, 2 after 5 s (in a straight line), 2 until a minute, then 0.1 more each minute, smoothly, up to 3 from 11 minutes (the user, 2026-12-15; before: 1.8, rising to 2.2 between 2 and 4 minutes, steady after, 2026-12-13);
+- **The fire**: comes from the left at 1.5 columns a second, 2 after 5 s (in a straight line), 2 until 45 s, then 0.15 more each minute, smoothly, up to 3 from about 7 min 25 s (the user, 2026-12-15; before: 1.8, rising to 2.2 between 2 and 4 minutes, steady after, 2026-12-13);
   the player dies when it reaches the middle of their cell. Drawn as a wall of fire (breathing
   gradient, waving flames, embers).
 - **The reach**: the player may go no further than `reachAt(redX)` columns ahead of the fire,

@@ -181,8 +181,8 @@ export const BANDS: readonly (readonly [number, number])[] = [
 /**
  * The red zone's speed, columns a second (the user's choice, 2026-12-15): RED_START_SPEED at GO,
  * up to RED_SPEED in a straight line over the first RED_START_S, RED_SPEED until RED_RAMP_FROM_S,
- * then RED_RAMP more each minute, growing smoothly up to RED_SPEED_MAX (2.1 at 2 min, 2.5 at
- * 6 min, 3 from 11 min on). Before: 1.8, then up to 2.2 between 2 and 4 min. The late pieces take
+ * then RED_RAMP more each minute, growing smoothly up to RED_SPEED_MAX (about 2.2 at 2 min, 2.6
+ * at 5 min, 3 from 7 min 25 s on). Before: 1.8, then up to 2.2 between 2 and 4 min. The late pieces take
  * about 2.9 steps a column: 3 asks some 8.7 steps a second of the 10 a player can walk (3.5 asked
  * more than 10: impossible).
  */
@@ -190,9 +190,9 @@ export const RED_START_SPEED = 1.5;
 const RED_START_S = 5;
 export const RED_SPEED = 2;
 export const RED_SPEED_MAX = 3;
-const RED_RAMP_FROM_S = 60;
+const RED_RAMP_FROM_S = 45;
 /** columns a second gained each minute after RED_RAMP_FROM_S */
-const RED_RAMP = 0.1;
+const RED_RAMP = 0.15;
 /** The red zone's speed at `seconds` into the run. */
 export function redSpeed(seconds: number): number {
   if (seconds < RED_START_S)
