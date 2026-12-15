@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { clickScrolled } from './options';
 import { defaultSave, type Settings } from '../src/save';
 import { encodedSave, storedSave } from './storedSave';
+import { menuButton } from './menuButton';
 
 const debug = (page: Page) =>
   page.evaluate(() => (window as unknown as { __pc?: Record<string, unknown> }).__pc ?? {});
@@ -11,7 +12,7 @@ const button = async (page: Page, id: string) =>
 test('the language is picked from a drop-down list', async ({ page }) => {
   await page.goto('/');
   await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
-  await page.mouse.click(640, 360 + 104); // Options button, under Play and Arcade (1280×720 viewport)
+  await page.mouse.click(...(await menuButton(page, 'options')));
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
   expect((await debug(page)).lang).toBe('en');
 
@@ -55,7 +56,7 @@ test('the drop-down list is reported open only once it answers clicks (slow fram
   });
   await page.goto('/');
   await expect.poll(async () => (await debug(page)).scene, { timeout: 15_000 }).toBe('Menu');
-  await page.mouse.click(640, 360 + 104);
+  await page.mouse.click(...(await menuButton(page, 'options')));
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
 
   const [lx, ly] = await button(page, 'lang');
@@ -74,7 +75,7 @@ test('the drop-down list is reported open only once it answers clicks (slow fram
 test('graphics toggles persist', async ({ page }) => {
   await page.goto('/');
   await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
-  await page.mouse.click(640, 360 + 104);
+  await page.mouse.click(...(await menuButton(page, 'options')));
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
   const settings = async (): Promise<Partial<Settings>> => (await storedSave(page))?.settings ?? {};
   expect((await debug(page)).settings).toMatchObject({
@@ -93,7 +94,7 @@ test('graphics toggles persist', async ({ page }) => {
 
   await page.reload();
   await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
-  await page.mouse.click(640, 360 + 104);
+  await page.mouse.click(...(await menuButton(page, 'options')));
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
   expect((await debug(page)).settings).toMatchObject({
     torchlight: false,
@@ -106,7 +107,7 @@ test('graphics toggles persist', async ({ page }) => {
 test('the anonymous statistics switch: off drops the id, on draws a new one', async ({ page }) => {
   await page.goto('/');
   await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
-  await page.mouse.click(640, 360 + 104);
+  await page.mouse.click(...(await menuButton(page, 'options')));
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
   const id = async () => (await storedSave(page))?.stats?.id;
   const first = await id();
@@ -124,7 +125,7 @@ test('the anonymous statistics switch: off drops the id, on draws a new one', as
 test('the ranking: taking part draws an id, "do not take part" drops it', async ({ page }) => {
   await page.goto('/');
   await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
-  await page.mouse.click(640, 360 + 104);
+  await page.mouse.click(...(await menuButton(page, 'options')));
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
   const ranking = async () => (await storedSave(page))?.ranking;
 
@@ -156,7 +157,7 @@ test('the ranking: a choice then "do not take part" twice, on slow frames', asyn
   });
   await page.goto('/');
   await expect.poll(async () => (await debug(page)).scene, { timeout: 15_000 }).toBe('Menu');
-  await page.mouse.click(640, 360 + 104);
+  await page.mouse.click(...(await menuButton(page, 'options')));
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
   const ranking = async () => (await storedSave(page))?.ranking;
 
@@ -189,7 +190,7 @@ test('the ranking: "my initials" always asks for them, a cancel keeps the choice
   );
   await page.goto('/');
   await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
-  await page.mouse.click(640, 360 + 104);
+  await page.mouse.click(...(await menuButton(page, 'options')));
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
   const ranking = async () => (await storedSave(page))?.ranking;
 

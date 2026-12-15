@@ -2,6 +2,7 @@ import { expect, test, type CDPSession, type Page } from '@playwright/test';
 import { zoneAt, zoneDir, type Box, type TouchControl } from '../src/input/tapZones';
 import type { Settings } from '../src/save';
 import { encodedSave, storedSave } from './storedSave';
+import { menuButton } from './menuButton';
 
 // A phone: touch screen, portrait, 2 device pixels per CSS pixel.
 test.use({ viewport: { width: 390, height: 740 }, hasTouch: true, deviceScaleFactor: 2 });
@@ -331,7 +332,7 @@ test('options: the touch control switches, hides the drag distance, is saved and
 }) => {
   await page.goto('/');
   await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
-  await page.touchscreen.tap(390 / 2, 740 / 2 + 104); // Options, under Play and Arcade
+  await page.touchscreen.tap(...(await menuButton(page, 'options')));
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
   const buttons = async () => (await debug(page)).buttons!;
   expect(await buttons()).toHaveProperty('dragMode');

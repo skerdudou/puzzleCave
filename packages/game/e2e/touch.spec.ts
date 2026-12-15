@@ -1,5 +1,6 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 import { storedSave } from './storedSave';
+import { menuButton } from './menuButton';
 
 // A phone: touch screen, portrait, 2 device pixels per CSS pixel (the drag is measured in CSS px).
 test.use({ viewport: { width: 390, height: 740 }, hasTouch: true, deviceScaleFactor: 2 });
@@ -213,7 +214,7 @@ test('options: drag distance and vibrations are saved and used', async ({ page }
   await recordVibrations(page);
   await page.goto('/');
   await expect.poll(() => field(page, 'scene')).toBe('Menu');
-  await page.touchscreen.tap(390 / 2, 740 / 2 + 104); // Options, under Play and Arcade
+  await page.touchscreen.tap(...(await menuButton(page, 'options')));
   await expect.poll(() => field(page, 'scene')).toBe('Options');
   const button = async (id: string) =>
     ((await field(page, 'buttons')) as Record<string, [number, number]>)[id]!;

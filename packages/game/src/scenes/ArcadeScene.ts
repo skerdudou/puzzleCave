@@ -783,8 +783,9 @@ export class ArcadeScene extends Phaser.Scene {
     // over the whole zone (the view may scroll anywhere in it), up to the reach's edge, not to
     // the preview's end: the preview is only a glimpse, and its bands must not change the zoom
     // before the run gets there. The fire's side, not the view's: the zoom never depends on
-    // where the player stands.
-    const edge = this.run.redX + reachAt(this.run.redX);
+    // where the player stands. The reach the view is made for (viewReach), not the run's: the zoom
+    // as it was before the reach was 60 all along.
+    const edge = this.run.redX + viewReach(this.run.redX);
     let rows = 0;
     for (let x = Math.floor(this.run.redX - BEHIND); x <= edge; x += 4)
       rows = Math.max(rows, bandAt(x).rows);

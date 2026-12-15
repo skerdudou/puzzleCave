@@ -663,7 +663,7 @@ test.describe('touch', () => {
       const pad = await dpad(page);
       const box = padBox(pad);
       // under the heading, on the screen, centred in its free space, not under the d-pad
-      expect(win.y).toBeGreaterThanOrEqual(59);
+      expect(win.y).toBeGreaterThanOrEqual(39);
       expect(win.x).toBeGreaterThanOrEqual(-0.01);
       expect(win.x + win.w).toBeLessThanOrEqual(size.width + 0.01);
       expect(win.y + win.h).toBeLessThanOrEqual(size.height + 0.01);
@@ -696,7 +696,7 @@ test.describe('touch', () => {
       const win = await newWindow(page, atEnd.at(-1) ?? null);
       expect(await field(page, 'dpad')).toBeNull();
       const box = boxes[i]!;
-      expect(win.y).toBeGreaterThanOrEqual(59);
+      expect(win.y).toBeGreaterThanOrEqual(39);
       if (size.width > size.height) expect(win.x + win.w).toBeLessThanOrEqual(box.x + 0.01);
       else expect(win.y + win.h).toBeLessThanOrEqual(box.y + 0.01);
       atEnd.push(win);

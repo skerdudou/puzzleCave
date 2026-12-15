@@ -1,4 +1,5 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { menuButton } from './menuButton';
 
 // A phone in landscape: the options are taller than the screen and scroll.
 const PHONE = { viewport: { width: 740, height: 360 }, hasTouch: true, deviceScaleFactor: 2 };
@@ -58,7 +59,7 @@ async function openOptions(page: Page): Promise<void> {
   await page.goto('/');
   await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
   const { width, height } = page.viewportSize()!;
-  await page.mouse.click(width / 2, height / 2 + 104); // Options, under Play and Arcade
+  await page.mouse.click(...(await menuButton(page, 'options')));
   await expect.poll(async () => (await debug(page)).scene).toBe('Options');
 }
 
@@ -157,7 +158,7 @@ test.describe('phone in landscape', () => {
     await f.tap(bx, by);
     await expect.poll(async () => (await debug(page)).scene).toBe('Menu');
     // coming back: the top again
-    await page.mouse.click(370, 180 + 104);
+    await page.mouse.click(...(await menuButton(page, 'options')));
     await expect.poll(async () => (await debug(page)).scene).toBe('Options');
     expect((await debug(page)).scrollY).toBe(0);
   });
