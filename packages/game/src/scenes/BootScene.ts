@@ -14,6 +14,7 @@ import {
 } from '../render/smoothing';
 import { t } from '../i18n';
 import { prefetchMusic } from '../music';
+import { clockArt } from '../render/clockArt';
 import { makeButton, px, textStyle } from '../ui';
 
 export const TEXTURES = [
@@ -81,6 +82,8 @@ export class BootScene extends Phaser.Scene {
         );
     // the pebbles at the foot of a barrel on gravel, made from their pixels
     addPixels(this.textures, FOOT_TEXTURE, footArt(16), false, false);
+    // the arcade's clock (a bonus), drawn in code
+    addPixels(this.textures, 'CLOCK', clockArt(), false, false);
     // the sprites that move, smoothed once (the board smooths its terrain itself)
     for (const key of [...SMOOTH_SPRITES, ...SUNK_TEXTURES])
       if (this.textures.exists(key))

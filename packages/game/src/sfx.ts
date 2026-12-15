@@ -29,6 +29,8 @@ export const SOUNDS = {
   // the arcade's countdown: a short beep on "3", "2", "1", an octave higher and longer on "GO !"
   count: [0.6, 0, 660, 0.005, 0.07, 0.1, 0],
   countGo: [0.7, 0, 1320, 0.005, 0.16, 0.22, 0],
+  // the arcade's clock picked (the fire stands still): a quick tick-tock, high then lower
+  clock: [0.5, 0, 1400, 0, 0.02, 0.04, 0, 1, 0, 0, -500, 0.07, 0.14],
 } as const satisfies Record<string, readonly number[]>;
 export type Sfx = keyof typeof SOUNDS;
 

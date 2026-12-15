@@ -49,7 +49,14 @@ const QUIT_WARN_MS = 450;
 const QUIT_SHOW_MS = 600;
 const ROCK_TEX = 'ARCADE_ROCK';
 /** The art of what stands on a cell. */
-const THING_TEX: Record<arcade.Thing, string> = { block: 'BLOCK', key: 'KEY', door: 'DOOR' };
+const THING_TEX: Record<arcade.Thing, string> = {
+  block: 'BLOCK',
+  key: 'KEY',
+  door: 'DOOR',
+  clock: 'CLOCK',
+};
+/** The heading's icons (the keys carried, the clock while the fire stands still), CSS px. */
+const HUD_ICON = 16;
 const HUD_H = 40;
 /** Columns of fire in view behind its front, the view at the play zone's left edge. */
 const BEHIND = 0.5;
@@ -188,7 +195,12 @@ export class ArcadeScene extends Phaser.Scene {
   /** everything around the window of cells: opaque, over the cave and under the heading */
   private outside!: Phaser.GameObjects.Graphics;
   private timeText!: Phaser.GameObjects.Text;
+  /** the keys carried: an icon each, or one and "×N" when they do not fit (drawHud) */
+  private keyIcons: Phaser.GameObjects.Image[] = [];
   private keysText!: Phaser.GameObjects.Text;
+  /** while the fire stands still (a clock picked): a clock and the seconds left */
+  private stillIcon!: Phaser.GameObjects.Image;
+  private stillText!: Phaser.GameObjects.Text;
   private bestText!: Phaser.GameObjects.Text;
   private seedText: Phaser.GameObjects.Text | null = null;
   /** the countdown's number in the middle, and how to play under it */
@@ -396,7 +408,15 @@ export class ArcadeScene extends Phaser.Scene {
     this.glow = this.add.image(0, 0, GLOW_TEX).setOrigin(0).setDepth(3).setVisible(false);
     const band = this.add.rectangle(0, 0, 1, 1, COLORS.bg).setOrigin(0).setName('band');
     this.timeText = this.add.text(px(12), px(10), '', textStyle(16, COLORS.accent));
-    this.keysText = this.add.text(0, px(12), '', textStyle(12, COLORS.text)).setDepth(6);
+    this.keysText = this.add
+      .text(0, px(20), '', textStyle(12, COLORS.text))
+      .setOrigin(0, 0.5)
+      .setDepth(6);
+    this.stillIcon = this.add.image(0, px(20), 'CLOCK').setOrigin(0, 0.5).setDepth(6);
+    this.stillText = this.add
+      .text(0, px(20), '', textStyle(12, COLORS.accent))
+      .setOrigin(0, 0.5)
+      .setDepth(6);
     this.bestText = this.add.text(0, px(12), '', textStyle(11, COLORS.dim)).setOrigin(1, 0);
     // the seed, to send with a bug (C copies the whole run): in the bottom left corner, clear of
     // the heading on a narrow screen
@@ -917,6 +937,10 @@ export class ArcadeScene extends Phaser.Scene {
           this.takeThing(e.at);
           sound = 'key';
           break;
+        case 'clockPicked':
+          this.takeThing(e.at);
+          sound = 'clock';
+          break;
         case 'doorOpened':
           this.takeThing(e.at);
           sound = 'door';
@@ -1058,12 +1082,9 @@ export class ArcadeScene extends Phaser.Scene {
     const glow = fresh ? 0 : fireGlow(this.camX - redNow);
     this.drawGlow(glow);
     this.timeText.setText(formatTime(r.elapsedMs));
-    // the keys carried, beside the time (none: nothing shown)
-    this.keysText
-      .setText(r.keys ? `${t('keys')} ${r.keys}` : '')
-      .setX(this.timeText.x + this.timeText.width + px(16));
     const best = app.data.arcade?.best ?? 0;
     this.bestText.setText(best ? t('arcadeBest', { time: formatTime(best) }) : '');
+    this.drawHud(r);
     setDebug({
       arcade: {
         tick: r.tick,
@@ -1150,6 +1171,38 @@ export class ArcadeScene extends Phaser.Scene {
           this.blocks.set(`${x},${y}`, img);
         }
       }
+  }
+
+  /**
+   * Beside the time: while the fire stands still, a clock and the seconds left; then the keys
+   * carried, an icon each, or one icon and "×N" when they do not fit before the record.
+   */
+  private drawHud(r: Run): void {
+    const size = px(HUD_ICON);
+    const gap = px(4);
+    let x = this.timeText.x + this.timeText.width + px(16);
+    const still = r.stillMs;
+    this.stillIcon.setVisible(still > 0);
+    this.stillText.setVisible(still > 0);
+    if (still > 0) {
+      this.stillIcon.setPosition(x, px(20)).setDisplaySize(size, size);
+      x += size + gap;
+      this.stillText.setText(`${Math.ceil(still / 1000)}`).setX(x);
+      x += this.stillText.width + px(12);
+    }
+    const room =
+      (this.bestText.text ? this.bestText.x - this.bestText.width : this.scale.width) - px(12) - x;
+    const fits = r.keys * (size + gap) <= room;
+    const shown = r.keys === 0 ? 0 : fits ? r.keys : 1;
+    while (this.keyIcons.length < shown)
+      this.keyIcons.push(this.add.image(0, px(20), 'KEY').setOrigin(0, 0.5).setDepth(6));
+    this.keyIcons.forEach((icon, i) =>
+      icon
+        .setVisible(i < shown)
+        .setDisplaySize(size, size)
+        .setPosition(x + i * (size + gap), px(20)),
+    );
+    this.keysText.setText(shown === 1 && r.keys > 1 ? `×${r.keys}` : '').setX(x + size + gap);
   }
 
   /** A key picked or a door opened: its image goes once the player is on its cell. */

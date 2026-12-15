@@ -1,6 +1,6 @@
 # Arcade: rules versions in the Worker, keys and clocks on the way
 
-Date: 2026-12-15. Status: designed with the user, waiting for the go to implement.
+Date: 2026-12-15. Status: implemented (rules 2), the switch off until the release.
 
 Two changes, in this order: the rules versions first (Part A), because the bonuses (Part B) are
 the first rules change they serve.

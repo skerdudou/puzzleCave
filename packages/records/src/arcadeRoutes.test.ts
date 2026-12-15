@@ -5,6 +5,8 @@ import { ARCADE_TOP, MemoryArcadeStore, type ArcadeRow } from './arcadeStore';
 import { ownerOf } from './owner';
 import { ARCADE_MAX_BODY, handle, type Env } from './router';
 import { MemoryStore } from './store';
+import * as v1 from './arcadeRules/v1/world';
+import { Rng as v1Rng } from './arcadeRules/v1/rng';
 
 // the router imports the levels, built in memory here (no levels.gen.json needed)
 vi.mock('./levelsData', () => ({ levels: {}, chapters: [] }));
@@ -102,7 +104,9 @@ describe('POST /arcade/submit', () => {
   it("scores the replay, never the client's end tick", async () => {
     const store = new MemoryArcadeStore();
     const r = played(5);
-    const claimed = r.run.replace(`arcade 5 ${r.ticks}`, `arcade 5 ${r.ticks + 3000}`);
+    const head = `arcade/${arcade.RULES} 5`;
+    const claimed = r.run.replace(`${head} ${r.ticks}`, `${head} ${r.ticks + 3000}`);
+    expect(claimed).not.toBe(r.run);
     expect(await submit(store, { run: claimed, id: ME })).toMatchObject({
       body: { ok: true, ticks: r.ticks },
     });
@@ -156,8 +160,8 @@ describe('POST /arcade/submit', () => {
       // a move at a tick the run is long past
       r.run.replace(/^(arcade\/\d+ \d+ \d+)/, '$1 0r,0r'),
       // a run not dead at its end
-      'arcade 5 100',
-      'arcade 5 0',
+      `arcade/${arcade.RULES} 5 100`,
+      `arcade/${arcade.RULES} 5 0`,
     ])
       expect(await submit(store, { run, id: ME })).toEqual({
         status: 200,
@@ -180,7 +184,8 @@ describe('POST /arcade/submit', () => {
   it('refuses a run longer than the Worker replays (too-long)', async () => {
     const store = new MemoryArcadeStore();
     expect(
-      (await submit(store, { run: `arcade 5 ${arcade.MAX_RUN_TICKS + 1}`, id: ME })).body,
+      (await submit(store, { run: `arcade/${arcade.RULES} 5 ${arcade.MAX_RUN_TICKS + 1}`, id: ME }))
+        .body,
     ).toEqual({
       ok: false,
       reason: 'too-long',
@@ -192,7 +197,7 @@ describe('POST /arcade/submit', () => {
     const moves: string[] = [];
     for (let tick = 0; tick < arcade.MAX_RUN_TICKS; tick += 4)
       moves.push(`${tick}${'udlr'[(tick / 4) % 4]}`);
-    const run = `arcade 5 ${arcade.MAX_RUN_TICKS} ${moves.join(',')}`;
+    const run = `arcade/${arcade.RULES} 5 ${arcade.MAX_RUN_TICKS} ${moves.join(',')}`;
     expect(new TextEncoder().encode(run).length).toBeGreaterThan(16 * 1024);
     const out = await submit(store, { run, id: ME, by: 'DEF' });
     expect(out.body.reason).not.toBe('bad-request');
@@ -330,5 +335,59 @@ describe('the ranking identity routes and the arcade row', () => {
     await store.put(row(await ownerOf(OTHER), 2, 90, 10));
     expect((await call(store, '/forget-ranking', { id: ME })).status).toBe(200);
     expect((await store.board()).map((e) => e.seed)).toEqual([2]);
+  });
+});
+
+describe('arcade runs of older rules (a game not updated yet)', () => {
+  /** A run of rules 1 played by the bot with the frozen copy, as a game not updated sends it. */
+  function playedV1(seed: number): string {
+    const run = new v1.ArcadeRun(seed);
+    const rng = new v1Rng(seed ^ 0x5bd1e995);
+    const dirs = ['right', 'right', 'right', 'up', 'down', 'left'] as const;
+    while (run.status === 'playing' && run.tick < v1.MAX_RUN_TICKS) {
+      if (run.canMove() && rng.next() < 0.6) run.move(rng.pick([...dirs]));
+      run.advance();
+    }
+    return v1.formatArcadeRun(run);
+  }
+  const graceEnv = { ...env, ARCADE_GRACE: '1' } as Env;
+  const send = async (store: MemoryArcadeStore, run: string, e: Env) => {
+    const res = await handle(
+      request('/arcade/submit', { method: 'POST', body: JSON.stringify({ run, id: ME }) }),
+      e,
+      { store: new MemoryStore(), arcade: store },
+    );
+    return (await res.json()) as Record<string, unknown>;
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it('replays them with their frozen copy while accepted, with ARCADE_GRACE on', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse('2026-12-20T12:00:00Z'));
+    const run = playedV1(5);
+    expect(run).toMatch(/^arcade\/1 /);
+    const store = new MemoryArcadeStore();
+    const put = vi.spyOn(store, 'put');
+    expect(await send(store, run, graceEnv)).toMatchObject({ ok: true, rank: 1 });
+    // kept as its rules wrote it
+    expect(put.mock.calls[0]![0].run).toBe(run);
+    // a text from before the rules' number is rules 1 too
+    const legacy = playedV1(6).replace(/^arcade\/1 /, 'arcade ');
+    expect(await send(new MemoryArcadeStore(), legacy, graceEnv)).toMatchObject({ ok: true });
+  });
+
+  it('refuses them as outdated with ARCADE_GRACE off, or past their day', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse('2026-12-20T12:00:00Z'));
+    const run = playedV1(5);
+    expect(await send(new MemoryArcadeStore(), run, env)).toEqual({
+      ok: false,
+      reason: 'outdated',
+    });
+    vi.setSystemTime(Date.parse('2027-02-01T00:00:00Z'));
+    expect(await send(new MemoryArcadeStore(), run, graceEnv)).toEqual({
+      ok: false,
+      reason: 'outdated',
+    });
   });
 });

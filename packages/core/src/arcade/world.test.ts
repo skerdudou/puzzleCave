@@ -20,6 +20,9 @@ import {
   TICK_MS,
   replayArcade,
   replayParsed,
+  BONUS_EVERY,
+  CLOCK_TICKS,
+  bonusOf,
   MAX_RUN_TICKS,
   RULES,
 } from './world';
@@ -360,7 +363,7 @@ describe('arcade pieces and phases, for the statistics', () => {
   /** The strip's cell (x, y) in the pieces' legend. */
   const char = (run: ArcadeRun, x: number, y: number): string => {
     const t = run.thing(x, y);
-    if (t) return t === 'block' ? 'B' : t === 'key' ? 'k' : 'D';
+    if (t) return t === 'block' ? 'B' : t === 'key' ? 'k' : t === 'clock' ? 'c' : 'D';
     const c = run.cell(x, y);
     return c === 'wall' ? '#' : c === 'water' ? '~' : c === 'gravel' ? ',' : '.';
   };
@@ -384,7 +387,13 @@ describe('arcade pieces and phases, for the statistics', () => {
         const h = def!.rows.length;
         const at = (rows: readonly string[]) =>
           Array.from({ length: ROWS - h + 1 }, (_, top) => top).some((top) =>
-            rows.every((row, y) => [...row].every((ch, i) => char(run, x + i, top + y) === ch)),
+            rows.every((row, y) =>
+              [...row].every((ch, i) => {
+                const got = char(run, x + i, top + y);
+                // a bonus (a key, a clock) may stand on the entry column's floor
+                return got === ch || (i === 0 && ch === '.' && (got === 'k' || got === 'c'));
+              }),
+            ),
           );
         const drawn = at(def!.rows);
         const upside = at(flipped(def!.rows));
@@ -437,5 +446,74 @@ describe('the fire and the rocks over a long run', () => {
       if (w !== null && w > 0) expect(prev).toBe(w - 1);
     }
     expect(starts).toBeGreaterThan(60);
+  });
+});
+
+describe('arcade bonuses: a key, then a clock, every 100 columns', () => {
+  /** The bonuses of a seed's cave up to `cols`: column, row, kind (clocks only come from them). */
+  function bonuses(seed: number, cols: number) {
+    const run = new ArcadeRun(seed);
+    run.makeUpTo(cols);
+    const found: { x: number; y: number; thing: string }[] = [];
+    for (let x = 1; x < run.width; x++) {
+      // a bonus stands on a piece's first column
+      if (run.pieceAt(x) === run.pieceAt(x - 1)) continue;
+      for (let y = 0; y < ROWS; y++) {
+        const t = run.thing(x, y);
+        if (t === 'clock' || (t === 'key' && x >= BONUS_EVERY)) found.push({ x, y, thing: t });
+      }
+    }
+    return { run, found };
+  }
+
+  it('lays one bonus a step, from column 100 × k, a key then a clock in turn, on floor', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const { run, found } = bonuses(seed, 1000);
+      const steps = found.filter((b) => b.thing === 'clock' || bonusKeys(run, b));
+      expect(steps.length, `seed ${seed}`).toBeGreaterThanOrEqual(8);
+      steps.forEach((b, i) => {
+        expect(b.thing, `seed ${seed} bonus ${i + 1}`).toBe(bonusOf(i + 1));
+        expect(b.x).toBeGreaterThanOrEqual(BONUS_EVERY * (i + 1));
+        expect(run.cell(b.x, b.y)).toBe('floor');
+      });
+    }
+  });
+
+  /** A key on a piece's entry that is a bonus (a key the piece itself has would be elsewhere). */
+  function bonusKeys(run: ArcadeRun, b: { x: number; y: number }): boolean {
+    // the bonus is on the entry cell, its row open on the column before
+    return run.cell(b.x - 1, b.y) !== 'wall';
+  }
+
+  it('a clock picked stops the fire 5 s, the time going on; a second adds its 5 s', () => {
+    const run = new ArcadeRun(1);
+    run.makeUpTo(300);
+    const { x, y } = run.player;
+    // a clock put next to the player (the strip's things are private: the test's hand)
+    const things = (run as unknown as { things: (string | null)[][] }).things;
+    things[x + 1]![y] = 'clock';
+    things[x + 2]![y] = 'clock';
+    const red = run.redX;
+    const events = run.move('right');
+    expect(events).toContainEqual({
+      type: 'clockPicked',
+      at: { x: x + 1, y },
+      until: CLOCK_TICKS,
+    });
+    expect(run.thing(x + 1, y)).toBeNull();
+    for (let i = 0; i < CLOCK_TICKS / 2; i++) run.advance();
+    expect(run.redX).toBe(red);
+    expect(run.stillMs).toBe((CLOCK_TICKS / 2) * TICK_MS);
+    // the second one, half way: 5 s more from what was left
+    expect(run.move('right')).toContainEqual({
+      type: 'clockPicked',
+      at: { x: x + 2, y },
+      until: 2 * CLOCK_TICKS,
+    });
+    while (run.tick < 2 * CLOCK_TICKS) run.advance();
+    expect(run.redX).toBe(red);
+    run.advance();
+    expect(run.redX).toBeGreaterThan(red);
+    expect(run.stillMs).toBe(0);
   });
 });

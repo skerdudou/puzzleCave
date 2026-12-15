@@ -30,7 +30,7 @@ import { Rng } from './rng';
  * its rules (packages/records/src/arcadeRules). Any change to what a run plays like takes a new
  * number, a frozen copy of the old rules first (DEVELOPMENT.md › Arcade rules).
  */
-export const RULES = 1;
+export const RULES = 2;
 
 export const TICK_MS = 25;
 /** The longest run the records Worker replays (15 min): its CPU is bounded. */
@@ -55,9 +55,24 @@ export function reachAt(redX: number): number {
 }
 
 export type Cell = 'floor' | 'gravel' | 'wall' | 'water' | 'rock';
-/** What stands on a cell: a barrel, a key, a door (the game's own rules, step.ts). */
-export type Thing = 'block' | 'key' | 'door';
-const THING_OF: Record<string, Thing> = { B: 'block', k: 'key', D: 'door' };
+/**
+ * What stands on a cell: a barrel, a key, a door (the game's own rules, step.ts), or a clock (the
+ * arcade's own: picked, it stops the fire a while).
+ */
+export type Thing = 'block' | 'key' | 'door' | 'clock';
+const THING_OF: Record<string, Thing> = { B: 'block', k: 'key', D: 'door', c: 'clock' };
+
+/**
+ * The bonuses on the way (the user, 2026-12-15): on the entry cell of the first piece laid from
+ * column BONUS_EVERY × k (k = 1, 2, …), a key for k odd, a clock for k even. The player walks
+ * over that cell anyway: they are free. A cell that cannot take one (not floor, or a thing on it)
+ * hands it to the next piece.
+ */
+export const BONUS_EVERY = 100;
+/** The bonus of the k-th step (k from 1): a key, then a clock, in turn. */
+export const bonusOf = (k: number): Thing => (k % 2 === 1 ? 'key' : 'clock');
+/** How long a clock stops the fire (and the reach, tied to it): 5 s. */
+export const CLOCK_TICKS = 200;
 export type DeathCause = 'red' | 'water' | 'rock';
 export interface Pos {
   x: number;
@@ -77,6 +92,8 @@ export type ArcadeEvent =
   | { type: 'pushed'; from: Pos; to: Pos }
   | { type: 'sank'; at: Pos }
   | { type: 'keyPicked'; at: Pos }
+  /** a clock picked: the fire stands still until tick `until` */
+  | { type: 'clockPicked'; at: Pos; until: number }
   | { type: 'doorOpened'; at: Pos }
   /** a wave of rocks starts: the cave rumbles */
   | { type: 'quake' }
@@ -252,6 +269,10 @@ export class ArcadeRun {
   fallen: (Pos & { breaks: number })[] = [];
   /** the keys carried (from piece to piece: one opens a door, anywhere further on) */
   keys = 0;
+  /** the fire stands still up to this tick (clocks picked), included */
+  stillUntil = 0;
+  /** the next bonus step (BONUS_EVERY × it is the column its piece is laid from) */
+  private nextBonus = 1;
   /** the strip, column by column: cells[x][y], and what stands on them, things[x][y] */
   private readonly cells: Cell[][] = [];
   private readonly things: (Thing | null)[][] = [];
@@ -316,6 +337,11 @@ export class ArcadeRun {
     return this.pieces[x] ?? '';
   }
 
+  /** The time left with the fire standing still (a clock picked), ms; 0: it comes on. */
+  get stillMs(): number {
+    return Math.max(0, this.stillUntil - this.tick) * TICK_MS;
+  }
+
   /** The first column the player may not enter yet (reachAt ahead of the red front). */
   get limitX(): number {
     return Math.floor(this.redX + reachAt(this.redX));
@@ -364,6 +390,11 @@ export class ArcadeRun {
       this.things[to.x]![to.y] = null;
       this.keys++;
       this.emit({ type: 'keyPicked', at: to });
+    } else if (thing === 'clock') {
+      this.things[to.x]![to.y] = null;
+      // a clock picked while the fire stands still adds its time to what is left
+      this.stillUntil = Math.max(this.stillUntil, this.tick) + CLOCK_TICKS;
+      this.emit({ type: 'clockPicked', at: to, until: this.stillUntil });
     } else if (thing === 'door') {
       this.things[to.x]![to.y] = null;
       this.keys--;
@@ -388,7 +419,8 @@ export class ArcadeRun {
     if (this.status !== 'playing') return NONE;
     this.events = null;
     this.tick++;
-    this.redX += redSpeed(this.seconds) * (TICK_MS / 1000);
+    // a clock picked: the fire stands still (the time, the rocks go on)
+    if (this.tick > this.stillUntil) this.redX += redSpeed(this.seconds) * (TICK_MS / 1000);
     if (this.rocks.length) this.landRocks();
     if (this.fallen.length) this.breakRocks();
     this.checkRed();
@@ -615,6 +647,22 @@ export class ArcadeRun {
     const above = '#'.repeat(choice.top);
     const below = '#'.repeat(ROWS - choice.top - h);
     for (const col of choice.v.columns) this.addColumn(above + col + below, choice.def.id);
+    if (at >= this.nextBonus * BONUS_EVERY) this.layBonus(at, choice.top, choice.v.doors, end);
+  }
+
+  /**
+   * The bonus due on the piece just laid from column `at` (`top`: its first row): on its entry
+   * cell, its first left door (from the top) that meets the strip's end `end`, if that cell is
+   * bare floor; else it waits for the next piece.
+   */
+  private layBonus(at: number, top: number, doors: readonly number[], end: Set<number>): void {
+    const y = [...doors]
+      .map((d) => top + d)
+      .sort((a, b) => a - b)
+      .find((row) => end.has(row));
+    if (y === undefined || this.cells[at]![y] !== 'floor' || this.things[at]![y]) return;
+    this.things[at]![y] = bonusOf(this.nextBonus);
+    this.nextBonus++;
   }
 }
 
