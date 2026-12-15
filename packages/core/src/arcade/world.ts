@@ -180,16 +180,22 @@ export const BANDS: readonly (readonly [number, number])[] = [
 
 /**
  * The red zone's speed, columns a second (the user's choice, 2026-12-15): RED_SPEED for the first
- * RED_RAMP_FROM_S, then RED_RAMP more each minute, growing smoothly with no ceiling (2.1 at 2 min,
- * 2.4 at 5 min, 3.4 at 15 min, the longest run). Before: 1.8, then up to 2.2 between 2 and 4 min.
+ * RED_RAMP_FROM_S, then RED_RAMP more each minute, growing smoothly up to RED_SPEED_MAX (2.1 at
+ * 2 min, 2.4 at 5 min, 2.5 from 6 min on). Before: 1.8, then up to 2.2 between 2 and 4 min. The
+ * late pieces take about 2.9 steps a column: 2.5 asks some 7 steps a second of the 10 a player
+ * can walk (3.5 asked more than 10: impossible).
  */
 export const RED_SPEED = 2;
+export const RED_SPEED_MAX = 2.5;
 const RED_RAMP_FROM_S = 60;
 /** columns a second gained each minute after RED_RAMP_FROM_S */
 const RED_RAMP = 0.1;
 /** The red zone's speed at `seconds` into the run. */
 export function redSpeed(seconds: number): number {
-  return RED_SPEED + (RED_RAMP * Math.max(0, seconds - RED_RAMP_FROM_S)) / 60;
+  return Math.min(
+    RED_SPEED_MAX,
+    RED_SPEED + (RED_RAMP * Math.max(0, seconds - RED_RAMP_FROM_S)) / 60,
+  );
 }
 
 /** Rocks start falling at this many seconds into the run. */

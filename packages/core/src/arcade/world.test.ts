@@ -415,13 +415,14 @@ describe('arcade pieces and phases, for the statistics', () => {
 });
 
 describe('the fire and the rocks over a long run', () => {
-  it('the fire: 2 columns a second for a minute, then 0.1 more each minute, smoothly', () => {
+  it('the fire: 2 columns a second for a minute, then 0.1 more each minute, smoothly, up to 2.5', () => {
     expect(redSpeed(0)).toBe(2);
     expect(redSpeed(60)).toBe(2);
     expect(redSpeed(90)).toBeCloseTo(2.05, 10);
     expect(redSpeed(120)).toBeCloseTo(2.1, 10);
     expect(redSpeed(300)).toBeCloseTo(2.4, 10);
-    expect(redSpeed(900)).toBeCloseTo(3.4, 10);
+    expect(redSpeed(360)).toBeCloseTo(2.5, 10);
+    expect(redSpeed(900)).toBe(2.5);
   });
 
   const TPS = 1000 / TICK_MS;
