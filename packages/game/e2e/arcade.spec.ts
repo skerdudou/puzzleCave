@@ -206,17 +206,17 @@ test('a direction held through "GO !" walks at GO, at most 10 steps a second', a
   expect(s.player.x - start.player.x).toBeLessThanOrEqual(s.tick / 4 + 1);
 });
 
-test('the view scrolls in a zone twice as wide: at its left at the start, at its right with the player far ahead, the fire then glowing on its edge', async ({
+test('the view scrolls in a wider zone: at its left at the start, at its right with the player far ahead, the fire then glowing on its edge', async ({
   page,
 }) => {
   await preload(page);
   await openArcade(page);
   await live(page, 4);
   const start = (await arcadeState(page))!;
-  // the reach is 40 columns at first; the view shows half of it, the zone all of it
-  expect(start.limitX - start.redX).toBeGreaterThanOrEqual(39);
-  expect(start.limitX - start.redX).toBeLessThanOrEqual(40);
-  expect(start.zone.cols - start.window.cols).toBeCloseTo(20, 0);
+  // the reach is 60 columns; the view shows a third of it at first, the zone all of it
+  expect(start.limitX - start.redX).toBeGreaterThanOrEqual(59);
+  expect(start.limitX - start.redX).toBeLessThanOrEqual(60);
+  expect(start.zone.cols - start.window.cols).toBeCloseTo(40, 0);
   // the player near the zone's left edge: the view near its left too
   const room = start.zone.cols - start.window.cols;
   expect(start.zone.offset).toBeLessThan(0.25 * room);
@@ -663,7 +663,7 @@ test.describe('touch', () => {
       const pad = await dpad(page);
       const box = padBox(pad);
       // under the heading, on the screen, centred in its free space, not under the d-pad
-      expect(win.y).toBeGreaterThanOrEqual(39);
+      expect(win.y).toBeGreaterThanOrEqual(59);
       expect(win.x).toBeGreaterThanOrEqual(-0.01);
       expect(win.x + win.w).toBeLessThanOrEqual(size.width + 0.01);
       expect(win.y + win.h).toBeLessThanOrEqual(size.height + 0.01);
@@ -696,7 +696,7 @@ test.describe('touch', () => {
       const win = await newWindow(page, atEnd.at(-1) ?? null);
       expect(await field(page, 'dpad')).toBeNull();
       const box = boxes[i]!;
-      expect(win.y).toBeGreaterThanOrEqual(39);
+      expect(win.y).toBeGreaterThanOrEqual(59);
       if (size.width > size.height) expect(win.x + win.w).toBeLessThanOrEqual(box.x + 0.01);
       else expect(win.y + win.h).toBeLessThanOrEqual(box.y + 0.01);
       atEnd.push(win);

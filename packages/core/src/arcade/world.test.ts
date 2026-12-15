@@ -161,11 +161,12 @@ describe('arcade run', () => {
     expect(run.move('right')).toHaveLength(0);
     reachUpTo(at.x + 2);
     expect(run.move('right').map((e) => e.type)).toEqual(['moved']);
-    // the reach grows with the cave, smoothly, and stops growing
+    // the reach: REACH at first, REACH_MAX once the cave is at its widest (60 all along for now)
     expect(reachAt(-3)).toBe(REACH);
-    expect(reachAt(80)).toBeGreaterThan(REACH);
-    expect(reachAt(80)).toBeLessThan(REACH_MAX);
+    expect(reachAt(80)).toBeGreaterThanOrEqual(REACH);
+    expect(reachAt(80)).toBeLessThanOrEqual(REACH_MAX);
     expect(reachAt(1000)).toBe(REACH_MAX);
+    expect(REACH).toBe(60);
   });
 
   it('replays a run exactly from its seed and its moves', () => {

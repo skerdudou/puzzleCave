@@ -65,6 +65,15 @@ const BEHIND = 0.5;
  * as wide as the view's reach: the view shows part of it, scrolling with the player.
  */
 const ZONE = 2;
+/**
+ * The reach the view is made for (its width: 1 / ZONE of it), as the reach was before it was 60
+ * all along: 40 at first, 60 once the cave is at its widest. The view keeps its size so; the
+ * play zone (the run's reach) is wider at first, the view scrolling further in it.
+ */
+const VIEW_REACH = 40;
+const VIEW_REACH_MAX = 60;
+const viewReach = (redX: number): number =>
+  VIEW_REACH + (VIEW_REACH_MAX - VIEW_REACH) * Math.min(1, Math.max(0, redX / PREVIEW_FULL_AT));
 /** The red glow on the view's left edge while the fire is out of sight: its width, cells. */
 const GLOW_CELLS = 2.5;
 /** Its strongest alpha, at the view's very edge. */
@@ -718,7 +727,7 @@ export class ArcadeScene extends Phaser.Scene {
    */
   private zoomTo(rows: number): void {
     const reach = reachAt(this.run.redX);
-    const cols = BEHIND + reach / ZONE + preview(this.run.redX);
+    const cols = BEHIND + viewReach(this.run.redX) / ZONE + preview(this.run.redX);
     this.zoneCols = BEHIND + reach + preview(this.run.redX);
     const win = fitWindow(this.freeSpace(), cols, rows);
     this.scale16 = Math.max(1 / TILE, win.scale / TILE);
