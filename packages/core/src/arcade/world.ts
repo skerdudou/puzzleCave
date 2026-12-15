@@ -179,20 +179,17 @@ export const BANDS: readonly (readonly [number, number])[] = [
 ];
 
 /**
- * The red zone's speed, columns a second (the user's choice, 2026-12-13; the floor 2 since
- * 2026-12-15, the ceiling kept): RED_SPEED until
- * RED_RAMP_FROM_S, then up to RED_SPEED_MAX at RED_RAMP_TO_S, steady after. The difficulty grows
- * mostly with the pieces (water, then keys and doors, the cave widening) and the rocks: a faster
- * fire made the late pieces impossible to play in time.
+ * The red zone's speed, columns a second (the user's choice, 2026-12-15): RED_SPEED for the first
+ * RED_RAMP_FROM_S, then RED_RAMP more each minute, growing smoothly with no ceiling (2.1 at 2 min,
+ * 2.4 at 5 min, 3.4 at 15 min, the longest run). Before: 1.8, then up to 2.2 between 2 and 4 min.
  */
 export const RED_SPEED = 2;
-export const RED_SPEED_MAX = 2.2;
-const RED_RAMP_FROM_S = 120;
-const RED_RAMP_TO_S = 240;
+const RED_RAMP_FROM_S = 60;
+/** columns a second gained each minute after RED_RAMP_FROM_S */
+const RED_RAMP = 0.1;
 /** The red zone's speed at `seconds` into the run. */
 export function redSpeed(seconds: number): number {
-  const k = (seconds - RED_RAMP_FROM_S) / (RED_RAMP_TO_S - RED_RAMP_FROM_S);
-  return RED_SPEED + (RED_SPEED_MAX - RED_SPEED) * Math.min(1, Math.max(0, k));
+  return RED_SPEED + (RED_RAMP * Math.max(0, seconds - RED_RAMP_FROM_S)) / 60;
 }
 
 /** Rocks start falling at this many seconds into the run. */
