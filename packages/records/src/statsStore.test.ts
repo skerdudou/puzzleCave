@@ -654,6 +654,8 @@ describe('D1StatsStore arcade', () => {
     expect(a.runsByDay[0]).toEqual({ day: dayOf(NOW - 29 * DAY), runs: 0 });
     // the runs: 3 in bucket 0, 1 in bucket 1, 1 in bucket 2, 2 in bucket 39: the 4th of 7 is
     // in bucket 1 (its start, ms)
+    // the runs by duration, over the same players as the median (the third, unseen, left out)
+    expect(a.durations).toEqual([3, 1, 1, ...new Array(36).fill(0), 2]);
     expect(a.medianMs).toBe(15_000);
     expect(a.deaths).toEqual({ 'red:0': 4, 'water:1': 1, 'rock:3': 2 });
     expect(a.pieces).toHaveLength(15);
