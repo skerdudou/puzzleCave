@@ -148,7 +148,8 @@ export function arcadeView(a: StatsAggregates['arcade']): ArcadeView | null {
 export function formShares(ms: StatsAggregates['formsMs']): string | null {
   if (!ms || !(ms.touch + ms.desktop > 0)) return null;
   const touch = Math.round((ms.touch / (ms.touch + ms.desktop)) * 100);
-  return `${touch} % tactile · ${100 - touch} % desktop`;
+  // (no line break inside a share)
+  return `${touch}\u00a0%\u00a0tactile · ${100 - touch}\u00a0%\u00a0desktop`;
 }
 
 /** The buckets of launchesHist (an edge belongs to the bucket it opens). */

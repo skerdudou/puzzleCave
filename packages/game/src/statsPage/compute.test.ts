@@ -460,10 +460,18 @@ describe('arcade', () => {
 
 describe('formShares', () => {
   it('the share of the play time on each device form, adding up to 100', () => {
-    expect(formShares({ touch: 620, desktop: 380 })).toBe('62 % tactile · 38 % desktop');
-    expect(formShares({ touch: 1, desktop: 2 })).toBe('33 % tactile · 67 % desktop');
-    expect(formShares({ touch: 125, desktop: 875 })).toBe('13 % tactile · 87 % desktop');
-    expect(formShares({ touch: 0, desktop: 5 })).toBe('0 % tactile · 100 % desktop');
+    expect(formShares({ touch: 620, desktop: 380 })).toBe(
+      '62\u00a0%\u00a0tactile · 38\u00a0%\u00a0desktop',
+    );
+    expect(formShares({ touch: 1, desktop: 2 })).toBe(
+      '33\u00a0%\u00a0tactile · 67\u00a0%\u00a0desktop',
+    );
+    expect(formShares({ touch: 125, desktop: 875 })).toBe(
+      '13\u00a0%\u00a0tactile · 87\u00a0%\u00a0desktop',
+    );
+    expect(formShares({ touch: 0, desktop: 5 })).toBe(
+      '0\u00a0%\u00a0tactile · 100\u00a0%\u00a0desktop',
+    );
   });
 
   it('nothing without play time on a known form, or from an older Worker', () => {
