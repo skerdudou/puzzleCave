@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { RunClock } from '../runClock';
 import { defaultSave, type KV, type SaveData } from '../save';
 import { countAttempt, countFirstWin, countLaunch, countPlay } from './play';
+import { MAX_PLAY_MS } from './api';
 import { MAX_STRETCH_MS, STATS_KEYS, StatsTracker } from './tracker';
 
 const ID_A = 'AAAAAAAAAAAAAAAAAAAAAA';
@@ -65,6 +66,7 @@ describe('StatsTracker', () => {
       stamp: 8,
       launches: 1,
       playMs: 1234,
+      forms: { touch: 0, desktop: 0 },
       levels: [
         {
           level: '1-1',
@@ -101,6 +103,45 @@ describe('StatsTracker', () => {
     // a change of the totals alone: the totals, no level
     countLaunch(data, DEV, 20);
     expect(t.next(data, 'v')).toMatchObject({ launches: 1, stamp: 20, levels: [] });
+  });
+
+  test('the totals carry the play time per device form', () => {
+    const data = save();
+    countLaunch(data, DEV, 1, 'touch');
+    countPlay(data, DEV, 5000, 2);
+    countLaunch(data, ID_B, 3, 'desktop');
+    countPlay(data, ID_B, 2000, 4);
+    expect(new StatsTracker(memory(), KEY).next(data, 'v')).toMatchObject({
+      playMs: 7000,
+      forms: { touch: 5000, desktop: 2000 },
+    });
+  });
+
+  test('the play time per form never exceeds the capped play time', () => {
+    const data = save();
+    countLaunch(data, DEV, 1, 'touch');
+    countPlay(data, DEV, MAX_PLAY_MS - 1000, 2);
+    countLaunch(data, ID_B, 3, 'desktop');
+    countPlay(data, ID_B, 5000, 4);
+    expect(new StatsTracker(memory(), KEY).next(data, 'v')).toMatchObject({
+      playMs: MAX_PLAY_MS,
+      forms: { touch: MAX_PLAY_MS - 1000, desktop: 1000 },
+    });
+  });
+
+  test('a change of the forms alone is something new to send, until acknowledged', () => {
+    const data = save();
+    countLaunch(data, DEV, 1);
+    countPlay(data, DEV, 5000, 2);
+    const kv = memory();
+    synced(data, kv);
+    data.play!.devices[DEV]!.form = 'touch';
+    // (what was acknowledged is read back from the storage)
+    const t = new StatsTracker(kv, KEY);
+    const b = t.next(data, 'v')!;
+    expect(b.forms).toEqual({ touch: 5000, desktop: 0 });
+    t.acknowledged(b);
+    expect(new StatsTracker(kv, KEY).next(data, 'v')).toBeNull();
   });
 
   test('a new id gets a full send again', () => {

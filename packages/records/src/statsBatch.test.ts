@@ -44,6 +44,24 @@ describe('parseTotals', () => {
     expect(parsed).not.toHaveProperty('platform');
   });
 
+  it('keeps the play time per device form; totals without it are accepted', () => {
+    const forms = { touch: 40_000, desktop: 20_000 };
+    expect(parseTotals(totals({ forms }), all)).toEqual(totals({ forms }));
+    expect(parseTotals(totals(), all)).not.toHaveProperty('forms');
+  });
+
+  it('refuses a bad play time per device form', () => {
+    for (const forms of [
+      { touch: 40_000, desktop: 20_001 }, // more than playMs
+      { touch: -1, desktop: 0 },
+      { touch: 0.5, desktop: 0 },
+      { touch: 1 },
+      null,
+      'touch',
+    ])
+      expect(parseTotals(totals({ forms }), all)).toBeNull();
+  });
+
   it('keeps good settings and platform', () => {
     const settings = { lang: 'fr', musicVolume: 0.5, cloud: true, ranking: 'anonymous' };
     expect(parseTotals(totals({ settings, platform: 'android' }), all)).toMatchObject({

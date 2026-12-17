@@ -64,6 +64,11 @@ export interface Totals {
   launches: number;
   playMs: number;
   levels: LevelTotals[];
+  /**
+   * the play time (ms) of the save's touch devices and of its desktop ones; the rest of playMs is
+   * from devices that did not tell (absent from older clients)
+   */
+  forms?: { touch: number; desktop: number };
   /** absent from older clients */
   settings?: StatsSettings;
   platform?: string;
@@ -240,6 +245,13 @@ export function parseTotals(raw: unknown, known: (level: string) => boolean): To
     playMs: raw.playMs,
     levels,
   };
+  // the play time per device form: parts of playMs
+  if (raw.forms !== undefined) {
+    if (!isObj(raw.forms)) return null;
+    const { touch, desktop } = raw.forms;
+    if (!isCount(touch) || !isCount(desktop) || touch + desktop > raw.playMs) return null;
+    totals.forms = { touch, desktop };
+  }
   // the arcade totals are counts like the rest: a bad shape refuses the body
   if (raw.arcade !== undefined) {
     const arcade = parseArcade(raw.arcade);

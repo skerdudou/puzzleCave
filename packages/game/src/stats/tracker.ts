@@ -28,6 +28,8 @@ interface Acked {
   playMs: number;
   /** level id → fingerprint of the values sent */
   levels: Record<string, string>;
+  /** fingerprint of the play time per device form sent (absent: none acknowledged yet) */
+  forms?: string;
   /** fingerprint of the settings and platform sent (absent: none acknowledged yet) */
   setup?: string;
   /** fingerprint of the arcade totals sent (absent: none acknowledged yet) */
@@ -73,6 +75,7 @@ function parseAcked(raw: unknown): Acked | null {
     playMs: raw.playMs,
     levels,
   };
+  if (typeof raw.forms === 'string') acked.forms = raw.forms;
   if (typeof raw.setup === 'string') acked.setup = raw.setup;
   if (typeof raw.arcade === 'string') acked.arcade = raw.arcade;
   return acked;
@@ -256,12 +259,17 @@ export class StatsTracker {
     const played = Object.keys(totals.attempts).filter((l) => totals.attempts[l]! > 0);
     const ids = new Set(data.stats?.split ? played : [...Object.keys(data.levels), ...played]);
     const acked = this.state.acked?.id === id ? this.state.acked : null;
+    const playMs = Math.min(totals.playMs, MAX_PLAY_MS);
+    // within the capped play time: the Worker refuses more
+    const touch = Math.min(totals.forms.touch, playMs);
+    const desktop = Math.min(totals.forms.desktop, playMs - touch);
     const body: Totals = {
       id,
       version,
       stamp: playStamp(data.play),
       launches: Math.min(totals.launches, MAX_LAUNCHES),
-      playMs: Math.min(totals.playMs, MAX_PLAY_MS),
+      playMs,
+      forms: { touch, desktop },
       levels: [...ids]
         .sort()
         .map((l) => levelTotals(l, data.levels[l], totals.attempts[l] ?? 0, firstWin[l]))
@@ -281,6 +289,7 @@ export class StatsTracker {
       body.stamp === acked.stamp &&
       body.launches === acked.launches &&
       body.playMs === acked.playMs &&
+      fingerprint(body.forms) === acked.forms &&
       setupOf(body) === acked.setup
     )
       return null;
@@ -300,6 +309,7 @@ export class StatsTracker {
       playMs: t.playMs,
       levels,
     };
+    if (t.forms) this.state.acked.forms = fingerprint(t.forms);
     const setup = setupOf(t);
     if (setup !== undefined) this.state.acked.setup = setup;
     // arcade totals not sent: those acknowledged before still stand

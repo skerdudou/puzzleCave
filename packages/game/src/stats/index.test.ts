@@ -229,6 +229,7 @@ describe('stats', () => {
         stamp: 100,
         launches: 5,
         playMs: 50,
+        forms: { touch: 0, desktop: 0 },
         levels: [
           {
             level: '1-1',

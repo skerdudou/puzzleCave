@@ -68,6 +68,11 @@ export interface Totals {
   launches: number;
   playMs: number;
   levels: LevelTotals[];
+  /**
+   * the play time (ms) of the save's touch devices and of its desktop ones; the rest of playMs is
+   * from devices that did not tell (absent from older clients)
+   */
+  forms?: { touch: number; desktop: number };
   /** this device's settings (absent from older clients) */
   settings?: StatsSettings;
   /** the build's platform (`[a-z0-9-]{1,16}`; absent from older clients) */

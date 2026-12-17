@@ -41,7 +41,7 @@ describe('stats contract', () => {
       // won on another device or before: in the full send, without attempts
       'pc-03': { completed: true, bestMoves: 10, medals: { moves: 'bronze' } },
     };
-    countLaunch(data, DEV_1, 1000);
+    countLaunch(data, DEV_1, 1000, 'touch');
     countPlay(data, DEV_1, 90_000, 2000);
     // pc-01: lost once on the other device, then won here (its first win); pc-02: tried
     countAttempt(data, DEV_2, 'pc-01', 500);
@@ -51,6 +51,7 @@ describe('stats contract', () => {
 
     const totals = new StatsTracker(memory(), 'k').next(data, '1.1.3')!;
     expect(totals).toMatchObject({ stamp: 4000, launches: 1, playMs: 90_000 });
+    expect(totals.forms).toEqual({ touch: 90_000, desktop: 0 });
     expect(totals.levels.map((l) => l.level)).toEqual(['pc-01', 'pc-02', 'pc-03']);
     expect(totals.levels[0]).toMatchObject({ attempts: 2, firstWin: 2 });
     const wire = JSON.parse(JSON.stringify(totals)) as unknown;
