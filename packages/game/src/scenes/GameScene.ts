@@ -39,7 +39,7 @@ import { showNotice } from '../notice';
 import { statsAttempt, statsFinished, statsGame } from '../stats';
 import { playSfx, sfxFor, type Sfx } from '../sfx';
 import { BumpGate } from '../input/bumpGate';
-import { isLandscape, isTouchDevice } from '../touch';
+import { deviceForm, isLandscape, isTouchDevice } from '../touch';
 import { DPAD, DpadControl } from '../input/dpadControl';
 import { iconPixels } from '../render/frame';
 import {
@@ -1213,7 +1213,7 @@ export class GameScene extends Phaser.Scene {
     };
     const medals = award(this.level, result, hasMaster(this.level.id));
     const previous = app.data.levels[this.level.id];
-    const record = recordRun(previous, result, medals);
+    const record = recordRun(previous, result, medals, deviceForm());
     app.data.levels[this.level.id] = record;
     statsFinished(this.level.id, previous?.completed === true);
     app.persist();

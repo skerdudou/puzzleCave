@@ -12,6 +12,8 @@ export interface LevelTotals {
   completed: boolean;
   bestMoves?: number;
   bestTimeMs?: number;
+  /** the device the best time was set on (absent: not noted) */
+  timeForm?: 'touch' | 'desktop';
   masterBestMoves?: number;
   masterBestTimeMs?: number;
   medals: { moves?: Medal; time?: Medal; master?: MasterMedal };
@@ -55,6 +57,8 @@ export interface ArcadeTotals {
   byDay: Record<string, number>;
   /** runs by 15 s bucket, the last taking every longer run */
   durations: number[];
+  /** `durations` of the touch devices and of the desktop ones; the rest did not tell */
+  durationsForms?: { touch: number[]; desktop: number[] };
   /** `${cause}:${phase}` → deaths; cause red | water | rock, phase 0 to 3 */
   deaths: Record<string, number>;
   /** piece id → deaths on it */

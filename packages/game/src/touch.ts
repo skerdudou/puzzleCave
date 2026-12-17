@@ -1,3 +1,5 @@
+import type { DeviceForm } from '@puzzlecave/core';
+
 export interface Rect {
   x: number;
   y: number;
@@ -11,6 +13,9 @@ export function isTouchDevice(): boolean {
     return window.matchMedia('(pointer: coarse)').matches;
   return navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
 }
+
+/** What this device is, for the statistics. */
+export const deviceForm = (): DeviceForm => (isTouchDevice() ? 'touch' : 'desktop');
 
 export function isLandscape(viewW: number, viewH: number): boolean {
   return viewW > viewH;

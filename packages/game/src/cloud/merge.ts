@@ -32,11 +32,21 @@ function defined<T extends object>(o: T): T {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 }
 
+/** The device of the faster best time; two devices at the same time: the same one whatever side. */
+function bestTimeForm(a: LevelRecord, b: LevelRecord): LevelRecord['bestTimeForm'] {
+  if (a.bestTimeMs !== b.bestTimeMs)
+    return (a.bestTimeMs ?? Infinity) < (b.bestTimeMs ?? Infinity)
+      ? a.bestTimeForm
+      : b.bestTimeForm;
+  return [a.bestTimeForm, b.bestTimeForm].filter((f) => f !== undefined).sort()[0];
+}
+
 function mergeLevel(a: LevelRecord, b: LevelRecord): LevelRecord {
   return defined({
     completed: a.completed || b.completed,
     bestMoves: lower(a.bestMoves, b.bestMoves),
     bestTimeMs: lower(a.bestTimeMs, b.bestTimeMs),
+    bestTimeForm: bestTimeForm(a, b),
     masterBestMoves: lower(a.masterBestMoves, b.masterBestMoves),
     masterBestTimeMs: lower(a.masterBestTimeMs, b.masterBestTimeMs),
     medals: defined({

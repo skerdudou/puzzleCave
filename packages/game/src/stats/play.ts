@@ -1,4 +1,4 @@
-import { arcade } from '@puzzlecave/core';
+import { arcade, type DeviceForm } from '@puzzlecave/core';
 import type { SaveData } from '../save';
 import { ID_SHAPE } from './identity';
 
@@ -21,8 +21,7 @@ export interface ArcadeCounts {
   pieces: Record<string, number>;
 }
 
-/** What a device is played with: a touch screen (phones, tablets), or a mouse and keyboard. */
-export type DeviceForm = 'touch' | 'desktop';
+export type { DeviceForm };
 
 /** What one device counted in this save. Only that device changes it: it only grows. */
 export interface DeviceCounts {
@@ -332,6 +331,22 @@ export function arcadeTotals(p?: PlayData): ArcadeCounts | undefined {
 /** A record of counts with its keys in sorted order. */
 const sortedKeys = (r: Record<string, number>): Record<string, number> =>
   Object.fromEntries(Object.entries(r).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
+/**
+ * The arcade runs' durations of the devices of each form (the buckets of arcadeTotals' `durations`);
+ * the rest of those is from devices that did not tell. Undefined when no device with a run told.
+ */
+export function arcadeDurationsForms(p?: PlayData): Record<DeviceForm, number[]> | undefined {
+  const out = { touch: [] as number[], desktop: [] as number[] };
+  let told = false;
+  for (const c of Object.values(p?.devices ?? {})) {
+    if (!c.arcade || !c.form) continue;
+    told = true;
+    const sum = out[c.form];
+    c.arcade.durations.forEach((n, i) => (sum[i] = (sum[i] ?? 0) + n));
+  }
+  return told ? out : undefined;
+}
 
 /** The save's freshness: the latest compartment `changed` or `gone` date; 0 when none. */
 export function playStamp(p?: PlayData): number {

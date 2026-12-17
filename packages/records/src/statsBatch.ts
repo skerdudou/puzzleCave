@@ -9,6 +9,8 @@ export interface LevelTotals {
   completed: boolean;
   bestMoves?: number;
   bestTimeMs?: number;
+  /** the device the best time was set on (absent: not noted, or an older client) */
+  timeForm?: 'touch' | 'desktop';
   masterBestMoves?: number;
   masterBestTimeMs?: number;
   medals: { moves?: Medal; time?: Medal; master?: MasterMedal };
@@ -51,6 +53,8 @@ export interface ArcadeTotals {
   byDay: Record<string, number>;
   /** runs by 15 s bucket, the last taking every longer run */
   durations: number[];
+  /** `durations` of the touch devices and of the desktop ones; the rest did not tell */
+  durationsForms?: { touch: number[]; desktop: number[] };
   /** `${cause}:${phase}` → deaths; cause red | water | rock, phase 0 to 3 */
   deaths: Record<string, number>;
   /** piece id → deaths on it */
@@ -165,6 +169,9 @@ function parseLevel(raw: unknown): LevelTotals | null {
   if (m.time !== undefined) level.medals.time = m.time as Medal;
   if (m.master !== undefined) level.medals.master = m.master as MasterMedal;
   for (const k of NUMBERS) if (raw[k] !== undefined) level[k] = raw[k] as number;
+  // an extra: a bad one is dropped
+  if (level.bestTimeMs !== undefined && FORMS.includes(raw.timeForm as string))
+    level.timeForm = raw.timeForm as 'touch' | 'desktop';
   if (raw.firstWin !== undefined) level.firstWin = raw.firstWin as number;
   return level;
 }
@@ -185,6 +192,22 @@ function keyedCounts(raw: unknown, key: RegExp, max: number): Record<string, num
   return Object.fromEntries(out.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
+/** The durations per device form, parts of `durations`; dropped (an extra) when they are not. */
+function parseDurationsForms(
+  raw: unknown,
+  durations: number[],
+): { touch: number[]; desktop: number[] } | undefined {
+  if (!isObj(raw)) return undefined;
+  const { touch, desktop } = raw;
+  for (const a of [touch, desktop])
+    if (!Array.isArray(a) || a.length > durations.length || !a.every((n) => isCount(n)))
+      return undefined;
+  const forms = { touch: touch as number[], desktop: desktop as number[] };
+  return durations.every((n, i) => (forms.touch[i] ?? 0) + (forms.desktop[i] ?? 0) <= n)
+    ? forms
+    : undefined;
+}
+
 /** The arcade totals, or null for a bad shape (the whole body is then refused). */
 function parseArcade(raw: unknown): ArcadeTotals | null {
   if (!isObj(raw)) return null;
@@ -196,11 +219,13 @@ function parseArcade(raw: unknown): ArcadeTotals | null {
   const deaths = keyedCounts(raw.deaths, DEATH_KEY, ARCADE_DEATH_KEYS);
   const pieces = keyedCounts(raw.pieces, PIECE_KEY, ARCADE_PIECES);
   if (!byDay || !deaths || !pieces) return null;
+  const durationsForms = parseDurationsForms(raw.durationsForms, durations as number[]);
   return {
     runs: raw.runs,
     bestMs: raw.bestMs,
     byDay,
     durations: durations as number[],
+    ...(durationsForms ? { durationsForms } : {}),
     deaths,
     pieces,
   };

@@ -546,7 +546,9 @@ and empties `stats_cache`: apply it before deploying the Worker, and deploy the 
 game counts arcade runs (see the migrations list above). `0009_stats_forms.sql` adds
 `players.touch_ms` and `desktop_ms` and empties `stats_cache`: apply it before deploying the
 Worker, additive. `0011_stats_days_forms.sql` adds `stats_days.touch` and `desktop` (the form sent with
-the settings) and empties `stats_cache`: the same. `0010_stats_game_time.sql` sets the stored play times back to 0 (they had the menus
+the settings) and empties `stats_cache`: the same. `0012_stats_time_forms.sql` adds
+`player_levels.best_time_form` and `player_arcade.durations_forms` (the device of a best time,
+`bestTimeForm` in the save, and of the arcade runs) and empties `stats_cache`: the same. `0010_stats_game_time.sql` sets the stored play times back to 0 (they had the menus
 in them; the totals now carry `gameMs`, an older game's `playMs` is ignored), deletes the players who
 played nothing and empties `stats_cache`: apply it, then deploy the Worker, **before** the game goes
 out (the older Worker refuses totals without `playMs`). The Stats page may lack the split up to 10 minutes after the deploy (the old

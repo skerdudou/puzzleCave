@@ -4,12 +4,13 @@ import {
   MAX_ATTEMPTS,
   MAX_LAUNCHES,
   MAX_PLAY_MS,
+  type ArcadeTotals,
   type LevelTotals,
   type StatsSettings,
   type Totals,
 } from './api';
 import { ID_SHAPE, newStatsId } from './identity';
-import { arcadeTotals, playStamp, playTotals, type DeviceForm } from './play';
+import { arcadeDurationsForms, arcadeTotals, playStamp, playTotals, type DeviceForm } from './play';
 
 /** Where this device's id and what the Worker acknowledged are kept (per device, never synced). */
 export const STATS_KEYS = {
@@ -164,6 +165,7 @@ function levelTotals(
   if (rec) {
     if (rec.bestMoves !== undefined) l.bestMoves = rec.bestMoves;
     if (rec.bestTimeMs !== undefined) l.bestTimeMs = rec.bestTimeMs;
+    if (rec.bestTimeForm !== undefined) l.timeForm = rec.bestTimeForm;
     if (rec.masterBestMoves !== undefined) l.masterBestMoves = rec.masterBestMoves;
     if (rec.masterBestTimeMs !== undefined) l.masterBestTimeMs = rec.masterBestTimeMs;
     if (rec.medals.moves !== undefined) l.medals.moves = rec.medals.moves;
@@ -283,7 +285,9 @@ export class StatsTracker {
     const firstWin = data.play?.firstWin ?? {};
     const played = Object.keys(totals.attempts).filter((l) => totals.attempts[l]! > 0);
     const ids = new Set(data.stats?.split ? played : [...Object.keys(data.levels), ...played]);
-    const arcade = arcadeTotals(data.play);
+    const arcade: ArcadeTotals | undefined = arcadeTotals(data.play);
+    const durationsForms = arcadeDurationsForms(data.play);
+    if (arcade && durationsForms) arcade.durationsForms = durationsForms;
     if (ids.size === 0 && !arcade) return null;
     const acked = this.state.acked?.id === id ? this.state.acked : null;
     const gameMs = Math.min(totals.gameMs, MAX_PLAY_MS);

@@ -182,3 +182,22 @@ describe('parseTotals', () => {
     expect(parseTotals(t, all)).toBeNull();
   });
 });
+
+describe('the device of the times', () => {
+  const level = { level: 'a', completed: true, bestTimeMs: 5, medals: {}, attempts: 1 };
+  const arcade = { runs: 3, bestMs: 1, byDay: {}, durations: [3], deaths: {}, pieces: {} };
+  const parse = (over: object) => parseTotals({ ...totals(), ...over }, () => true)!;
+
+  it('is kept when it is one, else dropped (the totals stay)', () => {
+    expect(parse({ levels: [{ ...level, timeForm: 'touch' }] }).levels[0]!.timeForm).toBe('touch');
+    expect(parse({ levels: [{ ...level, timeForm: 'tv' }] }).levels[0]).toEqual(level);
+  });
+
+  it('the durations per device are parts of the durations, else dropped', () => {
+    const forms = (touch: unknown, desktop: unknown) =>
+      parse({ arcade: { ...arcade, durationsForms: { touch, desktop } } }).arcade!.durationsForms;
+    expect(forms([2], [])).toEqual({ touch: [2], desktop: [] });
+    for (const bad of [[4], [1, 1], [-1], 'x', undefined]) expect(forms(bad, [])).toBeUndefined();
+    expect(forms([2], [2])).toBeUndefined();
+  });
+});

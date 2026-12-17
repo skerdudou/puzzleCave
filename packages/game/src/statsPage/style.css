@@ -248,6 +248,10 @@ dialog.charts .close:focus-visible {
   margin-bottom: 0.25rem;
   font-weight: 600;
 }
+/* a chart wider than the screen scrolls by itself, not the page */
+.chart-scroll {
+  overflow-x: auto;
+}
 .chart svg {
   display: block;
   overflow: visible;
@@ -257,6 +261,10 @@ dialog.charts .close:focus-visible {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+/* (the dialog's background) */
+.chart .scale-back {
+  fill: #1d1b26;
 }
 .chart .grid {
   stroke: #2e2b3a;

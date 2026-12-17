@@ -189,3 +189,13 @@ test('startLevel: the first open level not completed, chapters in order', () => 
   // everything finished: the last chapter's first level
   expect(startLevel(chapters, done('a', 'b', 'c', 'd', 'e'))).toEqual({ ci: 1, li: 0 });
 });
+
+test('recordRun notes the device of the best time, kept until a faster run', () => {
+  const run = (timeMs: number) => ({ moves: 30, timeMs, mode: 'normal' as const });
+  const first = recordRun(undefined, run(9000), {}, 'touch');
+  expect(first.bestTimeForm).toBe('touch');
+  expect(recordRun(first, run(9500), {}, 'desktop').bestTimeForm).toBe('touch');
+  expect(recordRun(first, run(9000), {}, 'desktop').bestTimeForm).toBe('touch');
+  expect(recordRun(first, run(8000), {}, 'desktop').bestTimeForm).toBe('desktop');
+  expect(recordRun(first, run(8000), {}).bestTimeForm).toBeUndefined();
+});

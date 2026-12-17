@@ -57,12 +57,36 @@ describe('arcadeDurationsSpec', () => {
     expect(spec.unit!(1)).toBe('1 partie');
   });
 
+  it('is split by device when the aggregates have it', () => {
+    const durationsForms = { touch: [1, 0], desktop: [0, 2], unknown: [0, 0] };
+    const spec = arcadeDurationsSpec({ ...arcade([1, 2]), durationsForms })!;
+    expect(spec.series!.map((s) => s.name)).toEqual(['tactile', 'desktop']);
+  });
+
   it('is null when the aggregates lack the durations (an older Worker)', () => {
     expect(arcadeDurationsSpec(arcade())).toBeNull();
   });
 });
 
 describe('chartSpecs', () => {
+  it('splits the best times by device, with the share of gold times on each', () => {
+    const l = level({ goldMoves: 10, goldTime: 16.6 });
+    const timeDsForms: Level['timeDsForms'] = {
+      touch: [[170, 1]],
+      desktop: [
+        [160, 1],
+        [170, 1],
+      ],
+      unknown: [[170, 1]],
+    };
+    const time = chartSpecs({ ...stats, timeDsForms }, l)[1]!;
+    expect(time.series!.map((x) => x.name)).toEqual(['tactile', 'desktop', 'inconnu']);
+    expect(time.more).toBe('Dans la limite or : 0 % tactile (1 j.) · 50 % desktop (2 j.)');
+    // an older cached result: one colour
+    const before = chartSpecs(stats, l)[1]!;
+    expect([before.series, before.more]).toEqual([undefined, undefined]);
+  });
+
   it('without the master mode: no platinum limit, no master chart', () => {
     const specs = chartSpecs(stats, level({ goldMoves: 10 }), false);
     expect(specs.map((s) => s.title)).not.toContain('Coups en mode maître');
@@ -251,9 +275,6 @@ describe('activeDaysSpec', () => {
     expect(spec.tick!(0)).toBe('10 nov.');
     expect(spec.tick!(29)).toBe('9 déc.');
     expect(spec.range(29, 29)).toBe('9 déc.');
-    // merged bars, on a narrow screen
-    expect(spec.range(28, 29)).toBe('8–9 déc.');
-    expect(spec.range(20, 23)).toBe('30 nov.–3 déc.');
   });
 
   it('is split by device form when the aggregates have it', () => {
@@ -293,9 +314,6 @@ describe('arcade charts', () => {
     expect(spec.extent).toEqual([0, 3]);
     expect(spec.tick!(3)).toBe('0:45');
     expect(spec.range(1, 1)).toBe('0:15–0:30');
-    // merged buckets (a narrow screen)
-    expect(spec.range(0, 1)).toBe('0:00–0:30');
-    expect(spec.range(38, 39)).toBe('9:30 et plus');
     expect(spec.summary).toBe('3 joueurs');
   });
 

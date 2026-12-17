@@ -496,7 +496,11 @@ function sanitiseRecord(raw: unknown): LevelRecord | null {
   if (isMasterMedal(m.master)) medals.master = m.master;
   const rec: LevelRecord = { completed: raw.completed === true, medals };
   if (isCount(raw.bestMoves)) rec.bestMoves = raw.bestMoves;
-  if (isCount(raw.bestTimeMs)) rec.bestTimeMs = raw.bestTimeMs;
+  if (isCount(raw.bestTimeMs)) {
+    rec.bestTimeMs = raw.bestTimeMs;
+    if (raw.bestTimeForm === 'touch' || raw.bestTimeForm === 'desktop')
+      rec.bestTimeForm = raw.bestTimeForm;
+  }
   if (isCount(raw.masterBestMoves)) rec.masterBestMoves = raw.masterBestMoves;
   if (isCount(raw.masterBestTimeMs)) rec.masterBestTimeMs = raw.masterBestTimeMs;
   return rec;

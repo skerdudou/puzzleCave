@@ -31,10 +31,15 @@ export function isMasterUnlocked(record: LevelRecord | undefined): boolean {
   return record?.medals.moves === 'gold' || record?.medals.master !== undefined;
 }
 
+/** What a device is played with: a touch screen (phones, tablets), or a mouse and keyboard. */
+export type DeviceForm = 'touch' | 'desktop';
+
 export interface LevelRecord {
   completed: boolean;
   bestMoves?: number;
   bestTimeMs?: number;
+  /** the device `bestTimeMs` was set on, for the statistics (absent: not noted) */
+  bestTimeForm?: DeviceForm;
   /** best moves and best time of the runs finished in master mode (none yet: absent) */
   masterBestMoves?: number;
   masterBestTimeMs?: number;
@@ -111,7 +116,12 @@ export function startLevel(
   return { ci: last, li: 0 };
 }
 
-export function recordRun(prev: LevelRecord | undefined, r: RunResult, a: Award): LevelRecord {
+export function recordRun(
+  prev: LevelRecord | undefined,
+  r: RunResult,
+  a: Award,
+  form?: DeviceForm,
+): LevelRecord {
   const medals: LevelRecord['medals'] = {};
   const moves = bestMedal(prev?.medals.moves, a.moves);
   if (moves) medals.moves = moves;
@@ -125,6 +135,8 @@ export function recordRun(prev: LevelRecord | undefined, r: RunResult, a: Award)
     bestTimeMs: Math.min(prev?.bestTimeMs ?? Infinity, r.timeMs),
     medals,
   };
+  const timeForm = r.timeMs < (prev?.bestTimeMs ?? Infinity) ? form : prev?.bestTimeForm;
+  if (timeForm) rec.bestTimeForm = timeForm;
   if (r.mode === 'master') {
     rec.masterBestMoves = Math.min(prev?.masterBestMoves ?? Infinity, r.moves);
     rec.masterBestTimeMs = Math.min(prev?.masterBestTimeMs ?? Infinity, r.timeMs);

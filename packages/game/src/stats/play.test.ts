@@ -4,6 +4,7 @@ import { defaultSave } from '../save';
 import {
   ORPHAN_MS,
   arcadeRunEnd,
+  arcadeDurationsForms,
   arcadeTotals,
   countArcadeRun,
   countAttempt,
@@ -541,4 +542,23 @@ describe('device form', () => {
       forms: { touch: 60_000, desktop: 30_000 },
     });
   });
+});
+
+test('the arcade durations per device form; undefined when no device with a run told', () => {
+  const runs = (durations: number[]) => ({
+    runs: 1,
+    bestMs: 1,
+    byDay: {},
+    durations,
+    deaths: {},
+    pieces: {},
+  });
+  const untold = { [C]: counts({ arcade: runs([7]) }) };
+  expect(arcadeDurationsForms(play({ devices: untold }))).toBeUndefined();
+  const devices = {
+    ...untold,
+    [A]: counts({ form: 'touch', arcade: runs([1]) }),
+    [B]: counts({ form: 'desktop', arcade: runs([0, 2]) }),
+  };
+  expect(arcadeDurationsForms(play({ devices }))).toEqual({ touch: [1], desktop: [0, 2] });
 });

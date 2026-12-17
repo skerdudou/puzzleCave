@@ -366,3 +366,22 @@ test('cloud merge takes the arcade best of the side that has one', () => {
   expect(mergeSaves(save({ arcade: b }), save(), 'first').merged.arcade).toEqual(b);
   expect('arcade' in mergeSaves(save(), save(), 'sync').merged).toBe(false);
 });
+
+test('the merge keeps the device of the faster best time, the same from both sides', () => {
+  const at = (bestTimeMs: number, bestTimeForm?: 'touch' | 'desktop'): SaveData => ({
+    ...defaultSave(),
+    levels: {
+      a: { completed: true, bestTimeMs, medals: {}, ...(bestTimeForm && { bestTimeForm }) },
+    },
+  });
+  const form = (a: SaveData, b: SaveData) =>
+    [mergeSaves(a, b, 'sync'), mergeSaves(b, a, 'sync')].map(
+      (m) => m.merged.levels.a!.bestTimeForm,
+    );
+  expect(form(at(5, 'touch'), at(9, 'desktop'))).toEqual(['touch', 'touch']);
+  // the faster one not noted: not the slower one's
+  expect(form(at(5), at(9, 'desktop'))).toEqual([undefined, undefined]);
+  // the same time, lost by an older version on one side; or on both devices
+  expect(form(at(5), at(5, 'touch'))).toEqual(['touch', 'touch']);
+  expect(form(at(5, 'touch'), at(5, 'desktop'))).toEqual(['desktop', 'desktop']);
+});

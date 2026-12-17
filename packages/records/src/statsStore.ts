@@ -25,6 +25,11 @@ const FORM_OF = `CASE
     THEN COALESCE(json_extract(p.settings, '$.form'), 'unknown')
   WHEN p.touch_ms >= p.desktop_ms THEN 'touch' ELSE 'desktop' END`;
 
+/** SQL: the only device form a row of `players` (aliased `p`) was seen on, else 'unknown'. */
+const ONLY_FORM = `CASE
+  WHEN COALESCE(p.touch_ms, 0) > 0 AND COALESCE(p.desktop_ms, 0) > 0 THEN 'unknown'
+  ELSE ${FORM_OF} END`;
+
 export interface StatsAggregates {
   players: { active7: number; active30: number; total: number };
   /** over the players active in 30 days */
@@ -41,6 +46,11 @@ export interface StatsAggregates {
       moves: Histogram;
       /** the best times in tenths of a second (truncated) */
       timeDs: Histogram;
+      /**
+       * `timeDs` by the device each time was set on; when not noted, that of a player seen on one
+       * form only, else unknown
+       */
+      timeDsForms: Forms<Histogram>;
       masterMoves: Histogram;
       firstWin: Histogram;
     }
@@ -77,6 +87,8 @@ export interface StatsAggregates {
     runsByDay: { day: string; runs: number }[];
     /** the runs by duration, 15 s buckets (ARCADE_BUCKETS, the last taking the longer ones) */
     durations: number[];
+    /** `durations` by the device of each run (when not told: as in timeDsForms) */
+    durationsForms: Forms<number[]>;
     /** the median run's 15 s bucket, as its start (ms); null without runs */
     medianMs: number | null;
     /** `${cause}:${phase}` → deaths */
@@ -130,7 +142,8 @@ const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 /**
  * The statistics in D1 (see migrations/0002_stats.sql, 0004_stats_totals.sql,
- * 0006_stats_days.sql, 0009_stats_forms.sql, 0011_stats_days_forms.sql).
+ * 0006_stats_days.sql, 0009_stats_forms.sql, 0011_stats_days_forms.sql,
+ * 0012_stats_time_forms.sql).
  */
 export class D1StatsStore implements StatsStore {
   constructor(private readonly db: D1Database) {}
@@ -151,12 +164,9 @@ export class D1StatsStore implements StatsStore {
     let arcadeChanged = false;
     if (arcade) {
       const row = await this.db
-        .prepare(
-          `SELECT runs, best_ms, by_day, durations, deaths, pieces FROM player_arcade
-           WHERE player = ?`,
-        )
+        .prepare(`SELECT ${ARCADE_COLUMNS.join(', ')} FROM player_arcade WHERE player = ?`)
         .bind(t.id)
-        .first<Record<string, number | string>>();
+        .first<Record<string, number | string | null>>();
       arcadeChanged = !row || ARCADE_COLUMNS.some((c, i) => row[c] !== arcade[i]);
     }
     // the player row, one row per level, the arcade row (when changed), the day's actives (when
@@ -203,8 +213,8 @@ export class D1StatsStore implements StatsStore {
           .prepare(
             `INSERT INTO player_levels (player, level, completed, best_moves, best_time_ms,
                master_best_moves, master_best_time_ms, medal_moves, medal_time, medal_master,
-               attempts, first_win_attempts)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               attempts, first_win_attempts, best_time_form)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (player, level) DO UPDATE SET
                completed = excluded.completed, best_moves = excluded.best_moves,
                best_time_ms = excluded.best_time_ms,
@@ -212,7 +222,11 @@ export class D1StatsStore implements StatsStore {
                master_best_time_ms = excluded.master_best_time_ms,
                medal_moves = excluded.medal_moves, medal_time = excluded.medal_time,
                medal_master = excluded.medal_master,
-               attempts = excluded.attempts, first_win_attempts = excluded.first_win_attempts`,
+               attempts = excluded.attempts, first_win_attempts = excluded.first_win_attempts,
+               -- not told for the same time (an older client): the stored one stays
+               best_time_form = CASE WHEN excluded.best_time_ms IS player_levels.best_time_ms
+                 THEN COALESCE(excluded.best_time_form, player_levels.best_time_form)
+                 ELSE excluded.best_time_form END`,
           )
           .bind(
             t.id,
@@ -227,6 +241,7 @@ export class D1StatsStore implements StatsStore {
             l.medals.master ?? null,
             l.attempts,
             l.firstWin ?? null,
+            l.timeForm ?? null,
           ),
       );
     }
@@ -235,7 +250,7 @@ export class D1StatsStore implements StatsStore {
         this.db
           .prepare(
             `INSERT INTO player_arcade (player, ${ARCADE_COLUMNS.join(', ')})
-             VALUES (?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (player) DO UPDATE SET
                ${ARCADE_COLUMNS.map((c) => `${c} = excluded.${c}`).join(', ')}`,
           )
@@ -343,13 +358,14 @@ export class D1StatsStore implements StatsStore {
         grandMasters: r.grandMasters,
         moves: [],
         timeDs: [],
+        timeDsForms: forms(() => []),
         masterMoves: [],
         firstWin: [],
       };
     }
     const histogram = async (
       expr: string,
-      column: 'moves' | 'timeDs' | 'masterMoves' | 'firstWin',
+      column: 'moves' | 'masterMoves' | 'firstWin',
       source: string,
     ) => {
       const { results } = await this.db
@@ -361,7 +377,21 @@ export class D1StatsStore implements StatsStore {
       for (const r of results) levels[r.level]![column].push([r.v, r.n]);
     };
     await histogram('best_moves', 'moves', 'best_moves');
-    await histogram('best_time_ms / 100', 'timeDs', 'best_time_ms');
+    const times = await this.db
+      .prepare(
+        `SELECT l.level, l.best_time_ms / 100 AS v, COALESCE(l.best_time_form, ${ONLY_FORM}) AS f,
+                COUNT(*) AS n
+         FROM player_levels l JOIN players p ON p.id = l.player
+         WHERE l.best_time_ms IS NOT NULL GROUP BY l.level, v, f ORDER BY l.level, v`,
+      )
+      .all<{ level: string; v: number; f: keyof Forms<number>; n: number }>();
+    for (const r of times.results) {
+      const { timeDs, timeDsForms } = levels[r.level]!;
+      timeDsForms[r.f].push([r.v, r.n]);
+      const last = timeDs.at(-1);
+      if (last?.[0] === r.v) last[1] += r.n;
+      else timeDs.push([r.v, r.n]);
+    }
     await histogram('master_best_moves', 'masterMoves', 'master_best_moves');
     await histogram('first_win_attempts', 'firstWin', 'first_win_attempts');
     for (const l of Object.values(levels)) l.firstWinMedian = histogramMedian(l.firstWin);
@@ -530,6 +560,24 @@ export class D1StatsStore implements StatsStore {
     const runs = new Map((await summed('by_day')).map((r) => [String(r.k), r.n]));
     const durations = new Array<number>(ARCADE_BUCKETS).fill(0);
     for (const r of await summed('durations')) durations[Number(r.k)] = r.n;
+    const durationsForms = forms(() => new Array<number>(ARCADE_BUCKETS).fill(0));
+    const told = await this.db
+      .prepare(
+        `SELECT f.key AS f, j.key AS k, SUM(j.value) AS n
+         FROM player_arcade a JOIN players p ON p.id = a.player,
+              json_each(a.durations_forms) f, json_each(f.value) j
+         WHERE p.last_seen >= ?1 AND a.runs > 0 GROUP BY 1, 2
+         UNION ALL
+         SELECT ${ONLY_FORM} AS f, j.key AS k, SUM(j.value) AS n
+         FROM player_arcade a JOIN players p ON p.id = a.player, json_each(a.durations) j
+         WHERE p.last_seen >= ?1 AND a.runs > 0 AND a.durations_forms IS NULL GROUP BY 1, 2`,
+      )
+      .bind(since30)
+      .all<{ f: keyof Forms<number>; k: number; n: number }>();
+    for (const r of told.results) durationsForms[r.f][Number(r.k)]! += r.n;
+    durationsForms.unknown = durations.map((n, i) =>
+      Math.max(0, n - durationsForms.touch[i]! - durationsForms.desktop[i]!),
+    );
     const deaths: Record<string, number> = {};
     for (const r of await summed('deaths')) deaths[String(r.k)] = r.n;
     const pieces = (await summed('pieces'))
@@ -544,6 +592,7 @@ export class D1StatsStore implements StatsStore {
       bestForms,
       runsByDay: days.map((day) => ({ day, runs: runs.get(day) ?? 0 })),
       durations,
+      durationsForms,
       medianMs: median === null ? null : median * ARCADE_BUCKET_MS,
       deaths,
       pieces,
@@ -580,14 +629,22 @@ export class D1StatsStore implements StatsStore {
 }
 
 /** The columns of player_arcade after `player`, in the order arcadeColumns gives them. */
-const ARCADE_COLUMNS = ['runs', 'best_ms', 'by_day', 'durations', 'deaths', 'pieces'] as const;
+const ARCADE_COLUMNS = [
+  'runs',
+  'best_ms',
+  'by_day',
+  'durations',
+  'deaths',
+  'pieces',
+  'durations_forms',
+] as const;
 
 /** A record as JSON, its keys sorted: the same values give the same text. */
 const sortedJson = (r: Record<string, number>): string =>
   JSON.stringify(Object.fromEntries(Object.entries(r).sort(([a], [b]) => (a < b ? -1 : 1))));
 
 /** The values of player_arcade's ARCADE_COLUMNS for these totals. */
-function arcadeColumns(a: ArcadeTotals): [number, number, string, string, string, string] {
+function arcadeColumns(a: ArcadeTotals): (number | string | null)[] {
   return [
     a.runs,
     a.bestMs,
@@ -595,6 +652,9 @@ function arcadeColumns(a: ArcadeTotals): [number, number, string, string, string
     JSON.stringify(a.durations),
     sortedJson(a.deaths),
     sortedJson(a.pieces),
+    a.durationsForms
+      ? JSON.stringify({ touch: a.durationsForms.touch, desktop: a.durationsForms.desktop })
+      : null,
   ];
 }
 

@@ -302,6 +302,7 @@ describe('D1StatsStore', () => {
             [129, 1],
             [200, 1],
           ],
+          timeDsForms: { touch: [], desktop: [], unknown: expect.any(Array) },
           masterMoves: [[7, 1]],
           firstWin: [
             [1, 1],
@@ -316,6 +317,7 @@ describe('D1StatsStore', () => {
           grandMasters: 0,
           moves: [[9, 1]],
           timeDs: [],
+          timeDsForms: { touch: [], desktop: [], unknown: expect.any(Array) },
           masterMoves: [],
           firstWin: [[1, 1]],
         },
@@ -326,6 +328,7 @@ describe('D1StatsStore', () => {
           grandMasters: 0,
           moves: [[3, 1]],
           timeDs: [],
+          timeDsForms: { touch: [], desktop: [], unknown: expect.any(Array) },
           masterMoves: [],
           firstWin: [[1, 1]],
         },
@@ -427,6 +430,11 @@ describe('D1StatsStore', () => {
         },
         runsByDay: last30(NOW, {}).map(([day]) => ({ day, runs: 0 })),
         durations: new Array(40).fill(0),
+        durationsForms: {
+          touch: new Array(40).fill(0),
+          desktop: new Array(40).fill(0),
+          unknown: new Array(40).fill(0),
+        },
         medianMs: null,
         deaths: {},
         pieces: [],
@@ -504,6 +512,65 @@ describe('D1StatsStore', () => {
       STATS_DAILY_ROWS,
     );
     expect(await player()).toMatchObject({ touch_ms: 0, desktop_ms: 900 });
+  });
+
+  it('the best times by the device they were set on, else the only one of their player', async () => {
+    const p = (n: number) => 'PPPPPPPPPPPPPPPPPPPP0' + n;
+    const won = (timeForm?: 'touch' | 'desktop', bestTimeMs = 5000) => [
+      level('a', { completed: true, bestTimeMs, ...(timeForm ? { timeForm } : {}) }),
+    ];
+    const both = { touch: 400, desktop: 600 };
+    const send = (over: Partial<Totals>) => store.apply(batch(over), NOW, STATS_DAILY_ROWS);
+    // set on the phone by someone mostly on a desktop
+    await send({ id: p(1), forms: both, levels: won('touch') });
+    // not noted: seen on both, on a desktop only, or an older client
+    await send({ id: p(2), forms: both, levels: won() });
+    await send({ id: p(3), forms: { touch: 0, desktop: 900 }, levels: won() });
+    await send({ id: p(4), levels: won(undefined, 6000) });
+    let a = (await store.aggregates(NOW, [])).levels.a!;
+    expect(a.timeDs).toEqual([
+      [50, 3],
+      [60, 1],
+    ]);
+    expect(a.timeDsForms).toEqual({
+      touch: [[50, 1]],
+      desktop: [[50, 1]],
+      unknown: [
+        [50, 1],
+        [60, 1],
+      ],
+    });
+    // the same time sent again without its device keeps it; a better one does not
+    await send({ id: p(1), stamp: 2, forms: both, levels: won() });
+    a = (await store.aggregates(NOW, [])).levels.a!;
+    expect(a.timeDsForms.touch).toEqual([[50, 1]]);
+    await send({ id: p(1), stamp: 3, forms: both, levels: won(undefined, 4000) });
+    a = (await store.aggregates(NOW, [])).levels.a!;
+    expect(a.timeDsForms.touch).toEqual([]);
+  });
+
+  it('the arcade runs by the device they were played on, else the only one of their player', async () => {
+    const p = (n: number) => 'PPPPPPPPPPPPPPPPPPPP0' + n;
+    const runs = (durations: number[], forms?: { touch: number[]; desktop: number[] }) => ({
+      runs: 9,
+      bestMs: 1,
+      byDay: {},
+      durations,
+      deaths: {},
+      pieces: {},
+      ...(forms ? { durationsForms: forms } : {}),
+    });
+    const send = (over: Partial<Totals>) => store.apply(batch(over), NOW, STATS_DAILY_ROWS);
+    await send({ id: p(1), arcade: runs([3, 2], { touch: [2], desktop: [0, 2] }) });
+    await send({ id: p(2), settings: { form: 'desktop' }, arcade: runs([4]) });
+    await send({ id: p(3), arcade: runs([0, 5]) });
+    const { durations, durationsForms: f } = (await store.aggregates(NOW, [])).arcade;
+    expect(durations.slice(0, 2)).toEqual([7, 7]);
+    expect([f.touch, f.desktop, f.unknown].map((x) => x.slice(0, 2))).toEqual([
+      [2, 0],
+      [4, 2],
+      [1, 5],
+    ]);
   });
 
   it('the players, their days and their arcade best by device form', async () => {

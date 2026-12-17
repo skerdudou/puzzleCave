@@ -26,6 +26,8 @@ export interface StatsAggregates {
       moves: Histogram;
       /** the best times in tenths of a second (truncated) */
       timeDs: Histogram;
+      /** `timeDs` by the device each time was set on (missing from an older cached result) */
+      timeDsForms?: Forms<Histogram>;
       masterMoves: Histogram;
       firstWin: Histogram;
     }
@@ -63,6 +65,8 @@ export interface StatsAggregates {
     runsByDay: { day: string; runs: number }[];
     /** the runs by duration, 15 s buckets like `best` (missing from an older cached result) */
     durations?: number[];
+    /** `durations` by the device of each run */
+    durationsForms?: Forms<number[]>;
     /** the median run's 15 s bucket, as its start (ms); null without runs */
     medianMs: number | null;
     /** `${cause}:${phase}` → deaths */
@@ -172,6 +176,16 @@ export function formCounts(f: Forms<number> | undefined): string {
   if (!f) return '';
   const unknown = f.unknown > 0 ? ` · ${f.unknown} ${f.unknown > 1 ? 'inconnus' : 'inconnu'}` : '';
   return `${f.touch} tactile · ${f.desktop} desktop${unknown}`;
+}
+
+/** The share of gold times on each device form ("12 % tactile (4 j.) · 45 % desktop (9 j.)"). */
+export function goldTimeByForm(f: Forms<Histogram> | undefined, goldS: number): string {
+  if (!f) return '';
+  const part = (h: Histogram, name: string) => {
+    const share = shareAtMost(h, goldTimeLimitDs(goldS));
+    return share === null ? null : `${Math.round(share * 100)} % ${name} (${total(h)} j.)`;
+  };
+  return [part(f.touch, 'tactile'), part(f.desktop, 'desktop')].filter(Boolean).join(' · ');
 }
 
 /** The players a split histogram counts, on each device form. */

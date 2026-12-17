@@ -2,7 +2,7 @@ import { version as gameVersion } from '../../package.json';
 import { getLang } from '../i18n';
 import { PREVIEW } from '../preview';
 import { browserStorage, type KV, type SaveData } from '../save';
-import { isTouchDevice } from '../touch';
+import { deviceForm } from '../touch';
 import { postForget, postTotals } from './api';
 import { ensureStats, newStatsId, optIn, optOut, splitStats } from './identity';
 import {
@@ -409,7 +409,7 @@ export function startStats(
     cloud,
     // a portal build sets its own (DEVELOPMENT.md); GitHub Pages sets none
     platform: import.meta.env.VITE_PLATFORM || 'web',
-    form: () => (isTouchDevice() ? 'touch' : 'desktop'),
+    form: deviceForm,
   });
   bound.start();
 }

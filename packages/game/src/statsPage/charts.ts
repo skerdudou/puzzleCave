@@ -6,6 +6,7 @@ import {
   binHistogram,
   minSec,
   displayCap,
+  goldTimeByForm,
   goldTimeLimitDs,
   LAUNCH_BUCKETS,
   median,
@@ -84,7 +85,7 @@ interface ChartSpec {
   summary: string;
   /** values the bins cover even without data (default: from the markers) */
   extent?: [number, number];
-  /** a value's axis label (default: the value); every value gets one when it fits */
+  /** a value's axis label (default: the value); every value gets one when it fits, and its own bar */
   tick?: (v: number) => string;
   /** without data: this text in place of the chart */
   empty?: string;
@@ -92,6 +93,10 @@ interface ChartSpec {
   unit?: (n: number) => string;
   /** the bars split, stacked from the bottom in this order (their sum is `h`) */
   series?: Series[];
+  /** a second line under the summary */
+  more?: string;
+  /** wider than the screen, it opens on its end (the latest days) */
+  fromEnd?: true;
 }
 
 /** The markers, those at the same place merged into one label. */
@@ -148,6 +153,7 @@ export function chartSpecs(s: LevelStats, level: LevelData, master = true): Char
 
   if (s.timeDs.length > 0) {
     const t = th.time;
+    const goldForms = t ? goldTimeByForm(s.timeDsForms, t.gold) : '';
     const mark = (v: number | undefined, label: string) =>
       v === undefined ? null : { x: Math.round(v * 10), label };
     specs.push({
@@ -167,6 +173,8 @@ export function chartSpecs(s: LevelStats, level: LevelData, master = true): Char
       ]
         .filter(Boolean)
         .join(' · '),
+      ...(goldForms ? { more: `Dans la limite or : ${goldForms}` } : {}),
+      ...(s.timeDsForms ? { series: histogramSeries(s.timeDsForms) } : {}),
     });
   }
 
@@ -234,22 +242,25 @@ export function stackParts(
     .filter((p) => p.count > 0);
 }
 
-/** A histogram's series by device form (`size` bars); undefined when the aggregates lack them. */
+const FORM_SERIES = [
+  { key: 'touch', name: 'tactile' },
+  { key: 'desktop', name: 'desktop' },
+  { key: 'unknown', name: 'inconnu' },
+] as const;
+
+/** The series of histograms by device form, the unknown one only when it has something. */
+function histogramSeries(f: Forms<Histogram>): Series[] {
+  return FORM_SERIES.map(({ key, name }) => ({ name, cls: `form-${key}`, h: f[key] })).filter(
+    (s) => s.name !== 'inconnu' || s.h.some(([, c]) => c > 0),
+  );
+}
+
+/** The same from counts per bar (`size` of them); undefined when the aggregates lack them. */
 function formSeries(f: Forms<number[]> | undefined, size: number): Series[] | undefined {
-  if (!f) return undefined;
-  const parts = [
-    { name: 'tactile', cls: 'form-touch', counts: f.touch },
-    { name: 'desktop', cls: 'form-desktop', counts: f.desktop },
-    { name: 'inconnu', cls: 'form-unknown', counts: f.unknown },
-  ];
-  if (parts.some((p) => !Array.isArray(p.counts) || p.counts.length !== size)) return undefined;
-  return parts
-    .filter((p) => p.cls !== 'form-unknown' || p.counts.some((c) => c > 0))
-    .map(({ name, cls, counts }) => ({
-      name,
-      cls,
-      h: counts.map((c, i): [number, number] => [i, c]),
-    }));
+  if (!f || FORM_SERIES.some(({ key }) => !Array.isArray(f[key]) || f[key].length !== size))
+    return undefined;
+  const h = (counts: number[]) => counts.map((c, i): [number, number] => [i, c]);
+  return histogramSeries({ touch: h(f.touch), desktop: h(f.desktop), unknown: h(f.unknown) });
 }
 
 /**
@@ -333,14 +344,7 @@ export function activeDaysSpec(agg: StatsAggregates): ChartSpec | null {
     minStep: 1,
     anchor: 0,
     markers: [],
-    // merged days, on a narrow screen: "8–9 déc.", "30 nov.–3 déc."
-    range: (lo, hi) => {
-      if (lo === hi) return label(lo);
-      const [d0, m0] = shortDay(days[lo]?.[0] ?? '');
-      const [, m1] = shortDay(days[Math.min(hi, days.length - 1)]?.[0] ?? '');
-      const end = label(Math.min(hi, days.length - 1));
-      return m0 === m1 ? `${d0}–${end}` : `${label(lo)}–${end}`;
-    },
+    range: label,
     overLabel: () => '',
     time: false,
     summary: [`max ${players(Math.max(...counts))} par jour`, `aujourd’hui ${players(today)}`].join(
@@ -348,6 +352,7 @@ export function activeDaysSpec(agg: StatsAggregates): ChartSpec | null {
     ),
     extent: [0, days.length - 1],
     tick: label,
+    fromEnd: true,
     ...(series ? { series } : {}),
   };
 }
@@ -371,7 +376,12 @@ export function arcadeDurationsSpec(a: NonNullable<StatsAggregates['arcade']>): 
   const n = a.durations.reduce((s, c) => s + c, 0);
   const median = a.medianMs === null ? '' : arcadeBucket(a.medianMs / ARCADE_BUCKET_MS).range;
   const summary = [unit(n), median && `médiane ${median}`].filter(Boolean).join(' · ');
-  return { ...bucketSpec('Durée des parties (actifs 30 j)', a.durations, summary), unit };
+  const series = formSeries(a.durationsForms, a.durations.length);
+  return {
+    ...bucketSpec('Durée des parties (actifs 30 j)', a.durations, summary),
+    unit,
+    ...(series ? { series } : {}),
+  };
 }
 
 /** A chart of counts per 15 s bucket. */
@@ -384,13 +394,7 @@ function bucketSpec(title: string, counts: number[], summary: string): ChartSpec
     minStep: 1,
     anchor: 0,
     markers: [],
-    // merged buckets, on a narrow screen: "0:00–0:30", or "9:30 et plus" up to the last
-    range: (lo, hi) =>
-      lo === hi
-        ? arcadeBucket(lo).range
-        : hi >= ARCADE_BUCKETS - 1
-          ? `${minSec(lo * ARCADE_BUCKET_MS)} et plus`
-          : `${minSec(lo * ARCADE_BUCKET_MS)}–${minSec((hi + 1) * ARCADE_BUCKET_MS)}`,
+    range: (i) => arcadeBucket(i).range,
     overLabel: () => '',
     time: false,
     summary,
@@ -416,12 +420,13 @@ export function arcadeRunsSpec(a: NonNullable<StatsAggregates['arcade']>): Chart
     minStep: 1,
     anchor: 0,
     markers: [],
-    range: (lo, hi) => (lo === hi ? label(lo) : `${label(lo)}–${label(hi)}`),
+    range: label,
     overLabel: () => '',
     time: false,
     summary: runs(days.reduce((s, d) => s + d.runs, 0)),
     extent: [0, Math.max(0, days.length - 1)],
     tick: label,
+    fromEnd: true,
     unit: runs,
   };
 }
@@ -441,6 +446,9 @@ const RIGHT = 10;
 const BOTTOM = 22;
 /** the room of the overflow bin, apart from the scale */
 const OVER_W = 40;
+/** the least room of a bar, and the width of the dialog on a wide screen */
+const BAR_W = 12;
+const WIDE = 700;
 /** the average width of a character of the 11px labels */
 const CHAR_W = 6.2;
 
@@ -463,19 +471,22 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
     fig.append(legend);
   }
 
-  const W = Math.max(260, width);
   const extent: [number, number] | undefined =
     spec.extent ??
     (spec.markers.length > 0 ? [spec.markers[0]!.x - 1, spec.markers.at(-1)!.x] : undefined);
   const cap = displayCap(spec.h, extent?.[1] ?? -Infinity);
-  const plotW = W - LEFT - RIGHT - (cap === undefined ? 0 : OVER_W);
+  const sides = LEFT + RIGHT + (cap === undefined ? 0 : OVER_W);
   const b = binHistogram(spec.h, {
-    maxBins: Math.floor(plotW / 12),
+    // the same bars on every screen: as many as a wide one takes (named values: one each)
+    maxBins: spec.tick ? Infinity : Math.floor((Math.max(WIDE, width) - sides) / BAR_W),
     minStep: spec.minStep,
     anchor: spec.anchor,
     extent,
     cap,
   });
+  // wider than a narrow screen: the chart scrolls sideways
+  const W = Math.max(260, width, sides + b.bins.length * BAR_W);
+  const plotW = W - sides;
   const u0 = b.bins[0]!.lo;
   const u1 = b.bins.at(-1)!.hi + 1;
   const px = plotW / (u1 - u0);
@@ -503,12 +514,14 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
   const root = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img' });
   root.setAttribute('aria-label', `${spec.title} : ${spec.summary}`);
 
-  // gridlines and the count axis
+  // gridlines and the count axis, which stays in sight when the chart scrolls
+  const scale = svg('g', {});
+  scale.append(svg('rect', { x: 0, y: 0, width: LEFT - 2, height: base + 4 }, 'scale-back'));
   for (let c = yStep; c <= yMax; c += yStep) {
     root.append(svg('line', { x1: LEFT, x2: W - RIGHT, y1: y(c), y2: y(c) }, 'grid'));
     const t = svg('text', { x: LEFT - 6, y: y(c) + 4, 'text-anchor': 'end' }, 'tick');
     t.textContent = String(c);
-    root.append(t);
+    scale.append(t);
   }
 
   // the value axis: whole values (at their middle) or whole seconds
@@ -605,7 +618,7 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
         const box = fig.getBoundingClientRect();
         const plot = root.getBoundingClientRect();
         const cx = plot.left - box.left + (bar.x0 + bar.x1) / 2;
-        const left = Math.min(Math.max(cx - tip.offsetWidth / 2, 0), box.width - tip.offsetWidth);
+        const left = Math.max(0, Math.min(cx - tip.offsetWidth / 2, box.width - tip.offsetWidth));
         tip.style.left = `${left}px`;
         tip.style.top = `${plot.top - box.top + y(bar.count) - tip.offsetHeight - 6}px`;
       };
@@ -639,8 +652,15 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
     t.textContent = m.label;
     root.append(t);
   }
-  root.append(hits);
-  fig.append(root, el('p', 'chart-sum', spec.summary));
+  root.append(hits, scale);
+  const scroll = el('div', `chart-scroll${spec.fromEnd ? ' from-end' : ''}`);
+  scroll.append(root);
+  scroll.addEventListener('scroll', () => {
+    hideTip(tip);
+    scale.setAttribute('transform', `translate(${scroll.scrollLeft})`);
+  });
+  fig.append(scroll, el('p', 'chart-sum', spec.summary));
+  if (spec.more) fig.append(el('p', 'chart-sum', spec.more));
 
   // the values, without hovering
   const details = el('details');
@@ -691,6 +711,7 @@ function render(): void {
   const width = body.clientWidth;
   renderedWidth = width;
   body.append(...current(width, tip));
+  for (const s of body.querySelectorAll('.chart-scroll.from-end')) s.scrollLeft = s.scrollWidth;
 }
 
 function ensureDialog(): HTMLDialogElement {
