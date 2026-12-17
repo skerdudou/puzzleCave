@@ -17,18 +17,18 @@ export const STATS_KEYS = {
   preview: 'puzzlecave.preview.stats.v1',
 };
 
-/** One visible stretch counts at most this long: a tab left open while the player is away. */
-export const MAX_STRETCH_MS = 30 * 60 * 1000;
+/** A game left without a key, a tap or a mouse move this long stops counting until the next one. */
+export const IDLE_MS = 2 * 60 * 1000;
 
 /** What the Worker last acknowledged for an id: the next send carries only what changed since. */
 interface Acked {
   id: string;
   stamp: number;
   launches: number;
-  playMs: number;
+  gameMs: number;
   /** level id → fingerprint of the values sent */
   levels: Record<string, string>;
-  /** fingerprint of the play time per device form sent (absent: none acknowledged yet) */
+  /** fingerprint of the game time per device form sent (absent: none acknowledged yet) */
   forms?: string;
   /** fingerprint of the settings and platform sent (absent: none acknowledged yet) */
   setup?: string;
@@ -61,7 +61,7 @@ const isCount = (v: unknown): v is number =>
 
 function parseAcked(raw: unknown): Acked | null {
   if (!isObj(raw) || typeof raw.id !== 'string' || !ID_SHAPE.test(raw.id)) return null;
-  if (!isCount(raw.stamp) || !isCount(raw.launches) || !isCount(raw.playMs)) return null;
+  if (!isCount(raw.stamp) || !isCount(raw.launches)) return null;
   if (!isObj(raw.levels)) return null;
   const levels: Record<string, string> = {};
   for (const [l, f] of Object.entries(raw.levels)) {
@@ -72,7 +72,8 @@ function parseAcked(raw: unknown): Acked | null {
     id: raw.id,
     stamp: raw.stamp,
     launches: raw.launches,
-    playMs: raw.playMs,
+    // absent from an acknowledgement of v1.1.4: none sent yet
+    gameMs: isCount(raw.gameMs) ? raw.gameMs : 0,
     levels,
   };
   if (typeof raw.forms === 'string') acked.forms = raw.forms;
@@ -175,14 +176,18 @@ function levelTotals(
 
 /**
  * This device's id, what the records Worker acknowledged, the id it has still to forget, and the
- * visible stretch of play time, kept in a KV (every change written at once). The counters
+ * open stretch of game time, kept in a KV (every change written at once). The counters
  * themselves are in the save (src/stats/play.ts). Pure state: no timers, no fetch
  * (src/stats/index.ts sends). Design: docs/superpowers/specs/2026-12-08-stats-in-save-design.md.
  */
 export class StatsTracker {
   private state: State;
-  /** when the current visible stretch began (not stored: a reload starts a new stretch) */
-  private visibleSince: number | null = null;
+  /** when the open stretch of game time began (not stored: a reload starts a new stretch) */
+  private since: number | null = null;
+  /** the player's last sign in the open stretch: it counts up to IDLE_MS after it */
+  private lastInput = 0;
+  /** counted in the open stretch before an idle time that cut it, not taken yet */
+  private banked = 0;
   /** the totals the Worker refused (as sent): not sent again until something changes */
   private refusedBody: string | null = null;
 
@@ -215,38 +220,55 @@ export class StatsTracker {
     return this.state.device;
   }
 
-  /** The page is visible: a stretch of play time begins (a stretch already open goes on). */
-  visible(now: number): void {
-    this.visibleSince ??= now;
+  /** A game is on the screen: a stretch of game time begins (a stretch already open goes on). */
+  open(now: number): void {
+    if (this.since !== null) return;
+    this.since = now;
+    this.lastInput = now;
   }
 
-  /** The page is hidden: the stretch ends. Returns its play time to count (ms). */
-  hidden(now: number): number {
-    const ms = this.takePlay(now);
-    this.visibleSince = null;
+  /** The player did something: the stretch goes on, the idle time before it left out. */
+  input(now: number): void {
+    if (this.since === null) return;
+    if (now - this.lastInput > IDLE_MS) {
+      this.banked += this.elapsed(now);
+      this.since = now;
+    }
+    this.lastInput = now;
+  }
+
+  /** The time since `since` (ms), up to IDLE_MS after the last input. */
+  private elapsed(now: number): number {
+    if (this.since === null) return 0;
+    return Math.max(0, Math.min(now, this.lastInput + IDLE_MS) - this.since);
+  }
+
+  /** No game on the screen any more: the stretch ends. Returns its time to count (ms). */
+  close(now: number): number {
+    const ms = this.take(now);
+    this.since = null;
     return ms;
   }
 
-  /**
-   * The play time of the open stretch so far, at most MAX_STRETCH_MS (0 when none); the stretch
-   * goes on from now.
-   */
-  takePlay(now: number): number {
-    if (this.visibleSince === null) return 0;
-    const ms = Math.min(Math.max(0, now - this.visibleSince), MAX_STRETCH_MS);
-    this.visibleSince = now;
+  /** The time of the open stretch so far (0 when none); the stretch goes on from now. */
+  take(now: number): number {
+    const ms = this.banked + this.elapsed(now);
+    this.banked = 0;
+    if (this.since !== null) this.since = now;
     return Math.round(ms);
   }
 
   /** The stretch is dropped, not counted (the player opted out). */
   stopStretch(): void {
-    this.visibleSince = null;
+    this.since = null;
+    this.banked = 0;
   }
 
   /**
    * The totals to send for the save's id, or null when there is nothing new (or the player opted
    * out). An id the Worker has not acknowledged gets every level; else only the levels whose
-   * values changed since, with the totals. A split id (a device that left a shared save) only
+   * values changed since, with the totals. Null too while nothing was played (no level, no arcade
+   * run): opening the page makes nobody a player. A split id (a device that left a shared save) only
    * ever sends the levels with attempts in the save's compartments: its inherited progress is
    * counted under the shared id. With `env`, every send carries the device's settings and the
    * platform (settingsOf): a change of them alone is something new to send.
@@ -258,17 +280,19 @@ export class StatsTracker {
     const firstWin = data.play?.firstWin ?? {};
     const played = Object.keys(totals.attempts).filter((l) => totals.attempts[l]! > 0);
     const ids = new Set(data.stats?.split ? played : [...Object.keys(data.levels), ...played]);
+    const arcade = arcadeTotals(data.play);
+    if (ids.size === 0 && !arcade) return null;
     const acked = this.state.acked?.id === id ? this.state.acked : null;
-    const playMs = Math.min(totals.playMs, MAX_PLAY_MS);
-    // within the capped play time: the Worker refuses more
-    const touch = Math.min(totals.forms.touch, playMs);
-    const desktop = Math.min(totals.forms.desktop, playMs - touch);
+    const gameMs = Math.min(totals.gameMs, MAX_PLAY_MS);
+    // within the capped game time: the Worker refuses more
+    const touch = Math.min(totals.forms.touch, gameMs);
+    const desktop = Math.min(totals.forms.desktop, gameMs - touch);
     const body: Totals = {
       id,
       version,
       stamp: playStamp(data.play),
       launches: Math.min(totals.launches, MAX_LAUNCHES),
-      playMs,
+      gameMs,
       forms: { touch, desktop },
       levels: [...ids]
         .sort()
@@ -280,7 +304,6 @@ export class StatsTracker {
       body.platform = env.platform;
     }
     // the arcade runs, unless the Worker holds them as they are (absent: the stored ones stay)
-    const arcade = arcadeTotals(data.play);
     if (arcade && (!acked || acked.arcade !== fingerprint(arcade))) body.arcade = arcade;
     if (
       acked &&
@@ -288,7 +311,7 @@ export class StatsTracker {
       body.arcade === undefined &&
       body.stamp === acked.stamp &&
       body.launches === acked.launches &&
-      body.playMs === acked.playMs &&
+      body.gameMs === acked.gameMs &&
       fingerprint(body.forms) === acked.forms &&
       setupOf(body) === acked.setup
     )
@@ -306,7 +329,7 @@ export class StatsTracker {
       id: t.id,
       stamp: t.stamp,
       launches: t.launches,
-      playMs: t.playMs,
+      gameMs: t.gameMs,
       levels,
     };
     if (t.forms) this.state.acked.forms = fingerprint(t.forms);

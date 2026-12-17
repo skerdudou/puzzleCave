@@ -3,7 +3,7 @@ import { defaultSave, exportCloud, type SaveData } from '../src/save';
 import { standIns, type Drive } from './cloudStandIns';
 import { encodedSave, storedSave } from './storedSave';
 
-// The welcome screen, shown once (src/scenes/WelcomeScene.ts). The e2e builds skip it unless the
+// The welcome screen, shown once, at the first Play (src/scenes/WelcomeScene.ts). The e2e builds skip it unless the
 // page opts in (src/welcome.ts): every other spec starts from a save that never saw it.
 
 type Pc = Record<string, unknown>;
@@ -20,6 +20,14 @@ const click = async (page: Page, id: string) => {
   await page.mouse.click(...at);
 };
 
+/** The game opens on the menu; Play leads to the welcome. */
+const playToWelcome = async (page: Page) => {
+  await page.goto('/');
+  await waitScene(page, 'Menu');
+  await page.keyboard.press('Enter');
+  await waitScene(page, 'Welcome');
+};
+
 test.use({ locale: 'en-US' });
 
 /** The page opts in to the welcome screen; `save`, when given, is written before the first load. */
@@ -32,12 +40,11 @@ async function optIn(page: Page, save?: object): Promise<void> {
     }, encodedSave(save));
 }
 
-test('a fresh save shows the welcome; initials ABC, then the menu, and not again', async ({
+test('a fresh save shows the welcome; initials ABC, then the levels, and not again', async ({
   page,
 }) => {
   await optIn(page);
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   // no cloud: the questions at once (no save to choose); the ranking starts anonymous
   expect(await field(page, 'welcomeStep')).toBe('questions');
   expect(await field(page, 'buttons')).not.toHaveProperty('newGame');
@@ -51,16 +58,18 @@ test('a fresh save shows the welcome; initials ABC, then the menu, and not again
   expect(await field(page, 'welcomeRanking')).toBe('initials');
 
   await click(page, 'go');
-  await waitScene(page, 'Menu');
+  await waitScene(page, 'Select');
   const save = await storedSave(page);
   expect(save?.ranking?.choice).toBe('initials');
   expect(save?.ranking?.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
   expect(save?.trigram).toBe('ABC');
   expect(save?.welcomed).toBeGreaterThan(0);
 
-  // a second launch goes straight to the menu
+  // a second launch: Play goes straight to the levels
   await page.reload();
   await waitScene(page, 'Menu');
+  await page.keyboard.press('Enter');
+  await waitScene(page, 'Select');
 });
 
 test('statistics turned off stay off after "Let\'s go"', async ({ page }) => {
@@ -71,11 +80,10 @@ test('statistics turned off stay off after "Let\'s go"', async ({ page }) => {
     replays: {},
     stats: { id: null, since: 1, changed: 1 },
   });
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   expect(await field(page, 'welcomeStats')).toBe(false);
   await click(page, 'go');
-  await waitScene(page, 'Menu');
+  await waitScene(page, 'Select');
   const save = await storedSave(page);
   expect(save?.stats?.id).toBeNull();
   expect(save?.ranking?.choice).toBe('anonymous');
@@ -84,8 +92,7 @@ test('statistics turned off stay off after "Let\'s go"', async ({ page }) => {
 
 test('the keyboard reaches every choice and "Let\'s go"', async ({ page }) => {
   await optIn(page);
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   // down to "do not take part" (the third choice), pressed
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
   await expect.poll(() => field(page, 'focus')).toBe('rankOff');
@@ -97,7 +104,7 @@ test('the keyboard reaches every choice and "Let\'s go"', async ({ page }) => {
   await page.keyboard.press('ArrowDown');
   await expect.poll(() => field(page, 'focus')).toBe('go');
   await page.keyboard.press('Enter');
-  await waitScene(page, 'Menu');
+  await waitScene(page, 'Select');
   const save = await storedSave(page);
   expect(save?.ranking).toMatchObject({ choice: 'off', id: null });
 });
@@ -110,19 +117,18 @@ const welcomedElsewhere = (): SaveData => ({
   stats: { id: null, since: 5, changed: 5 },
 });
 
-test('step 1, a new game: the questions, then the menu, the device not connected', async ({
+test('step 1, a new game: the questions, then the levels, the device not connected', async ({
   page,
 }) => {
   const drive: Drive = { text: null };
   await standIns(page, drive);
   await optIn(page);
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   expect(await field(page, 'welcomeStep')).toBe('save');
   await click(page, 'newGame');
   await expect.poll(() => field(page, 'welcomeStep')).toBe('questions');
   await click(page, 'go');
-  await waitScene(page, 'Menu');
+  await waitScene(page, 'Select');
   const save = await storedSave(page);
   expect(save?.ranking?.choice).toBe('anonymous');
   expect(save?.welcomed).toBeGreaterThan(0);
@@ -144,39 +150,36 @@ test('step 1, this device already has progress: "Continue my game", the progress
     ...defaultSave(),
     levels: { 'pc-01': { completed: true, bestMoves: 99, medals: {} } },
   });
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   expect(await field(page, 'welcomeStep')).toBe('save');
   await expect.poll(() => texts(page)).toContain('Continue my game on this device');
   expect(await texts(page)).not.toContain('New game on this device');
   await click(page, 'newGame');
   await expect.poll(() => field(page, 'welcomeStep')).toBe('questions');
   await click(page, 'go');
-  await waitScene(page, 'Menu');
+  await waitScene(page, 'Select');
   expect((await storedSave(page))?.levels['pc-01']?.completed).toBe(true);
 });
 
 test('step 1, no progress yet: "New game"', async ({ page }) => {
   await standIns(page, { text: null });
   await optIn(page);
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   await expect.poll(() => texts(page)).toContain('New game on this device');
 });
 
-test('step 1, Drive with a save welcomed elsewhere: the menu with its choices, nothing asked', async ({
+test('step 1, Drive with a save welcomed elsewhere: the levels with its choices, nothing asked', async ({
   page,
 }) => {
   const drive: Drive = { text: exportCloud(welcomedElsewhere()) };
   await standIns(page, drive);
   await optIn(page);
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   // pressed twice (a double tap): connected once
   const [x, y] = ((await field(page, 'buttons')) as Record<string, [number, number]>).driveGame!;
   await page.mouse.click(x, y);
   await page.mouse.click(x, y);
-  await waitScene(page, 'Menu');
+  await waitScene(page, 'Select');
   // the questions never showed
   expect(await field(page, 'welcomeStep')).not.toBe('questions');
   expect(drive.exchanges).toBe(1);
@@ -192,15 +195,14 @@ test("step 1, Drive with a save never welcomed (the player's first device): the 
   const drive: Drive = { text: exportCloud(defaultSave()) };
   await standIns(page, drive);
   await optIn(page);
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   await click(page, 'driveGame');
   await expect.poll(() => field(page, 'welcomeStep')).toBe('questions');
   expect(await field(page, 'cloudStatus')).toBe('synced');
   await click(page, 'rankOff');
   await expect.poll(() => field(page, 'welcomeRanking')).toBe('off');
   await click(page, 'go');
-  await waitScene(page, 'Menu');
+  await waitScene(page, 'Select');
   const save = await storedSave(page);
   expect(save?.ranking).toMatchObject({ choice: 'off', id: null });
   expect(save?.welcomed).toBeGreaterThan(0);
@@ -214,14 +216,13 @@ test('step 1, Drive refused: a notice, then the questions, the device staying lo
   // the token Worker refuses Google's code (registered last: it wins over the stand-in)
   await page.route('**/__token/exchange', (r) => r.fulfill({ status: 500, body: '{}' }));
   await optIn(page);
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   await click(page, 'driveGame');
   await expect.poll(() => field(page, 'welcomeStep')).toBe('questions');
   expect(await field(page, 'notice')).toBe('Could not connect to Google');
   expect(await field(page, 'cloudStatus')).toBe('off');
   await click(page, 'go');
-  await waitScene(page, 'Menu');
+  await waitScene(page, 'Select');
   const save = await storedSave(page);
   expect(save?.ranking?.choice).toBe('anonymous');
   expect(save?.welcomed).toBeGreaterThan(5);
@@ -239,8 +240,7 @@ test("step 1, the Drive's access left unticked at Google: a notice to tick it, t
     }),
   );
   await optIn(page);
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   await click(page, 'driveGame');
   await expect.poll(() => field(page, 'welcomeStep')).toBe('questions');
   expect(await field(page, 'notice')).toBe("Allow the Google Drive access in Google's window");
@@ -266,12 +266,11 @@ test("a second device: the launch sync brings the first one's welcome, nothing a
       );
   });
   await optIn(page);
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   // connected already: the launch sync awaited, nothing asked meanwhile
   expect(await field(page, 'welcomeStep')).toBe('waiting');
-  // the sync ends (each Drive answer slow): the menu, the first device's choices kept
-  await expect.poll(() => field(page, 'scene'), { timeout: 20_000 }).toBe('Menu');
+  // the sync ends (each Drive answer slow): the levels, the first device's choices kept
+  await expect.poll(() => field(page, 'scene'), { timeout: 20_000 }).toBe('Select');
   const save = await storedSave(page);
   expect(save?.welcomed).toBe(5);
   expect(save?.ranking).toMatchObject({ choice: 'off', id: null });
@@ -290,14 +289,13 @@ test("step 1, Drive whose first sync fails: a notice, disconnected, the question
       : r.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*' }, body: '{}' }),
   );
   await optIn(page);
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   await click(page, 'driveGame');
   await expect.poll(() => field(page, 'welcomeStep'), { timeout: 15_000 }).toBe('questions');
   expect(drive.exchanges).toBe(1);
   await expect.poll(() => field(page, 'cloudStatus')).toBe('off');
   await click(page, 'go');
-  await waitScene(page, 'Menu');
+  await waitScene(page, 'Select');
   const save = await storedSave(page);
   expect(save?.ranking?.choice).toBe('anonymous');
   expect(save?.welcomed).toBeGreaterThan(5);
@@ -310,8 +308,7 @@ test('while waiting for Drive: "Continue on this device" goes on here, the conne
   const drive: Drive = { text: exportCloud(defaultSave()), delayMs: 1500 };
   await standIns(page, drive);
   await optIn(page);
-  await page.goto('/');
-  await waitScene(page, 'Welcome');
+  await playToWelcome(page);
   await click(page, 'driveGame');
   await expect.poll(() => field(page, 'welcomeStep')).toBe('waiting');
   await click(page, 'continueHere');
@@ -322,8 +319,18 @@ test('while waiting for Drive: "Continue on this device" goes on here, the conne
   await expect.poll(kept, { timeout: 20_000 }).toBe('');
   expect(await field(page, 'cloudStatus')).toBe('off');
   await click(page, 'go');
-  await waitScene(page, 'Menu');
+  await waitScene(page, 'Select');
   const save = await storedSave(page);
   expect(save?.ranking?.choice).toBe('anonymous');
   expect(save?.welcomed).toBeGreaterThan(0);
+});
+
+test('Escape goes back to the menu, nothing applied: Play asks again', async ({ page }) => {
+  await optIn(page);
+  await playToWelcome(page);
+  await page.keyboard.press('Escape');
+  await waitScene(page, 'Menu');
+  expect((await storedSave(page))?.welcomed).toBeUndefined();
+  await page.keyboard.press('Enter');
+  await waitScene(page, 'Welcome');
 });

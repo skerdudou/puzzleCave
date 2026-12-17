@@ -105,8 +105,11 @@ function markers(list: (Marker | null)[]): Marker[] {
   return out.sort((a, b) => a.x - b.x);
 }
 
-/** The specs of a level's charts, those without data left out but the first-win one. */
-export function chartSpecs(s: LevelStats, level: LevelData): ChartSpec[] {
+/**
+ * The specs of a level's charts, those without data left out but the first-win one. `master`: its
+ * chapter has the master mode (no platinum limit nor master chart without it).
+ */
+export function chartSpecs(s: LevelStats, level: LevelData, master = true): ChartSpec[] {
   const th = resolveThresholds(level.thresholds);
   const specs: ChartSpec[] = [];
   const total = (h: Histogram) => h.reduce((n, [, c]) => n + c, 0);
@@ -124,7 +127,7 @@ export function chartSpecs(s: LevelStats, level: LevelData): ChartSpec[] {
       minStep: 1,
       anchor: m ? m.gold + 1 : 0,
       markers: markers([
-        movesMark(th.grandMasterMoves, 'platine'),
+        master ? movesMark(th.grandMasterMoves, 'platine') : null,
         movesMark(m?.gold, 'or'),
         movesMark(m?.silver, 'argent'),
         movesMark(m?.bronze, 'bronze'),
@@ -166,7 +169,7 @@ export function chartSpecs(s: LevelStats, level: LevelData): ChartSpec[] {
     });
   }
 
-  if (s.masterMoves.length > 0) {
+  if (master && s.masterMoves.length > 0) {
     specs.push({
       title: 'Coups en mode maître',
       h: s.masterMoves,
@@ -353,10 +356,25 @@ export function activeDaysSpec(agg: StatsAggregates): ChartSpec | null {
  * bucket's index), up to the last bucket someone reached.
  */
 export function arcadeBestSpec(a: NonNullable<StatsAggregates['arcade']>): ChartSpec {
-  const h = a.best.map((c, i): [number, number] => [i, c]).filter(([, c]) => c > 0);
+  return bucketSpec('Meilleure partie des joueurs (actifs 30 j)', a.best, players(a.players));
+}
+
+/** The chart of the arcade runs by their duration; null when the aggregates lack it. */
+export function arcadeDurationsSpec(a: NonNullable<StatsAggregates['arcade']>): ChartSpec | null {
+  if (!a.durations) return null;
+  const unit = (n: number) => plural(n, 'partie', 'parties');
+  const n = a.durations.reduce((s, c) => s + c, 0);
+  const median = a.medianMs === null ? '' : arcadeBucket(a.medianMs / ARCADE_BUCKET_MS).range;
+  const summary = [unit(n), median && `médiane ${median}`].filter(Boolean).join(' · ');
+  return { ...bucketSpec('Durée des parties (actifs 30 j)', a.durations, summary), unit };
+}
+
+/** A chart of counts per 15 s bucket. */
+function bucketSpec(title: string, counts: number[], summary: string): ChartSpec {
+  const h = counts.map((c, i): [number, number] => [i, c]).filter(([, c]) => c > 0);
   const last = h.at(-1)?.[0] ?? 0;
   return {
-    title: 'Meilleure partie des joueurs (actifs 30 j)',
+    title,
     h,
     minStep: 1,
     anchor: 0,
@@ -370,7 +388,7 @@ export function arcadeBestSpec(a: NonNullable<StatsAggregates['arcade']>): Chart
           : `${minSec(lo * ARCADE_BUCKET_MS)}–${minSec((hi + 1) * ARCADE_BUCKET_MS)}`,
     overLabel: () => '',
     time: false,
-    summary: players(a.players),
+    summary,
     extent: [0, last],
     tick: (i) => arcadeBucket(i).tick,
     empty: h.length === 0 ? 'Pas encore de partie.' : undefined,
@@ -718,10 +736,15 @@ export function openDialog(title: string, content: Content): void {
 }
 
 /** Opens the dialog on a level's charts. */
-export function openCharts(stats: LevelStats, level: LevelData, title: string): void {
+export function openCharts(
+  stats: LevelStats,
+  level: LevelData,
+  title: string,
+  master: boolean,
+): void {
   // (never empty: the first-win section is always there)
   openDialog(title, (width, tip) =>
-    chartSpecs(stats, level).map((spec) => chart(spec, width, tip)),
+    chartSpecs(stats, level, master).map((spec) => chart(spec, width, tip)),
   );
 }
 

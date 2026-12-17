@@ -7,8 +7,8 @@ import type { KV, SaveData } from './save';
 export const E2E_WELCOME_KEY = 'puzzlecave.e2e.welcome';
 
 /**
- * Whether the game opens on the welcome screen (src/scenes/WelcomeScene.ts): until it has been
- * completed once, on this device or on another one whose save the cloud merged. An e2e build
+ * Whether Play and Arcade first go through the welcome screen (src/scenes/WelcomeScene.ts): until
+ * it has been completed once, on this device or on another one whose save the cloud merged. An e2e build
  * (`e2e`) shows it only to a page that opted in.
  */
 export function needsWelcome(
@@ -23,17 +23,4 @@ export function needsWelcome(
   } catch {
     return false;
   }
-}
-
-/**
- * The game's first screen: the welcome while it is needed (`welcome`), even after an update's
- * reload (a player updating from a version without it, on the menu, still sees it once: the screen
- * to come back to is dropped); else that screen, else the main menu.
- */
-export function startScreenFor(
-  welcome: boolean,
-  resume: { scene: string; data: object } | null,
-): { scene: string; data: object } {
-  if (welcome) return { scene: 'Welcome', data: {} };
-  return resume ?? { scene: 'Menu', data: {} };
 }

@@ -393,6 +393,43 @@ h3 {
   columns: 2 14rem;
   font-size: 0.9rem;
 }
+/* a piece's name, which opens its picture */
+.piece-btn {
+  padding: 0;
+  color: #ffd25e;
+  background: none;
+  border: 0;
+  font:
+    0.9rem ui-monospace,
+    monospace;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.piece-btn:hover,
+.piece-btn:focus-visible {
+  text-decoration-style: solid;
+}
+.piece {
+  max-width: 100%;
+  margin-top: 0.75rem;
+}
+.piece canvas {
+  display: block;
+  width: 100%;
+  image-rendering: pixelated;
+}
 .pieces code {
   color: #ffd25e;
+}
+@media (max-width: 520px) {
+  /* the causes' counts under their bar: beside it they were wider than a phone */
+  .arcade-deaths .bar {
+    grid-template-columns: 1fr;
+    gap: 0.15rem;
+  }
+  .arcade-deaths .bar .nums {
+    text-align: left;
+    white-space: normal;
+  }
 }

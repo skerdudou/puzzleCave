@@ -68,20 +68,10 @@ test('a won level reaches the Worker with its attempts', async ({ page }) => {
   for (const d of solution) await page.keyboard.press(KEY[d]);
   await expect.poll(() => scene(page)).toBe('Result');
 
-  // the boot send went: a hidden page sends again only 15 minutes after it. The clock moves on 16
-  // minutes, then the page is hidden until the second send leaves (a hide while the boot send's
-  // answer is still on its way sends nothing: that send is not over)
+  // nothing was sent at the opening (nothing played yet: no player); the page hidden, the send goes
+  expect(raw).toHaveLength(0);
+  await page.evaluate(() => (window as unknown as { __hide: () => void }).__hide());
   await expect.poll(() => raw.length).toBe(1);
-  await page.evaluate(() => {
-    const real = Date.now;
-    Date.now = () => real() + 16 * 60 * 1000;
-  });
-  await expect
-    .poll(async () => {
-      await page.evaluate(() => (window as unknown as { __hide: () => void }).__hide());
-      return raw.length;
-    })
-    .toBeGreaterThanOrEqual(2);
 
   const bodies = raw.map((r) => JSON.parse(r) as Body);
   const ids = new Set(bodies.map((b) => b.id));

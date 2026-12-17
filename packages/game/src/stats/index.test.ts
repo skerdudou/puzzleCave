@@ -16,11 +16,15 @@ function memory(): KV & { map: Map<string, string> } {
 }
 
 /** A document whose visibility the test drives. */
-function fakeDoc(): StatsDoc & { set(hidden: boolean): void } {
+function fakeDoc(): StatsDoc & { set(hidden: boolean): void; input(): void } {
   const listeners: (() => void)[] = [];
+  const inputs: (() => void)[] = [];
   const doc = {
     hidden: false,
-    addEventListener: (_: 'visibilitychange', fn: () => void) => void listeners.push(fn),
+    addEventListener: (type: string, fn: () => void) =>
+      void (type === 'visibilitychange' ? listeners : inputs).push(fn),
+    /** the player does something */
+    input: () => inputs.forEach((fn) => fn()),
     set(hidden: boolean) {
       doc.hidden = hidden;
       for (const fn of listeners) fn();
@@ -72,6 +76,8 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 function withId(id: string | null = ID_A): SaveData {
   const d = defaultSave();
   d.stats = { id, since: 0, changed: 0 };
+  // something played: a save without it sends nothing
+  d.levels = { '0-0': { completed: true, medals: {} } };
   return d;
 }
 
@@ -97,18 +103,32 @@ function setup(
     platform: opts.platform ?? 'web',
     form: () => opts.form,
   });
+  // in a level from the start on: its time counts
+  const { start } = stats;
+  stats.start = () => {
+    start();
+    stats.game(true);
+  };
   return {
     stats,
     doc,
     kv,
     data,
     persist,
-    at: (t: number) => (now = t),
+    /** the time goes on to `t`, the player doing something every minute */
+    at: (t: number) => {
+      while (now + MIN < t) {
+        now += MIN;
+        doc.input();
+      }
+      now = t;
+    },
     sync: (s: boolean) => (cloud = s ? 'synced' : 'waiting'),
     /** the cloud state the sends see */
     cloudAs: (s: CloudState) => (cloud = s),
     /** hidden, then visible again (a hide sends when none was sent for 15 minutes) */
     hide: async (t: number) => {
+      for (; now + MIN < t; now += MIN) doc.input();
       now = t;
       doc.set(true);
       await settle();
@@ -120,8 +140,49 @@ function setup(
 const sends = () => calls.filter((c) => c.path === '/stats');
 
 describe('stats', () => {
+  test('only the time in a game counts, not the menus', () => {
+    const { stats, data, at } = setup(withId());
+    stats.start();
+    const own = () => data.play!.devices[stats.device]!;
+    at(3 * MIN);
+    stats.game(false);
+    expect(own().gameMs).toBe(3 * MIN);
+    at(10 * MIN);
+    stats.game(true);
+    at(11 * MIN);
+    stats.game(false);
+    expect(own()).toMatchObject({ gameMs: 4 * MIN, playMs: 0 });
+  });
+
+  test('a page opened and left without a game sends nothing', async () => {
+    const data = withId();
+    data.levels = {};
+    const { stats, hide } = setup(data);
+    stats.start();
+    await hide(20 * MIN);
+    expect(calls).toEqual([]);
+    stats.attempt('1-1');
+    await hide(40 * MIN);
+    expect(sends()[0]!.body).toMatchObject({ launches: 1, levels: [{ level: '1-1' }] });
+  });
+
+  test('a split id in sync with a Drive save again is whole: every level is sent', async () => {
+    const data = withId();
+    data.stats = { id: ID_B, since: 1, changed: 1, split: true };
+    const { stats } = setup(data);
+    stats.start();
+    await settle();
+    expect(sends()).toHaveLength(0);
+    stats.synced();
+    await settle();
+    expect(data.stats.split).toBeUndefined();
+    expect(sends()[0]!.body).toMatchObject({ id: ID_B, levels: [{ level: '0-0' }] });
+  });
+
   test('start creates the id when the save has none, and saves it', async () => {
-    const { stats, data, persist } = setup();
+    const save = withId();
+    delete save.stats;
+    const { stats, data, persist } = setup(save);
     stats.start();
     expect(data.stats?.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
     // drawn at boot, not by the player: any explicit decision elsewhere wins the cloud merge
@@ -193,14 +254,14 @@ describe('stats', () => {
     persist.mockClear();
     at(5 * MIN);
     doc.set(true);
-    expect(data.play!.devices[stats.device]).toMatchObject({ playMs: 5 * MIN, changed: 5 * MIN });
+    expect(data.play!.devices[stats.device]).toMatchObject({ gameMs: 5 * MIN, changed: 5 * MIN });
     expect(persist).toHaveBeenCalled();
-    // hidden: no time counted until visible again; one stretch counts at most 30 minutes
+    // hidden: no time counted until visible again; once back, it goes on
     at(60 * MIN);
     doc.set(false);
-    at(200 * MIN);
+    at(90 * MIN);
     doc.set(true);
-    expect(data.play!.devices[stats.device]!.playMs).toBe(35 * MIN);
+    expect(data.play!.devices[stats.device]!.gameMs).toBe(35 * MIN);
   });
 
   test('a first win sets firstWin to the total attempts', () => {
@@ -223,9 +284,12 @@ describe('stats', () => {
 
   test('the send carries the stamp, totals and every level for a new id', async () => {
     const data = withId();
+    data.levels = {};
     data.levels['1-1'] = { completed: true, bestMoves: 9, medals: { moves: 'gold' } };
     data.play = {
-      devices: { [OTHER]: { launches: 4, playMs: 50, attempts: { '1-1': 2 }, changed: 7 } },
+      devices: {
+        [OTHER]: { launches: 4, playMs: 0, gameMs: 50, attempts: { '1-1': 2 }, changed: 7 },
+      },
       gone: {},
       firstWin: { '1-1': 2 },
     };
@@ -239,7 +303,7 @@ describe('stats', () => {
         version: '9.9.9',
         stamp: 100,
         launches: 5,
-        playMs: 50,
+        gameMs: 50,
         forms: { touch: 0, desktop: 0 },
         levels: [
           {
@@ -295,6 +359,7 @@ describe('stats', () => {
 
   test('a second send carries only the changed levels and the totals', async () => {
     const data = withId();
+    data.levels = {};
     data.levels['1-1'] = { completed: true, bestMoves: 9, medals: {} };
     data.levels['1-2'] = { completed: true, bestMoves: 7, medals: {} };
     const { stats, hide } = setup(data);
@@ -310,7 +375,7 @@ describe('stats', () => {
         id: ID_A,
         stamp: 20 * MIN,
         launches: 1,
-        playMs: 20 * MIN,
+        gameMs: 20 * MIN,
         levels: [{ level: '1-2', completed: true, bestMoves: 7, attempts: 1 }],
       },
     });
@@ -423,12 +488,12 @@ describe('stats', () => {
     stats.attempt('1-2');
     stats.finished('1-2', true);
     await settle();
-    // the launch's send went before the attempt: no level played yet
-    expect(sends()[0]!.body.levels).toEqual([]);
+    // the launch came before the attempt: no level played yet, nothing sent
+    expect(sends()).toEqual([]);
     const { stats: again } = setup(data);
     again.start();
     await settle();
-    expect(sends()[1]!.body.levels).toEqual([
+    expect(sends()[0]!.body.levels).toEqual([
       { level: '1-2', completed: true, bestMoves: 7, medals: {}, attempts: 1 },
     ]);
   });
@@ -507,7 +572,7 @@ describe('stats', () => {
     doc.set(true);
     await settle();
     expect(calls.slice(2).map((c) => c.path)).toEqual(['/stats']);
-    expect(calls[2]!.body).toMatchObject({ id: fresh, playMs: 20 * MIN });
+    expect(calls[2]!.body).toMatchObject({ id: fresh, gameMs: 20 * MIN });
   });
 
   test('a forget waits for the send in flight (which would write the rows again)', async () => {
@@ -549,7 +614,7 @@ describe('stats', () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]).toMatchObject({
       keepalive: true,
-      body: { launches: 1, playMs: 15 * MIN, levels: [{ level: '1-1', attempts: 1 }] },
+      body: { launches: 1, gameMs: 15 * MIN, levels: [{ level: '1-1', attempts: 1 }] },
     });
   });
 
@@ -585,6 +650,7 @@ describe('stats', () => {
 
   test('an id change forgets the held id', async () => {
     const data = withId();
+    data.levels = {};
     data.levels['1-1'] = { completed: true, bestMoves: 9, medals: {} };
     const { stats, at, doc } = setup(data);
     stats.start();
@@ -627,6 +693,7 @@ describe('stats', () => {
     data.levels = {};
     delete data.play;
     renewOnErase(data, MIN);
+    stats.attempt('1-1');
     const fresh = data.stats!.id!;
     expect(fresh).not.toBe(ID_A);
     at(20 * MIN);
@@ -689,6 +756,7 @@ describe('stats', () => {
 
   test('setStatsEnabled(true) draws a new id and counts again', async () => {
     const data = withId(null);
+    data.levels = {};
     const { stats, doc, at, persist } = setup(data);
     stats.start();
     at(MIN);
@@ -703,7 +771,7 @@ describe('stats', () => {
     expect(calls[0]!.body).toMatchObject({
       id: data.stats!.id,
       launches: 0,
-      playMs: 19 * MIN,
+      gameMs: 19 * MIN,
       levels: [{ level: '1-1', attempts: 1 }],
     });
   });
@@ -720,6 +788,8 @@ describe('stats', () => {
     s.stats.start();
     await settle();
     expect(calls.map((c) => [c.path, c.body.id])).toEqual([['/stats', ID_A]]);
+    // a level played on this device: its own id has something to send
+    s.stats.attempt('1-1');
     const device = s.stats.device;
     // the leaving write: the Drive's save gets this device's gone mark
     const drive = { ...data.play, devices: { ...data.play.devices } };
@@ -771,6 +841,8 @@ describe('stats', () => {
     s.stats.start();
     await settle();
     expect(calls.map((c) => [c.path, c.body.id])).toEqual([['/stats', ID_A]]);
+    // a level played on this device: its own id has something to send
+    s.stats.attempt('1-1');
     s.at(5 * MIN);
     s.stats.leaveAll(true);
     expect(data.stats).toMatchObject({ since: 5 * MIN, changed: 5 * MIN, split: true });
@@ -809,13 +881,15 @@ describe('stats', () => {
     s.stats.start();
     await settle();
     expect(calls.map((c) => [c.path, c.body.id])).toEqual([['/stats', ID_A]]);
+    // a level played on this device: its own id has something to send
+    s.stats.attempt('1-1');
     s.at(5 * MIN);
     s.stats.leaveAll(forget);
     await settle();
     return s;
   }
 
-  test('a lost access does not forget the shared id', async () => {
+  test('a device that left after a deletion elsewhere does not forget the shared id', async () => {
     const { data, doc, at } = await sharedThenLeftAll(false);
     const own = data.stats!.id!;
     expect(own).not.toBe(ID_A);
@@ -844,6 +918,7 @@ describe('stats', () => {
 
   test('a lone device leaving all keeps sending its whole progress', async () => {
     const data = withId();
+    data.levels = {};
     data.levels['1-1'] = { completed: true, bestMoves: 9, medals: {} };
     const s = setup(data);
     s.stats.start();

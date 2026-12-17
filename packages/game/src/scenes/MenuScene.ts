@@ -14,6 +14,9 @@ import { konamiEntered } from '../konami';
 import { preloadMusic, syncMusic } from '../music';
 import { PREVIEW, PREVIEW_SHA } from '../preview';
 import { menuBlockLayout } from '../menuLayout';
+import { browserStorage } from '../save';
+import { needsWelcome } from '../welcome';
+import type { WelcomeNext } from './WelcomeScene';
 import { COLORS, KeyFocus, dpr, makeButton, px, sameWidth, textStyle, uiScale } from '../ui';
 import { version } from '../../package.json';
 
@@ -48,11 +51,16 @@ export class MenuScene extends Phaser.Scene {
       .text(cx, this.scale.height - px(6), `v${version}${where}`, textStyle(9, COLORS.dim))
       .setOrigin(0.5, 1)
       .setAlpha(0.6);
-    const play = () => this.scene.start('Select');
+    // a player's first game goes through the welcome screen (once), then on to the screen asked for
+    const game = (next: WelcomeNext) =>
+      needsWelcome(app.data, import.meta.env.VITE_E2E === '1', browserStorage())
+        ? this.scene.start('Welcome', { next })
+        : this.scene.start(next);
+    const play = () => game('Select');
     const trophies = () => this.scene.start('Achievements');
     const options = () => this.scene.start('Options');
     const journal = () => this.scene.start('Journal');
-    const arcade = () => this.scene.start('Arcade');
+    const arcade = () => game('Arcade');
     // the column: Play, Arcade (when offered), Options, Achievements
     const column = [
       { id: 'play', label: t('play'), size: 20, press: play },

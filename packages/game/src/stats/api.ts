@@ -66,10 +66,11 @@ export interface Totals {
   /** freshness of the save these totals come from (ms) */
   stamp: number;
   launches: number;
-  playMs: number;
+  /** the time in levels and arcade runs (until v1.1.4, `playMs`: the menus included) */
+  gameMs: number;
   levels: LevelTotals[];
   /**
-   * the play time (ms) of the save's touch devices and of its desktop ones; the rest of playMs is
+   * the game time (ms) of the save's touch devices and of its desktop ones; the rest of gameMs is
    * from devices that did not tell (absent from older clients)
    */
   forms?: { touch: number; desktop: number };

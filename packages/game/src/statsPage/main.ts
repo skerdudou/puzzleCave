@@ -3,6 +3,7 @@ import { fetchStatsResult } from '../stats/api';
 import {
   activeDaysSpec,
   arcadeBestSpec,
+  arcadeDurationsSpec,
   arcadeRunsSpec,
   chartIcon,
   histogramSpec,
@@ -22,6 +23,7 @@ import {
   type SettingRow,
   type StatsAggregates,
 } from './compute';
+import { drawPiece, pieceTiles, type PieceTiles } from './pieceArt';
 import './style.css';
 
 // The preview's Stats page: aggregates of the anonymous statistics, never a player's row.
@@ -89,7 +91,7 @@ function counts(agg: StatsAggregates): HTMLElement {
     histogramSpec(agg, 'launches'),
   ]);
   const play = histogramSpec(agg, 'play');
-  add(minutes(agg.medianPlayMs), 'temps de jeu (médiane, actifs 30 j)', [
+  add(minutes(agg.medianPlayMs), 'temps en jeu, hors menus (médiane, actifs 30 j)', [
     'Temps de jeu',
     play,
     play?.series && 'La couleur est celle de l’appareil où le joueur a le plus joué.',
@@ -204,7 +206,15 @@ function arcadeSection(agg: StatsAggregates): HTMLElement[] | null {
     () => openChart(runs.title, runs, runsNote),
     runs.title,
   );
-  add(v.median ?? '–', `partie médiane (tranche de 15 s) · ${lifetime}`);
+  const durations = arcadeDurationsSpec(a);
+  add(
+    v.median ?? '–',
+    `partie médiane (tranche de 15 s) · ${lifetime}`,
+    durations
+      ? () => openChart(durations.title, durations, `Durée de chaque partie, sur ${lifetime}.`)
+      : undefined,
+    durations?.title,
+  );
 
   // the deaths: one bar per phase, a segment per cause, against the deadliest phase
   const deaths = el('div', 'arcade-deaths');
@@ -248,8 +258,11 @@ function arcadeSection(agg: StatsAggregates): HTMLElement[] | null {
           const ol = el('ol', 'pieces');
           for (const p of v.pieces) {
             const li = el('li');
+            const tiles = pieceTiles(p.id);
             li.append(
-              el(p.label === p.id ? 'code' : 'span', undefined, p.label),
+              tiles
+                ? pieceButton(p.label, tiles)
+                : el(p.label === p.id ? 'code' : 'span', undefined, p.label),
               el('span', undefined, ` ${p.deaths} ${p.deaths <= 1 ? 'mort' : 'morts'}`),
             );
             ol.append(li);
@@ -267,8 +280,27 @@ function arcadeSection(agg: StatsAggregates): HTMLElement[] | null {
     deaths,
     el('h3', undefined, 'Morceaux les plus meurtriers'),
     pieces,
-    scopeNote(`Morts par morceau sous le joueur, sur ${lifetime}.`),
+    scopeNote(`Morts par morceau sous le joueur, sur ${lifetime}. Un clic montre le morceau.`),
   ];
+}
+
+/** A piece's name, which opens its picture. */
+function pieceButton(name: string, tiles: PieceTiles): HTMLButtonElement {
+  const b = el('button', 'piece-btn', name);
+  b.type = 'button';
+  b.addEventListener('click', () =>
+    openDialog(name, (width) => {
+      const box = el('div', 'piece');
+      box.style.width = `${Math.min(width, tiles.width * 40)}px`;
+      box.style.aspectRatio = `${tiles.width} / ${tiles.height}`;
+      drawPiece(tiles).then(
+        (c) => box.append(c),
+        () => box.append(el('p', undefined, 'Image indisponible.')),
+      );
+      return [box, el('p', 'note', 'Le jeu peut aussi poser ce morceau la tête en bas.')];
+    }),
+  );
+  return b;
 }
 
 interface Column {
@@ -277,9 +309,11 @@ interface Column {
   cell: (r: LevelRow) => string;
   warn?: (r: LevelRow) => boolean;
   title: string;
+  /** of the master mode: left out of a chapter without it */
+  master?: true;
 }
 
-const columns: Column[] = [
+const COLUMNS: Column[] = [
   { label: 'Niveau', value: () => null, cell: (r) => r.title, title: 'Niveau' },
   {
     label: 'Finis',
@@ -324,16 +358,23 @@ const columns: Column[] = [
     value: (r) => r.platinumShare,
     cell: (r) => pct(r.platinumShare),
     title: 'Part des finisseurs dans la limite platine (coups, tous modes)',
+    master: true,
   },
   {
     label: 'GM',
     value: (r) => r.grandMasterShare,
     cell: (r) => pct(r.grandMasterShare),
     title: 'Part des finisseurs avec la médaille grand maître',
+    master: true,
   },
 ];
 
-function chapterTable(rows: LevelRow[], onChart: (r: LevelRow) => void): HTMLElement {
+function chapterTable(
+  rows: LevelRow[],
+  master: boolean,
+  onChart: (r: LevelRow) => void,
+): HTMLElement {
+  const columns = COLUMNS.filter((c) => master || !c.master);
   const wrap = el('div', 'table-wrap');
   const table = el('table');
   const head = el('tr');
@@ -402,10 +443,12 @@ function show(agg: StatsAggregates): void {
   const arcade = arcadeSection(agg);
   if (arcade) root.append(...arcade);
   for (const chapter of chapters) {
-    const onChart = (r: LevelRow) => openCharts(agg.levels[r.id]!, levelById(r.id), r.title);
+    const master = chapter.masterMode !== false;
+    const onChart = (r: LevelRow) =>
+      openCharts(agg.levels[r.id]!, levelById(r.id), r.title, master);
     root.append(
       el('h2', undefined, chapter.name.fr),
-      chapterTable(levelRows(agg, chapter, levelById), onChart),
+      chapterTable(levelRows(agg, chapter, levelById), master, onChart),
     );
   }
   root.append(

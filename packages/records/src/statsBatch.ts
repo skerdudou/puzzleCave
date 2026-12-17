@@ -62,10 +62,14 @@ export interface Totals {
   /** freshness of the save these totals come from (ms) */
   stamp: number;
   launches: number;
-  playMs: number;
+  /**
+   * the time in levels and arcade runs; absent from older clients, whose `playMs` (the page open,
+   * menus included) is ignored
+   */
+  gameMs?: number;
   levels: LevelTotals[];
   /**
-   * the play time (ms) of the save's touch devices and of its desktop ones; the rest of playMs is
+   * the game time (ms) of the save's touch devices and of its desktop ones; the rest of gameMs is
    * from devices that did not tell (absent from older clients)
    */
   forms?: { touch: number; desktop: number };
@@ -227,7 +231,8 @@ export function parseTotals(raw: unknown, known: (level: string) => boolean): To
   if ('seq' in raw || 'device' in raw) return null;
   if (!isCount(raw.stamp)) return null;
   if (typeof raw.version !== 'string' || raw.version.length > MAX_VERSION) return null;
-  if (!isCount(raw.launches, MAX_LAUNCHES) || !isCount(raw.playMs, MAX_PLAY_MS)) return null;
+  if (!isCount(raw.launches, MAX_LAUNCHES)) return null;
+  if (raw.gameMs !== undefined && !isCount(raw.gameMs, MAX_PLAY_MS)) return null;
   if (!Array.isArray(raw.levels)) return null;
   const seen = new Set<string>();
   const levels: LevelTotals[] = [];
@@ -242,14 +247,14 @@ export function parseTotals(raw: unknown, known: (level: string) => boolean): To
     version: raw.version,
     stamp: raw.stamp,
     launches: raw.launches,
-    playMs: raw.playMs,
     levels,
   };
-  // the play time per device form: parts of playMs
-  if (raw.forms !== undefined) {
+  if (raw.gameMs !== undefined) totals.gameMs = raw.gameMs;
+  // the game time per device form: parts of gameMs (without it, parts of an older client's playMs)
+  if (raw.forms !== undefined && totals.gameMs !== undefined) {
     if (!isObj(raw.forms)) return null;
     const { touch, desktop } = raw.forms;
-    if (!isCount(touch) || !isCount(desktop) || touch + desktop > raw.playMs) return null;
+    if (!isCount(touch) || !isCount(desktop) || touch + desktop > totals.gameMs) return null;
     totals.forms = { touch, desktop };
   }
   // the arcade totals are counts like the rest: a bad shape refuses the body

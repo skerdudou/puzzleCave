@@ -48,6 +48,8 @@ export interface StatsAggregates {
     best: number[];
     /** the runs each UTC day, the last 30 days ending today, oldest first */
     runsByDay: { day: string; runs: number }[];
+    /** the runs by duration, 15 s buckets like `best` (missing from an older cached result) */
+    durations?: number[];
     /** the median run's 15 s bucket, as its start (ms); null without runs */
     medianMs: number | null;
     /** `${cause}:${phase}` → deaths */

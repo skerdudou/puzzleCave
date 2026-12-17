@@ -17,7 +17,7 @@ const totals = (over: object = {}) => ({
   version: '1.1.3',
   stamp: 1_700_000_000_000,
   launches: 2,
-  playMs: 60_000,
+  gameMs: 60_000,
   levels: [level()],
   ...over,
 });
@@ -52,7 +52,7 @@ describe('parseTotals', () => {
 
   it('refuses a bad play time per device form', () => {
     for (const forms of [
-      { touch: 40_000, desktop: 20_001 }, // more than playMs
+      { touch: 40_000, desktop: 20_001 }, // more than gameMs
       { touch: -1, desktop: 0 },
       { touch: 0.5, desktop: 0 },
       { touch: 1 },
@@ -104,7 +104,7 @@ describe('parseTotals', () => {
   it('accepts totals at the caps', () => {
     const t = totals({
       launches: 100_000,
-      playMs: 36_000_000_000,
+      gameMs: 36_000_000_000,
       levels: [level({ attempts: 100_000, firstWin: 100_000 })],
     });
     expect(parseTotals(t, all)).not.toBeNull();
@@ -139,9 +139,9 @@ describe('parseTotals', () => {
     ['no stamp', totals({ stamp: undefined })],
     ['a negative stamp', totals({ stamp: -1 })],
     ['a fractional stamp', totals({ stamp: 1.5 })],
-    ['a negative number', totals({ playMs: -1 })],
+    ['a negative number', totals({ gameMs: -1 })],
     ['launches 100 001', totals({ launches: 100_001 })],
-    ['playMs 36 000 000 001', totals({ playMs: 36_000_000_001 })],
+    ['gameMs 36 000 000 001', totals({ gameMs: 36_000_000_001 })],
     ['attempts 100 001', totals({ levels: [level({ attempts: 100_001 })] })],
     ['firstWin 100 001', totals({ levels: [level({ firstWin: 100_001 })] })],
     ['a firstWin of 0', totals({ levels: [level({ firstWin: 0 })] })],

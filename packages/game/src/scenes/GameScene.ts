@@ -36,7 +36,7 @@ import { boundsOf, centreOf, zoneArea, zoneAt, zonePolygon, type Box } from '../
 import { DEEP_THOUGHT, Stillness } from '../achievements';
 import { COUNTDOWN_WARN_MS, RunClock, countdown } from '../runClock';
 import { showNotice } from '../notice';
-import { statsAttempt, statsFinished } from '../stats';
+import { statsAttempt, statsFinished, statsGame } from '../stats';
 import { playSfx, sfxFor, type Sfx } from '../sfx';
 import { BumpGate } from '../input/bumpGate';
 import { isLandscape, isTouchDevice } from '../touch';
@@ -155,6 +155,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
+    statsGame(true);
+    this.events.once('shutdown', () => statsGame(false));
     // the cave first: the board and the HUD go over it
     const layout = this.computeLayout();
     this.ambience = new AmbienceView(this, {

@@ -47,7 +47,7 @@ describe('play', () => {
     const b = play({ devices: { [B]: counts({ launches: 2, attempts: { x: 1 }, changed: 20 }) } });
     const m = mergePlay(a, b)!;
     expect(Object.keys(m.devices).sort()).toEqual([A, B]);
-    expect(playTotals(m)).toMatchObject({ launches: 5, playMs: 0, attempts: { x: 3 } });
+    expect(playTotals(m)).toMatchObject({ launches: 5, gameMs: 0, attempts: { x: 3 } });
     expect(mergePlay(a, undefined)).toBe(a);
     expect(mergePlay(undefined, b)).toBe(b);
     expect(mergePlay(undefined, undefined)).toBeUndefined();
@@ -114,10 +114,10 @@ describe('play', () => {
     const p = play({
       devices: {
         [A]: counts({ launches: 1, changed: 100 * DAY }),
-        [B]: counts({ launches: 4, playMs: 9, attempts: { x: 2 }, changed: 0 }),
+        [B]: counts({ launches: 4, gameMs: 9, attempts: { x: 2 }, changed: 0 }),
       },
     });
-    expect(playTotals(p)).toMatchObject({ launches: 5, playMs: 9, attempts: { x: 2 } });
+    expect(playTotals(p)).toMatchObject({ launches: 5, gameMs: 9, attempts: { x: 2 } });
   });
 
   test('keepOnly keeps the own compartment, clears gone and firstWin', () => {
@@ -184,7 +184,7 @@ describe('play', () => {
     countAttempt(d, A, 'x', 50);
     expect(d.play).toEqual(
       play({
-        devices: { [A]: counts({ launches: 1, playMs: 1234, attempts: { x: 2 }, changed: 50 }) },
+        devices: { [A]: counts({ launches: 1, gameMs: 1234, attempts: { x: 2 }, changed: 50 }) },
       }),
     );
     // a clock set back never dates the compartment earlier
@@ -483,6 +483,20 @@ describe('arcade runs', () => {
   });
 });
 
+describe('game time', () => {
+  test('a merge of copies of equal dates keeps it, though one lost it on an older version', () => {
+    const kept = play({ devices: { [A]: counts({ changed: 5, gameMs: 70 }) } });
+    const lost = play({ devices: { [A]: counts({ changed: 5 }) } });
+    expect(mergePlay(kept, lost)!.devices[A]!.gameMs).toBe(70);
+    expect(mergePlay(lost, kept)!.devices[A]!.gameMs).toBe(70);
+  });
+
+  test('the time of the older versions, menus included, is not in the totals', () => {
+    const p = sanitisePlay({ devices: { [A]: counts({ playMs: 9000, gameMs: 70 }) } })!;
+    expect(playTotals(p).gameMs).toBe(70);
+  });
+});
+
 describe('device form', () => {
   test('countLaunch with a form writes it in the compartment', () => {
     const data = defaultSave();
@@ -514,16 +528,16 @@ describe('device form', () => {
     expect(mergePlay(without, without)!.devices[A]).toEqual(counts({ changed: 5 }));
   });
 
-  test('playTotals sums the play time per form; a device without a form is in neither', () => {
+  test('playTotals sums the game time per form; a device without a form is in neither', () => {
     const p = play({
       devices: {
-        [A]: counts({ playMs: 60_000, form: 'touch' }),
-        [B]: counts({ playMs: 30_000, form: 'desktop' }),
-        [C]: counts({ playMs: 10_000 }),
+        [A]: counts({ gameMs: 60_000, form: 'touch' }),
+        [B]: counts({ gameMs: 30_000, form: 'desktop' }),
+        [C]: counts({ gameMs: 10_000 }),
       },
     });
     expect(playTotals(p)).toMatchObject({
-      playMs: 100_000,
+      gameMs: 100_000,
       forms: { touch: 60_000, desktop: 30_000 },
     });
   });

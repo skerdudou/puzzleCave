@@ -3,6 +3,7 @@ import { resolveThresholds, type LevelData } from '@puzzlecave/core';
 import {
   activeDaysSpec,
   arcadeBestSpec,
+  arcadeDurationsSpec,
   arcadeRunsSpec,
   chartSpecs,
   histogramSpec,
@@ -33,7 +34,41 @@ const stats: Level = {
 const level = (thresholds: LevelData['thresholds']): LevelData =>
   ({ id: 'a', name: 'A', thresholds }) as LevelData;
 
+describe('arcadeDurationsSpec', () => {
+  const arcade = (durations?: number[]) => ({
+    players: 2,
+    best: [],
+    runsByDay: [],
+    medianMs: 15_000,
+    deaths: {},
+    pieces: [],
+    ...(durations ? { durations } : {}),
+  });
+
+  it('counts the runs per 15 s bucket, up to the last one reached', () => {
+    const spec = arcadeDurationsSpec(arcade([1, 3, 0, 2, 0]))!;
+    expect(spec.h).toEqual([
+      [0, 1],
+      [1, 3],
+      [3, 2],
+    ]);
+    expect(spec.extent).toEqual([0, 3]);
+    expect(spec.summary).toBe('6 parties · médiane 0:15–0:30');
+    expect(spec.unit!(1)).toBe('1 partie');
+  });
+
+  it('is null when the aggregates lack the durations (an older Worker)', () => {
+    expect(arcadeDurationsSpec(arcade())).toBeNull();
+  });
+});
+
 describe('chartSpecs', () => {
+  it('without the master mode: no platinum limit, no master chart', () => {
+    const specs = chartSpecs(stats, level({ goldMoves: 10 }), false);
+    expect(specs.map((s) => s.title)).not.toContain('Coups en mode maître');
+    expect(specs[0]!.markers.map((m) => m.label)).toEqual(['or', 'argent', 'bronze']);
+  });
+
   it('puts a move marker at t + 1 and a time marker at the tenth of the threshold', () => {
     const l = level({ goldMoves: 10, platinumMoves: 8, goldTime: 16.6 });
     const th = resolveThresholds(l.thresholds);

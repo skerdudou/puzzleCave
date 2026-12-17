@@ -27,8 +27,15 @@ export const HIDDEN_SEND_GAP_MS = 15 * 60 * 1000;
 /** The part of `document` the statistics use (a fake one in the tests). */
 export interface StatsDoc {
   readonly hidden: boolean;
-  addEventListener(type: 'visibilitychange', fn: () => void): void;
+  addEventListener(
+    type: 'visibilitychange' | (typeof INPUT_EVENTS)[number],
+    fn: () => void,
+    options?: { capture: boolean; passive: boolean },
+  ): void;
 }
+
+/** What tells that the player is there: the game time stops IDLE_MS after the last one. */
+const INPUT_EVENTS = ['keydown', 'pointerdown', 'pointermove'] as const;
 
 export interface StatsDeps {
   kv: KV | null;
@@ -81,6 +88,8 @@ export function makeStats(deps: StatsDeps) {
   /** the send in flight (resolved when none): a forget waits for it */
   let inflight: Promise<void> = Promise.resolve();
   let forgetting = false;
+  /** a level or an arcade run is on (GameScene, ArcadeScene): its time counts */
+  let inGame = false;
 
   /**
    * The save's id, null when the player opted out. A save without the field (an imported file
@@ -122,7 +131,12 @@ export function makeStats(deps: StatsDeps) {
     deps.persist();
   }
 
-  /** The play time of the open stretch so far, into this device's compartment. */
+  /** A stretch of game time opens, when a game is on a visible page. */
+  function openStretch(): void {
+    if (inGame && !deps.doc?.hidden && enabled()) tracker.open(deps.now());
+  }
+
+  /** The game time of the open stretch so far, into this device's compartment. */
   function flushPlay(ms: number): void {
     if (ms > 0) count((d, now) => countPlay(d, device, ms, now));
   }
@@ -149,7 +163,7 @@ export function makeStats(deps: StatsDeps) {
     }
     followId();
     if (sending) return inflight;
-    flushPlay(tracker.takePlay(deps.now()));
+    flushPlay(tracker.take(deps.now()));
     if (!maySend()) return inflight;
     // a send goes only 'synced' (connected) or 'off' (not connected): the Drive connection
     const totals = tracker.next(deps.data(), deps.version, {
@@ -208,11 +222,11 @@ export function makeStats(deps: StatsDeps) {
   function onVisibility(): void {
     const now = deps.now();
     if (deps.doc?.hidden) {
-      flushPlay(tracker.hidden(now));
+      flushPlay(tracker.close(now));
       saveCounts();
       if (lastAttempt === null || now - lastAttempt >= HIDDEN_SEND_GAP_MS)
         void send({ keepalive: true });
-    } else if (enabled()) tracker.visible(now);
+    } else openStretch();
   }
 
   return {
@@ -224,15 +238,33 @@ export function makeStats(deps: StatsDeps) {
       followId();
       void flushForget();
       count((d, now) => countLaunch(d, device, now, deps.form?.()));
-      if (enabled() && !deps.doc?.hidden) tracker.visible(deps.now());
       void send();
       deps.doc?.addEventListener('visibilitychange', onVisibility);
+      for (const type of INPUT_EVENTS)
+        deps.doc?.addEventListener(type, () => tracker.input(deps.now()), {
+          capture: true,
+          passive: true,
+        });
     },
     /**
      * The cloud save is ready or in sync: a send skipped meanwhile (none yet this page) goes now.
+     * An id split off from a deleted Drive save stands for the whole save once that save is on a
+     * Drive again: no longer split, it sends all the progress.
      */
     synced(): void {
+      const { stats } = deps.data();
+      if (stats?.split && cloud() === 'synced') {
+        delete stats.split;
+        deps.persist();
+        void send();
+      }
       if (lastAttempt === null) void send();
+    },
+    /** A level or an arcade run begins (true) or is left (false): the time between counts. */
+    game(on: boolean): void {
+      inGame = on;
+      if (on) openStretch();
+      else flushPlay(tracker.close(deps.now()));
     },
     /** A run of `level` began (its first move). */
     attempt(level: string): void {
@@ -260,7 +292,7 @@ export function makeStats(deps: StatsDeps) {
         if (enabled()) return;
         optIn(data, now);
         deps.persist();
-        if (!deps.doc?.hidden) tracker.visible(now);
+        openStretch();
         return;
       }
       const old = optOut(data, now);
@@ -286,13 +318,12 @@ export function makeStats(deps: StatsDeps) {
       tracker.abandon();
     },
     /**
-     * Every device left the shared save (the Drive save deleted, or Google's access lost): a new
-     * id of this device's own, for good (`changed`: now, no Drive save to come back to), and its
+     * Every device left the shared save (the Drive save deleted; an access lost at
+     * Google changes nothing here: the id is the save's again at the reconnection): a new id of this device's own, for good (`changed`: now, no Drive save to come back to), and its
      * own compartment only. The new id is split (only the levels played here) when the save was
      * shared with another device; a lone device keeps sending its whole progress. `forget`: the
      * old id's rows are deleted on the server (only on the device that deleted the Drive save:
-     * the others, which may have lost the access for another reason, only drop its
-     * acknowledgement). An opt-out stays one.
+     * the others only drop its acknowledgement). An opt-out stays one.
      */
     leaveAll(forget: boolean): void {
       const data = deps.data();
@@ -349,6 +380,8 @@ export function statsDevice(): string {
 
 /** The cloud save is ready or in sync (src/app.ts): a send held back for it goes. */
 export const statsSynced = (): void => bound?.synced();
+/** A level (GameScene) or an arcade run (ArcadeScene) begins, or is left. */
+export const statsGame = (on: boolean): void => bound?.game(on);
 /** A run of `level` began: its first move (GameScene). */
 export const statsAttempt = (level: string): void => bound?.attempt(level);
 /** A run of `level` was won (GameScene.finish); `wasCompleted`: the level was before it. */
@@ -364,7 +397,7 @@ export const setStatsEnabled = (on: boolean): void => bound?.setEnabled(on);
  */
 export const splitStatsOff = (goneAt: number): void => bound?.split(goneAt);
 /**
- * Every device left the shared save (the Drive save deleted, or the access lost at Google): a new
+ * Every device left the shared save (the Drive save deleted): a new
  * id and only this device's compartment; `forget` (the device that deleted the Drive save): the old
  * id forgotten on the server.
  */

@@ -229,16 +229,18 @@ leaves, none writing its save back:
 - a device that syncs while its access token still lasts (up to an hour) reads the mark and
   leaves without writing (its tokens forgotten);
 - a device whose renewal Google then refuses (`invalid_grant`: the grant revoked, or the player
-  removed it from their account) leaves the same way, once;
+  removed it from their account, or it expired) is disconnected, once, and **keeps its stats id**: a
+  loss may be temporary, and a new id at each one counted the same player again. While its save
+  still holds another live device it sends no statistics, until it reconnects;
 - a later connection is a deliberate one (the grant is gone): its first sync takes the mark as
   no file and writes this device's save.
 
-Leaving (`onLeftAll`, `leaveStatsAll`) keeps the progress; the device becomes a separate stats
+Leaving through the mark (`onLeftAll('deleted')`, `leaveStatsAll`) keeps the progress; the device becomes a separate stats
 player: a new id for good (`changed`: now; `split: true` only if the save was shared with another
 device, else the new id sends the whole progress), its own compartment only. Only the device that
 deleted the Drive save has the old id forgotten on the server; the others only drop its
-acknowledgement (a lost access may be this device's alone, e.g. removed from the Google account,
-and the other devices would not send their unchanged levels again). A device that left through
+acknowledgement. Once the save of a split id is in sync with a Drive again, the id is no longer split
+(`synced` in `src/stats/index.ts`): it sends all the progress. A device that left through
 the mark or a lost access shows the notice `cloudLeftAll` once; the one that deleted it does not
 (it saw the confirm page). If the mark cannot be written (offline), nothing is revoked and the
 device stays connected. Disconnect and Delete each run once: a second tap meanwhile gets the same
@@ -338,7 +340,8 @@ The ranking:
 
 Players and sending (since v1.1.2, design `docs/superpowers/specs/2026-12-07-ranking-id-design.md`):
 
-- The player chooses on the one-time welcome screen (and in Options) to take part with initials,
+- The player chooses on the one-time welcome screen, shown at their first Play or Arcade (and in
+  Options) to take part with initials,
   anonymously (`???`), or not at all. A participant has a random **ranking id** in the save (22
   characters, separate from the statistics id and never sent with it); runs that enter a top 10
   are sent **automatically** with it. The Worker keeps only its SHA-256 (column `entries.owner`,
@@ -481,7 +484,10 @@ Cleaning the ranking by hand (a test entry, an unwanted one): list the ids, then
 
 The same Worker (`packages/records`) receives anonymous play statistics: per level, whether it was
 completed, the best scores and medals, the number of attempts and the attempt of the first win; per
-player, the launches and the play time. Nothing else (no initials, no solutions). The counters live
+player, the launches and the game time (in a level or an arcade run, not in the menus; stopped
+after 2 minutes without a key, a tap or a mouse move: `src/stats/tracker.ts`). Opening the page makes
+nobody a player: the game sends nothing, and the Worker stores no new id, before a level was
+attempted or completed or an arcade run ended. Nothing else (no initials, no solutions). The counters live
 in the save (`play`, save version 5, `src/stats/play.ts`): one compartment per device, keyed by the
 device id kept in the `puzzlecave.stats.v1` storage key, so the Drive merge keeps every device's
 counts; nothing is counted while the player opted out. The game sends the save's totals with a
@@ -537,7 +543,10 @@ same: apply it before deploying the Worker, additive. `0008_stats_arcade.sql` ad
 and empties `stats_cache`: apply it before deploying the Worker, and deploy the Worker before the
 game counts arcade runs (see the migrations list above). `0009_stats_forms.sql` adds
 `players.touch_ms` and `desktop_ms` and empties `stats_cache`: apply it before deploying the
-Worker, additive. The Stats page may lack the split up to 10 minutes after the deploy (the old
+Worker, additive. `0010_stats_game_time.sql` sets the stored play times back to 0 (they had the menus
+in them; the totals now carry `gameMs`, an older game's `playMs` is ignored), deletes the players who
+played nothing and empties `stats_cache`: apply it, then deploy the Worker, **before** the game goes
+out (the older Worker refuses totals without `playMs`). The Stats page may lack the split up to 10 minutes after the deploy (the old
 Worker may have refilled `stats_cache` in between).
 
 - **Cron**: `17 3 * * *` (daily, UTC) deletes the players unseen for 760 days, the old budget
@@ -554,6 +563,7 @@ Worker may have refilled `stats_cache` in between).
   `packages/records`:
 
       npx wrangler d1 execute puzzlecave-records --remote --command "DELETE FROM player_levels WHERE player = 'ID'"
+      npx wrangler d1 execute puzzlecave-records --remote --command "DELETE FROM player_arcade WHERE player = 'ID'"
       npx wrangler d1 execute puzzlecave-records --remote --command "DELETE FROM players WHERE id = 'ID'"
 
 ## Creating levels with Tiled

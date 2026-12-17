@@ -1,7 +1,7 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { ARCADE_BUCKETS, type ArcadeTotals, type Totals } from './statsBatch';
 
-export type ApplyResult = 'ok' | 'busy' | 'stale';
+export type ApplyResult = 'ok' | 'busy' | 'stale' | 'empty';
 
 /** A histogram: [value, count] pairs, value ascending. */
 type Histogram = [number, number][];
@@ -10,6 +10,7 @@ export interface StatsAggregates {
   players: { active7: number; active30: number; total: number };
   /** over the players active in 30 days */
   medianLaunches: number | null;
+  /** over those of them with game time (an older client sends none), like playHist and its forms */
   medianPlayMs: number | null;
   levels: Record<
     string,
@@ -49,6 +50,8 @@ export interface StatsAggregates {
     best: number[];
     /** the runs each UTC day, the last 30 days ending today, oldest first */
     runsByDay: { day: string; runs: number }[];
+    /** the runs by duration, 15 s buckets (ARCADE_BUCKETS, the last taking the longer ones) */
+    durations: number[];
     /** the median run's 15 s bucket, as its start (ms); null without runs */
     medianMs: number | null;
     /** `${cause}:${phase}` → deaths */
@@ -61,7 +64,9 @@ export interface StatsAggregates {
 export interface StatsStore {
   /**
    * Replaces the player's totals, unless the day's write budget is spent ('busy') or the stored
-   * stamp is newer ('stale', nothing written; an equal stamp is applied).
+   * stamp is newer ('stale', nothing written; an equal stamp is applied). Totals without any level
+   * nor arcade run make no new player ('empty', nothing written): a robot, or someone who only
+   * opened the page.
    */
   apply(t: Totals, now: number, dailyRows: number): Promise<ApplyResult>;
   /** Deletes the player and its levels. */
@@ -107,10 +112,11 @@ export class D1StatsStore implements StatsStore {
 
   async apply(t: Totals, now: number, dailyRows: number): Promise<ApplyResult> {
     const stored = await this.db
-      .prepare('SELECT stamp, last_seen FROM players WHERE id = ?')
+      .prepare('SELECT stamp, last_seen, play_ms FROM players WHERE id = ?')
       .bind(t.id)
-      .first<{ stamp: number; last_seen: number }>();
+      .first<{ stamp: number; last_seen: number; play_ms: number }>();
     if (stored && t.stamp < stored.stamp) return 'stale';
+    if (!stored && t.levels.length === 0 && !t.arcade?.runs) return 'empty';
 
     const day = dayOf(now);
     // the player's first send applied today: they count among the day's actives
@@ -157,7 +163,8 @@ export class D1StatsStore implements StatsStore {
           now,
           now,
           t.launches,
-          t.playMs,
+          // an older client does not send it: the stored one stays
+          t.gameMs ?? stored?.play_ms ?? 0,
           t.stamp,
           t.settings ? JSON.stringify(t.settings) : null,
           t.platform ?? null,
@@ -283,13 +290,13 @@ export class D1StatsStore implements StatsStore {
     const { total, active7, active30 } = counts ?? { total: 0, active7: 0, active30: 0 };
 
     const median = async (column: 'launches' | 'play_ms'): Promise<number | null> => {
-      if (active30 === 0) return null;
       const row = await this.db
         .prepare(
-          `SELECT ${column} AS v FROM players WHERE last_seen >= ?
-           ORDER BY ${column} LIMIT 1 OFFSET ?`,
+          `SELECT ${column} AS v FROM players WHERE last_seen >= ?1 AND ${column} > 0
+           ORDER BY ${column} LIMIT 1
+           OFFSET (SELECT COUNT(*) / 2 FROM players WHERE last_seen >= ?1 AND ${column} > 0)`,
         )
-        .bind(since30, Math.floor(active30 / 2))
+        .bind(since30)
         .first<{ v: number }>();
       return row?.v ?? null;
     };
@@ -360,7 +367,10 @@ export class D1StatsStore implements StatsStore {
     const bucketed = async (column: string, edges: number[]): Promise<number[]> => {
       const index = bucketOf(column, edges);
       const { results } = await this.db
-        .prepare(`SELECT ${index} AS b, COUNT(*) AS n FROM players WHERE last_seen >= ? GROUP BY b`)
+        .prepare(
+          `SELECT ${index} AS b, COUNT(*) AS n FROM players
+           WHERE last_seen >= ? AND ${column} > 0 GROUP BY b`,
+        )
         .bind(since30)
         .all<{ b: number; n: number }>();
       const out = new Array<number>(7).fill(0);
@@ -381,7 +391,7 @@ export class D1StatsStore implements StatsStore {
                   WHEN touch_ms >= desktop_ms THEN 'touch' ELSE 'desktop' END AS f,
                 COUNT(*) AS n, COALESCE(SUM(touch_ms), 0) AS touch,
                 COALESCE(SUM(desktop_ms), 0) AS desktop
-         FROM players WHERE last_seen >= ? GROUP BY b, f`,
+         FROM players WHERE last_seen >= ? AND play_ms > 0 GROUP BY b, f`,
       )
       .bind(since30)
       .all<{
@@ -490,6 +500,7 @@ export class D1StatsStore implements StatsStore {
       players: best.reduce((s, n) => s + n, 0),
       best,
       runsByDay: days.map((day) => ({ day, runs: runs.get(day) ?? 0 })),
+      durations,
       medianMs: median === null ? null : median * ARCADE_BUCKET_MS,
       deaths,
       pieces,

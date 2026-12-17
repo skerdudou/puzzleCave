@@ -27,7 +27,13 @@ export type DeviceForm = 'touch' | 'desktop';
 /** What one device counted in this save. Only that device changes it: it only grows. */
 export interface DeviceCounts {
   launches: number;
+  /**
+   * The time the page was open, menus included, as counted until v1.1.4: no longer counted nor
+   * sent, kept because those versions drop a compartment without it.
+   */
   playMs: number;
+  /** the time in a level or an arcade run, idle time left out (tracker.ts); absent before any */
+  gameMs?: number;
   /** level id → attempts on this device */
   attempts: Record<string, number>;
   /** when this device last changed its compartment (ms): orders two copies of it */
@@ -161,6 +167,7 @@ function sanitiseCounts(raw: unknown): DeviceCounts | undefined {
     attempts,
     changed: raw.changed,
   };
+  if (isCount(raw.gameMs)) c.gameMs = raw.gameMs;
   const arcadeCounts = sanitiseArcade(raw.arcade);
   if (arcadeCounts) c.arcade = arcadeCounts;
   if (raw.form === 'touch' || raw.form === 'desktop') c.form = raw.form;
@@ -188,6 +195,9 @@ function mergeCounts(a: DeviceCounts, b: DeviceCounts): DeviceCounts {
     attempts: maxEach(a.attempts, b.attempts),
     changed: a.changed,
   };
+  // the larger: a copy that went through a v1.1.4 device has lost it
+  if (a.gameMs !== undefined || b.gameMs !== undefined)
+    c.gameMs = Math.max(a.gameMs ?? 0, b.gameMs ?? 0);
   const arcadeCounts = mergeArcade(a.arcade, b.arcade);
   if (arcadeCounts) c.arcade = arcadeCounts;
   const form = a.form ?? b.form;
@@ -262,26 +272,26 @@ export function mergePlay(a?: PlayData, b?: PlayData): PlayData | undefined {
 }
 
 /**
- * The save's totals: the sum of its compartments (orphans included). `forms` splits the play time
- * by what the devices are; the rest of `playMs` is from devices that did not tell.
+ * The save's totals: the sum of its compartments (orphans included). `forms` splits the game time
+ * by what the devices are; the rest of `gameMs` is from devices that did not tell.
  */
 export function playTotals(p?: PlayData): {
   launches: number;
-  playMs: number;
+  gameMs: number;
   forms: Record<DeviceForm, number>;
   attempts: Record<string, number>;
 } {
   let launches = 0;
-  let playMs = 0;
+  let gameMs = 0;
   const forms = { touch: 0, desktop: 0 };
   const attempts: Record<string, number> = {};
   for (const c of Object.values(p?.devices ?? {})) {
     launches += c.launches;
-    playMs += c.playMs;
-    if (c.form) forms[c.form] += c.playMs;
+    gameMs += c.gameMs ?? 0;
+    if (c.form) forms[c.form] += c.gameMs ?? 0;
     for (const [l, n] of Object.entries(c.attempts)) attempts[l] = (attempts[l] ?? 0) + n;
   }
-  return { launches, playMs, forms, attempts };
+  return { launches, gameMs, forms, attempts };
 }
 
 /**
@@ -387,11 +397,12 @@ export function countLaunch(d: SaveData, device: string, now: number, form?: Dev
   if (form) c.form = form;
 }
 
-/** Play time on this device (ms, rounded); nothing for none. */
+/** Game time on this device (ms, rounded); nothing for none. */
 export function countPlay(d: SaveData, device: string, ms: number, now: number): void {
   const n = Math.round(ms);
   if (n <= 0) return;
-  own(d, device, now).playMs += n;
+  const c = own(d, device, now);
+  c.gameMs = (c.gameMs ?? 0) + n;
 }
 
 /** A run of `level` began on this device (its first move). */

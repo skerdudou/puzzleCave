@@ -26,6 +26,9 @@ import {
 /** A button of a column: its id, its words, what it does, and whether it is the choice made. */
 type Item = [id: string, text: string, press: () => void, selected: boolean];
 
+/** The screen Play or Arcade was pressed for: it follows the welcome. */
+export type WelcomeNext = 'Select' | 'Arcade';
+
 /**
  * Where the welcome is: the save (a new game here, or the player's game from Google Drive), the
  * wait for Drive's first sync, or the questions (the ranking and the statistics).
@@ -33,25 +36,26 @@ type Item = [id: string, text: string, press: () => void, selected: boolean];
 export type WelcomeStep = 'save' | 'waiting' | 'questions';
 
 /**
- * The welcome screen, shown once per player (src/welcome.ts), before the menu, in two steps
+ * The welcome screen, shown once per player (src/welcome.ts) at their first Play or Arcade, before
+ * that screen (Escape or Back: the menu, nothing applied), in two steps
  * (docs/superpowers/specs/2026-12-07-ranking-id-design.md › Revision: the welcome screen in two
  * steps):
  *
  * 1. The save, where the build and the device have the cloud save: a new game on this device, or
  *    the player's game from Google Drive (connected from that tap, then its first sync awaited).
  * 2. The questions, unless the save answered them (Drive brought a save welcomed on another
- *    device: the menu then opens with its choices, nothing asked or applied): how the player
+ *    device: the game then opens with its choices, nothing asked or applied): how the player
  *    takes part in the rankings (their initials, anonymously or not at all; anonymous at first,
- *    nothing carried over) and the anonymous statistics (as they are now), then "Let's go".
+ *    or what they already chose in the options) and the anonymous statistics (as they are now), then "Let's go".
  *
  * A device already connected (or without the cloud) starts at the questions. The cloud's sync may
- * still bring another device's welcome while they show: the menu then opens, nothing applied.
+ * still bring another device's welcome while they show: the game then opens, nothing applied.
  * Everything can be changed later in the options.
  */
 export class WelcomeScene extends Phaser.Scene {
   private step: WelcomeStep = 'questions';
   private ranking: RankingChoice = 'anonymous';
-  /** the initials chosen here (none carried over from the save) */
+  /** the initials chosen here, or already in the options */
   private trigram: string | undefined;
   private stats = true;
   private entry: TrigramEntry | null = null;
@@ -60,7 +64,9 @@ export class WelcomeScene extends Phaser.Scene {
   private focusBeforeEntry: string | null = null;
   /** button centres, device px, for the e2e tests */
   private buttons: Record<string, [number, number]> = {};
-  /** on the way to the menu: a second "Let's go" (a double tap, a repeated key) does nothing */
+  /** the screen that follows */
+  private next: WelcomeNext = 'Select';
+  /** on the way out: a second "Let's go" (a double tap, a repeated key) does nothing */
   private leaving = false;
   /** what the waiting step waits for: the connection asked in step 1, or the launch sync */
   private waitingFor: 'connect' | 'sync' | null = null;
@@ -69,12 +75,16 @@ export class WelcomeScene extends Phaser.Scene {
     super('Welcome');
   }
 
+  init(data: { next?: WelcomeNext }): void {
+    this.next = data.next ?? 'Select';
+  }
+
   create(): void {
     this.leaving = false;
     const c = cloud;
     // a device already connected (before its first welcome: connected from the menu of an older
     // version) waits for its launch sync, which may bring this player's welcome from another
-    // device (then the menu); once it settles otherwise, the questions
+    // device (then the game); once it settles otherwise, the questions
     this.waitingFor = c?.connected && c.status === 'syncing' ? 'sync' : null;
     this.step = !c
       ? 'questions'
@@ -83,8 +93,8 @@ export class WelcomeScene extends Phaser.Scene {
         : this.waitingFor
           ? 'waiting'
           : 'questions';
-    this.ranking = 'anonymous';
-    this.trigram = undefined;
+    this.ranking = app.data.ranking?.choice ?? 'anonymous';
+    this.trigram = this.ranking === 'initials' ? app.data.trigram : undefined;
     this.stats = app.data.stats?.id !== null;
     this.entry = null;
     this.focus = null;
@@ -97,7 +107,7 @@ export class WelcomeScene extends Phaser.Scene {
     // the cloud's sync may bring this player's welcome from another device
     if (c) {
       const off = c.onChange(() => {
-        if (app.data.welcomed !== undefined) return this.toMenu();
+        if (app.data.welcomed !== undefined) return this.toGame();
         if (this.waitingFor === 'sync' && this.step === 'waiting' && c.status !== 'syncing') {
           this.waitingFor = null;
           this.step = 'questions';
@@ -237,8 +247,6 @@ export class WelcomeScene extends Phaser.Scene {
         12,
         true,
       );
-      // what Drive does with a save already played here
-      y = label(cx, y + px(8), t('cloudMergeHint'), 12).getBounds().bottom;
     } else if (this.step === 'waiting') {
       y = label(cx, y, t('welcomeWaiting'), 14).getBounds().bottom + gap;
       // a way on without waiting: this device's save, here
@@ -319,7 +327,7 @@ export class WelcomeScene extends Phaser.Scene {
 
   /**
    * Step 1: the player's game from Google Drive. Connected from this tap, then the first sync
-   * awaited: a save welcomed on another device opens the menu (its choices kept, nothing asked);
+   * awaited: a save welcomed on another device opens the game (its choices kept, nothing asked);
    * else the questions. A connection that fails (or is cancelled), or whose first sync does not
    * end synced (offline, a timeout, an access to renew, a newer version needed, the conflicts
    * refused), says so and is undone: the questions follow with this device's save staying here
@@ -345,7 +353,7 @@ export class WelcomeScene extends Phaser.Scene {
         }
         if (this.leaving) return;
         this.waitingFor = null;
-        if (app.data.welcomed !== undefined) return this.toMenu();
+        if (app.data.welcomed !== undefined) return this.toGame();
         if (!synced) {
           showNotice(t(connectFailureMessage(failure)), '#ff8080');
           if (c.connected) void c.disconnect();
@@ -418,24 +426,36 @@ export class WelcomeScene extends Phaser.Scene {
       this.entry.key(e);
       return;
     }
+    if (e.key === 'Escape') return this.toMenu();
     this.focus?.key(e);
   }
 
-  /** To the menu, once. */
+  /**
+   * Back to the menu, once, nothing applied: the next Play asks again. A connection to Drive under
+   * way is undone once it ends (fromDrive).
+   */
   private toMenu(): void {
     if (this.leaving) return;
     this.leaving = true;
+    this.waitingFor = null;
     this.scene.start('Menu');
   }
 
+  /** On to the screen asked for, once. */
+  private toGame(): void {
+    if (this.leaving) return;
+    this.leaving = true;
+    this.scene.start(this.next);
+  }
+
   /**
-   * "Let's go": the choices applied and saved, then the menu. The statistics change only if the
+   * "Let's go": the choices applied and saved, then the game. The statistics change only if the
    * box was changed. Once only; and nothing applied if the welcome has been done meanwhile (on
    * another device, brought by the cloud sync).
    */
   private go(): void {
     if (this.leaving || this.step !== 'questions') return;
-    if (app.data.welcomed !== undefined) return this.toMenu();
+    if (app.data.welcomed !== undefined) return this.toGame();
     const now = Date.now();
     chooseRanking(
       app.data,
@@ -447,7 +467,7 @@ export class WelcomeScene extends Phaser.Scene {
     if (this.stats !== statsOn) setStatsEnabled(this.stats);
     app.data.welcomed = now;
     app.persist();
-    this.toMenu();
+    this.toGame();
   }
 
   /** the last screen drawn, for the tests (an earlier one's report is dropped) */

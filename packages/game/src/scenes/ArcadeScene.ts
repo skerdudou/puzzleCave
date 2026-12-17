@@ -22,7 +22,7 @@ import { SunkBarrels } from '../render/sunkBarrels';
 import { SMOOTH_FACTOR, SPRITE_PAD, addPixels, smoothKey, smoothSprite } from '../render/smoothing';
 import { type Rgba } from '../render/upscale';
 import { playSfx, type Sfx } from '../sfx';
-import { statsArcadeRun } from '../stats';
+import { statsArcadeRun, statsGame } from '../stats';
 import { arcadeRunEnd } from '../stats/play';
 import { isLandscape, isTouchDevice } from '../touch';
 import {
@@ -308,6 +308,7 @@ export class ArcadeScene extends Phaser.Scene {
     this.game.events.on(Phaser.Core.Events.HIDDEN, hidden);
     this.game.events.on(Phaser.Core.Events.VISIBLE, visible);
     this.events.once('shutdown', () => {
+      statsGame(false);
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', blur);
       this.game.events.off(Phaser.Core.Events.HIDDEN, hidden);
@@ -354,6 +355,7 @@ export class ArcadeScene extends Phaser.Scene {
     const asked =
       this.firstRun && this.debug ? Number(new URLSearchParams(location.search).get('seed')) : NaN;
     this.firstRun = false;
+    statsGame(!menu);
     const seed =
       Number.isInteger(asked) && asked > 0
         ? asked >>> 0
@@ -634,6 +636,7 @@ export class ArcadeScene extends Phaser.Scene {
     if (!this.menu) return;
     if (!this.fresh) return void this.start();
     this.fresh = false;
+    statsGame(true);
     this.menu.destroy();
     this.menu = null;
     this.menuFocus = null;
@@ -666,6 +669,7 @@ export class ArcadeScene extends Phaser.Scene {
     // already over (its end screen on its way): nothing to give up
     if (r.status !== 'playing' || this.over || this.menu || this.quitting) return;
     this.quitting = true;
+    statsGame(false);
     this.dpad?.destroy();
     this.dpad = null;
     setDebug({ dpad: null });
@@ -1233,6 +1237,7 @@ export class ArcadeScene extends Phaser.Scene {
    */
   private gameOver(): void {
     const r = this.run;
+    statsGame(false);
     // the d-pad goes (its finger let go): the end screen has its buttons
     this.dpad?.destroy();
     this.dpad = null;

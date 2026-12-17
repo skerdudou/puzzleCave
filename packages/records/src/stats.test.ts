@@ -22,7 +22,7 @@ const batch = (over: Record<string, unknown> = {}) => ({
   version: '1.1.3',
   stamp: 1,
   launches: 1,
-  playMs: 1000,
+  gameMs: 1000,
   levels: [{ level: lv, completed: true, medals: {}, attempts: 1, firstWin: 1, bestMoves: 5 }],
   ...over,
 });

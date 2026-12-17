@@ -3,7 +3,7 @@ import { RunClock } from '../runClock';
 import { defaultSave, type KV, type SaveData } from '../save';
 import { countAttempt, countFirstWin, countLaunch, countPlay } from './play';
 import { MAX_PLAY_MS } from './api';
-import { MAX_STRETCH_MS, STATS_KEYS, StatsTracker } from './tracker';
+import { IDLE_MS, STATS_KEYS, StatsTracker } from './tracker';
 
 const ID_A = 'AAAAAAAAAAAAAAAAAAAAAA';
 const ID_B = 'BBBBBBBBBBBBBBBBBBBBBB';
@@ -20,10 +20,13 @@ function memory(): KV & { map: Map<string, string> } {
   };
 }
 
-function save(id: string | null = ID_A, levels: SaveData['levels'] = {}): SaveData {
+/** Something played: a save without it sends nothing. */
+const PLAYED: SaveData['levels'] = { '0-0': { completed: true, medals: {} } };
+
+function save(id: string | null = ID_A, levels: SaveData['levels'] = PLAYED): SaveData {
   const d = defaultSave();
   d.stats = { id, since: 0, changed: 0 };
-  d.levels = levels;
+  d.levels = { ...levels };
   return d;
 }
 
@@ -35,18 +38,38 @@ function synced(data: SaveData, kv = memory()): StatsTracker {
 }
 
 describe('StatsTracker', () => {
-  test('play time between visible and hidden, a stretch capped at 30 minutes', () => {
+  test('game time between open and close, the idle time past 2 minutes left out', () => {
     const t = new StatsTracker(memory(), KEY);
-    expect(t.hidden(0)).toBe(0);
-    t.visible(1000);
-    // a send while visible takes the stretch so far and keeps it open
-    expect(t.takePlay(1000 + 2 * MIN)).toBe(2 * MIN);
-    expect(t.hidden(1000 + 5 * MIN)).toBe(3 * MIN);
-    t.visible(0);
-    expect(t.hidden(3 * 3600_000)).toBe(MAX_STRETCH_MS);
-    t.visible(0);
+    expect(t.close(0)).toBe(0);
+    t.open(1000);
+    // a send meanwhile takes the stretch so far and keeps it open
+    expect(t.take(1000 + MIN)).toBe(MIN);
+    expect(t.close(1000 + 2 * MIN)).toBe(MIN);
+    // no input for an hour: the first 2 minutes count
+    t.open(0);
+    expect(t.close(60 * MIN)).toBe(IDLE_MS);
+    // back after an hour: what came before the idle time, the 2 minutes, then on from the return
+    t.open(0);
+    t.input(MIN);
+    t.input(61 * MIN);
+    expect(t.close(62 * MIN)).toBe(MIN + IDLE_MS + MIN);
+    // taken while idle: not counted twice at the return
+    t.open(0);
+    expect(t.take(10 * MIN)).toBe(IDLE_MS);
+    t.input(20 * MIN);
+    expect(t.close(21 * MIN)).toBe(MIN);
+    t.open(0);
     t.stopStretch();
-    expect(t.hidden(10 * MIN)).toBe(0);
+    expect(t.close(MIN)).toBe(0);
+  });
+
+  test('nothing played: nothing to send', () => {
+    const data = save(ID_A, {});
+    countLaunch(data, DEV, 1);
+    const t = new StatsTracker(memory(), KEY);
+    expect(t.next(data, 'v')).toBeNull();
+    countAttempt(data, DEV, '1-1', 2);
+    expect(t.next(data, 'v')).toMatchObject({ launches: 1, levels: [{ level: '1-1' }] });
   });
 
   test('a full send: the totals and every level of the save, with the attempts', () => {
@@ -65,7 +88,7 @@ describe('StatsTracker', () => {
       version: '1.2.3',
       stamp: 8,
       launches: 1,
-      playMs: 1234,
+      gameMs: 1234,
       forms: { touch: 0, desktop: 0 },
       levels: [
         {
@@ -93,7 +116,7 @@ describe('StatsTracker', () => {
     countAttempt(data, DEV, '1-1', 10);
     data.levels['1-2']!.bestMoves = 18;
     const b = t.next(data, 'v')!;
-    expect(b).toMatchObject({ stamp: 10, launches: 0, playMs: 0 });
+    expect(b).toMatchObject({ stamp: 10, launches: 0, gameMs: 0 });
     expect(b.levels.map((l) => [l.level, l.attempts, l.bestMoves])).toEqual([
       ['1-1', 1, 10],
       ['1-2', 0, 18],
@@ -112,7 +135,7 @@ describe('StatsTracker', () => {
     countLaunch(data, ID_B, 3, 'desktop');
     countPlay(data, ID_B, 2000, 4);
     expect(new StatsTracker(memory(), KEY).next(data, 'v')).toMatchObject({
-      playMs: 7000,
+      gameMs: 7000,
       forms: { touch: 5000, desktop: 2000 },
     });
   });
@@ -124,7 +147,7 @@ describe('StatsTracker', () => {
     countLaunch(data, ID_B, 3, 'desktop');
     countPlay(data, ID_B, 5000, 4);
     expect(new StatsTracker(memory(), KEY).next(data, 'v')).toMatchObject({
-      playMs: MAX_PLAY_MS,
+      gameMs: MAX_PLAY_MS,
       forms: { touch: MAX_PLAY_MS - 1000, desktop: 1000 },
     });
   });
@@ -176,13 +199,19 @@ describe('StatsTracker', () => {
     const data = save(ID_A, { '1-1': { completed: true, medals: {} } });
     data.play = {
       devices: {
-        [DEV]: { launches: 200_000, playMs: 9e10, attempts: { '1-1': 300_000 }, changed: 1 },
+        [DEV]: {
+          launches: 200_000,
+          playMs: 0,
+          gameMs: 9e10,
+          attempts: { '1-1': 300_000 },
+          changed: 1,
+        },
       },
       gone: {},
       firstWin: { '1-1': 250_000 },
     };
     const b = new StatsTracker(memory(), KEY).next(data, 'v')!;
-    expect(b).toMatchObject({ launches: 100_000, playMs: 36_000_000_000 });
+    expect(b).toMatchObject({ launches: 100_000, gameMs: 36_000_000_000 });
     expect(b.levels[0]).toMatchObject({ attempts: 100_000, firstWin: 100_000 });
   });
 
@@ -235,7 +264,7 @@ describe('StatsTracker', () => {
   test('an undone restart adds no attempt: one attempt per first move of a run', () => {
     // GameScene counts an attempt at the first move of a run (clock not started yet). A restart
     // undone by Undo puts the old run's clock back, started: the next move counts nothing.
-    const data = save();
+    const data = save(ID_A, {});
     const clock = new RunClock();
     const move = () => {
       if (!clock.started) countAttempt(data, DEV, '1-1', 0);

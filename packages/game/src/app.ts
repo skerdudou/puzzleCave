@@ -107,10 +107,12 @@ export const app = {
       confirmConflicts: confirmCloudConflicts,
       device: statsDevice,
       onSplit: splitStatsOff,
-      onLeftAll: (_reason, fromHere) => {
-        // only the device that deleted the Drive save has the shared id forgotten on the server:
-        // a lost access may not be every device's (the other devices then lose none of its rows)
-        leaveStatsAll(fromHere);
+      onLeftAll: (reason, fromHere) => {
+        // an access lost at Google keeps the stats id: a reconnection goes on with it (a new id at
+        // each loss counted the same player again). Meanwhile a save shared with another device
+        // sends nothing (CloudState 'off'). Only the device that deleted the Drive save has the
+        // shared id forgotten on the server
+        if (reason === 'deleted') leaveStatsAll(fromHere);
         // the player who deleted it here saw the confirm page; elsewhere, say why it disconnected
         if (!fromHere) showNotice(t('cloudLeftAll'));
       },

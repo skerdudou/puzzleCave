@@ -24,6 +24,13 @@ function memory() {
   };
 }
 
+/** A save with something played (else there is nothing to send). */
+const playedSave = () => {
+  const d = defaultSave();
+  d.levels = { 'pc-01': { completed: true, medals: {} } };
+  return d;
+};
+
 describe('stats contract', () => {
   it("the game's totals, with a first win and two devices, pass parseTotals unchanged", () => {
     const data = defaultSave();
@@ -50,7 +57,7 @@ describe('stats contract', () => {
     countAttempt(data, DEV_1, 'pc-02', 4000);
 
     const totals = new StatsTracker(memory(), 'k').next(data, '1.1.3')!;
-    expect(totals).toMatchObject({ stamp: 4000, launches: 1, playMs: 90_000 });
+    expect(totals).toMatchObject({ stamp: 4000, launches: 1, gameMs: 90_000 });
     expect(totals.forms).toEqual({ touch: 90_000, desktop: 0 });
     expect(totals.levels.map((l) => l.level)).toEqual(['pc-01', 'pc-02', 'pc-03']);
     expect(totals.levels[0]).toMatchObject({ attempts: 2, firstWin: 2 });
@@ -72,7 +79,7 @@ describe('stats contract', () => {
   });
 
   it("the game's settings and platform, with every ranking choice, pass parseTotals unchanged", () => {
-    const data = defaultSave();
+    const data = playedSave();
     data.stats = { id: ID, since: 0, changed: 0 };
     data.trigram = 'ABC';
     const env = { lang: 'fr', cloud: true, platform: 'web' };
@@ -88,7 +95,7 @@ describe('stats contract', () => {
   });
 
   it('totals from an older client, with floatingBlocks in the settings, still parse', () => {
-    const data = defaultSave();
+    const data = playedSave();
     data.stats = { id: ID, since: 0, changed: 0 };
     const totals = new StatsTracker(memory(), 'k').next(data, '1.1.4', {
       lang: 'fr',

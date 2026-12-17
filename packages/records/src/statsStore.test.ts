@@ -20,8 +20,9 @@ const batch = (over: Partial<Totals> = {}): Totals => ({
   version: '1.1.3',
   stamp: 1,
   launches: 1,
-  playMs: 1000,
-  levels: [],
+  gameMs: 1000,
+  // played: totals without a level make no new player
+  levels: [level('z')],
   ...over,
 });
 
@@ -63,7 +64,7 @@ describe('D1StatsStore', () => {
     ).toBe('ok');
     expect(
       await store.apply(
-        batch({ stamp: 6, launches: 4, playMs: 500, levels: l(3) }),
+        batch({ stamp: 6, launches: 4, gameMs: 500, levels: l(3) }),
         NOW + 1000,
         STATS_DAILY_ROWS,
       ),
@@ -133,10 +134,27 @@ describe('D1StatsStore', () => {
     expect(await store.apply(batch({ stamp: 0 }), NOW, 100)).toBe('stale');
     expect(await day()).toBe(5);
     // the same day: the player and the budget, no actives row
-    expect(await store.apply(batch({ stamp: 2 }), NOW, 6)).toBe('busy');
-    expect(await store.apply(batch({ stamp: 2 }), NOW, 7)).toBe('ok');
+    expect(await store.apply(batch({ stamp: 2, levels: [] }), NOW, 6)).toBe('busy');
+    expect(await store.apply(batch({ stamp: 2, levels: [] }), NOW, 7)).toBe('ok');
     expect(await day()).toBe(7);
-    expect(await store.apply(batch({ stamp: 3 }), NOW + DAY, 3)).toBe('ok');
+    expect(await store.apply(batch({ stamp: 3, levels: [] }), NOW + DAY, 3)).toBe('ok');
+  });
+
+  it('totals with nothing played make no player; with an arcade run or a level, they do', async () => {
+    const nothing = batch({ levels: [] });
+    expect(await store.apply(nothing, NOW, STATS_DAILY_ROWS)).toBe('empty');
+    for (const t of ['players', 'stats_days', 'stats_budget']) expect(await count(t)).toBe(0);
+    const arcade = { runs: 1, bestMs: 9, byDay: {}, durations: [1], deaths: {}, pieces: {} };
+    expect(await store.apply({ ...nothing, arcade }, NOW, STATS_DAILY_ROWS)).toBe('ok');
+    // a known player's later send may carry no level (nothing changed but the launches)
+    expect(await store.apply({ ...nothing, stamp: 2 }, NOW, STATS_DAILY_ROWS)).toBe('ok');
+    expect(await count('players')).toBe(1);
+  });
+
+  it("an older client's totals, without the game time, keep the stored one", async () => {
+    await store.apply(batch({ gameMs: 700 }), NOW, STATS_DAILY_ROWS);
+    await store.apply(batch({ stamp: 2, gameMs: undefined }), NOW, STATS_DAILY_ROWS);
+    expect(await player()).toMatchObject({ play_ms: 700, stamp: 2 });
   });
 
   it('forget deletes the player and its levels', async () => {
@@ -223,7 +241,7 @@ describe('D1StatsStore', () => {
       store.apply(batch({ id, ...b }), at, STATS_DAILY_ROWS);
     await ok(p1, NOW - DAY, {
       launches: 10,
-      playMs: 1000,
+      gameMs: 1000,
       levels: [
         level('a', {
           completed: true,
@@ -239,7 +257,7 @@ describe('D1StatsStore', () => {
     });
     await ok(p2, NOW - 10 * DAY, {
       launches: 4,
-      playMs: 500,
+      gameMs: 500,
       levels: [
         level('a', {
           completed: true,
@@ -253,7 +271,7 @@ describe('D1StatsStore', () => {
     });
     await ok(p3, NOW - 40 * DAY, {
       launches: 1,
-      playMs: 100,
+      gameMs: 100,
       levels: [
         level('a', {
           completed: true,
@@ -391,6 +409,7 @@ describe('D1StatsStore', () => {
         players: 0,
         best: new Array(40).fill(0),
         runsByDay: last30(NOW, {}).map(([day]) => ({ day, runs: 0 })),
+        durations: new Array(40).fill(0),
         medianMs: null,
         deaths: {},
         pieces: [],
@@ -439,19 +458,20 @@ describe('D1StatsStore', () => {
       [51, 600 * MIN],
       [100, 600 * MIN],
     ];
-    for (const [i, [launches, playMs]] of cases.entries()) {
+    for (const [i, [launches, gameMs]] of cases.entries()) {
       const id = 'PPPPPPPPPPPPPPPPPPPP' + String(i).padStart(2, '0');
-      await store.apply(batch({ id, launches, playMs }), NOW, STATS_DAILY_ROWS);
+      await store.apply(batch({ id, launches, gameMs }), NOW, STATS_DAILY_ROWS);
     }
     // unseen for 31 days: left out
     await store.apply(
-      batch({ id: 'PPPPPPPPPPPPPPPPPPPP99', launches: 1, playMs: 0 }),
+      batch({ id: 'PPPPPPPPPPPPPPPPPPPP99', launches: 1, gameMs: 0 }),
       NOW - 31 * DAY,
       STATS_DAILY_ROWS,
     );
     const out = await store.aggregates(NOW, []);
     expect(out.launchesHist).toEqual([1, 1, 2, 2, 2, 2, 2]);
-    expect(out.playHist).toEqual([2, 1, 1, 1, 1, 2, 4]);
+    // no game time (an older client sends none): not in the play-time figures
+    expect(out.playHist).toEqual([1, 1, 1, 1, 1, 2, 4]);
   });
 
   it('apply stores the play time per device form; a send without it keeps the stored one', async () => {
@@ -479,9 +499,9 @@ describe('D1StatsStore', () => {
       [2000, { touch: 1000, desktop: 1000 }, NOW], // a tie: touch
       [MIN, { touch: MIN, desktop: 0 }, NOW - 31 * DAY], // unseen for 31 days: left out
     ];
-    for (const [i, [playMs, forms, at]] of cases.entries()) {
+    for (const [i, [gameMs, forms, at]] of cases.entries()) {
       const id = 'PPPPPPPPPPPPPPPPPPPPP' + i;
-      await store.apply(batch({ id, playMs, ...(forms ? { forms } : {}) }), at, STATS_DAILY_ROWS);
+      await store.apply(batch({ id, gameMs, ...(forms ? { forms } : {}) }), at, STATS_DAILY_ROWS);
     }
     const out = await store.aggregates(NOW, []);
     expect(out.playHist).toEqual([4, 1, 0, 0, 0, 0, 0]);
@@ -547,8 +567,8 @@ describe('D1StatsStore arcade', () => {
     expect(await store.apply(batch({ arcade: arcade() }), NOW, STATS_DAILY_ROWS)).toBe('ok');
     expect(await arcadeRow()).toMatchObject({ runs: 3, best_ms: 47_000 });
     expect(JSON.parse((await arcadeRow())!.pieces as string)).toEqual({ maze11: 2, start: 1 });
-    // the player, the arcade row, the day's actives and the budget
-    expect(await budget()).toBe(4);
+    // the player, its level, the arcade row, the day's actives and the budget
+    expect(await budget()).toBe(5);
     await store.apply(batch({ stamp: 2, arcade: arcade({ runs: 5 }) }), NOW, STATS_DAILY_ROWS);
     expect(await arcadeRow()).toMatchObject({ runs: 5 });
     expect(
@@ -566,8 +586,8 @@ describe('D1StatsStore arcade', () => {
     // the same values, their keys in another order
     const same = arcade({ pieces: { maze11: 2, start: 1 } });
     await store.apply(batch({ stamp: 2, arcade: same }), NOW, STATS_DAILY_ROWS);
-    // the player and the budget only
-    expect((await budget()) - before).toBe(2);
+    // the player, its level and the budget only
+    expect((await budget()) - before).toBe(3);
   });
 
   it('forget and purge delete the arcade row with the player', async () => {
