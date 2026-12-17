@@ -21,6 +21,9 @@ export interface ArcadeCounts {
   pieces: Record<string, number>;
 }
 
+/** What a device is played with: a touch screen (phones, tablets), or a mouse and keyboard. */
+export type DeviceForm = 'touch' | 'desktop';
+
 /** What one device counted in this save. Only that device changes it: it only grows. */
 export interface DeviceCounts {
   launches: number;
@@ -31,6 +34,8 @@ export interface DeviceCounts {
   changed: number;
   /** the arcade runs ended on this device (absent before the first) */
   arcade?: ArcadeCounts;
+  /** what the device is, as of its last launch (absent before the first launch that tells) */
+  form?: DeviceForm;
 }
 
 /** The width of a duration bucket, and how many there are (the last takes every longer run). */
@@ -158,6 +163,7 @@ function sanitiseCounts(raw: unknown): DeviceCounts | undefined {
   };
   const arcadeCounts = sanitiseArcade(raw.arcade);
   if (arcadeCounts) c.arcade = arcadeCounts;
+  if (raw.form === 'touch' || raw.form === 'desktop') c.form = raw.form;
   return c;
 }
 
@@ -184,6 +190,8 @@ function mergeCounts(a: DeviceCounts, b: DeviceCounts): DeviceCounts {
   };
   const arcadeCounts = mergeArcade(a.arcade, b.arcade);
   if (arcadeCounts) c.arcade = arcadeCounts;
+  const form = a.form ?? b.form;
+  if (form) c.form = form;
   return c;
 }
 
@@ -253,21 +261,27 @@ export function mergePlay(a?: PlayData, b?: PlayData): PlayData | undefined {
   return { devices, gone, firstWin };
 }
 
-/** The save's totals: the sum of its compartments (orphans included). */
+/**
+ * The save's totals: the sum of its compartments (orphans included). `forms` splits the play time
+ * by what the devices are; the rest of `playMs` is from devices that did not tell.
+ */
 export function playTotals(p?: PlayData): {
   launches: number;
   playMs: number;
+  forms: Record<DeviceForm, number>;
   attempts: Record<string, number>;
 } {
   let launches = 0;
   let playMs = 0;
+  const forms = { touch: 0, desktop: 0 };
   const attempts: Record<string, number> = {};
   for (const c of Object.values(p?.devices ?? {})) {
     launches += c.launches;
     playMs += c.playMs;
+    if (c.form) forms[c.form] += c.playMs;
     for (const [l, n] of Object.entries(c.attempts)) attempts[l] = (attempts[l] ?? 0) + n;
   }
-  return { launches, playMs, attempts };
+  return { launches, playMs, forms, attempts };
 }
 
 /**
@@ -366,9 +380,11 @@ function own(d: SaveData, device: string, now: number): DeviceCounts {
   return c;
 }
 
-/** A page load on this device. */
-export function countLaunch(d: SaveData, device: string, now: number): void {
-  own(d, device, now).launches++;
+/** A page load on this device, which is a `form` (undefined: not known, the last one stays). */
+export function countLaunch(d: SaveData, device: string, now: number, form?: DeviceForm): void {
+  const c = own(d, device, now);
+  c.launches++;
+  if (form) c.form = form;
 }
 
 /** Play time on this device (ms, rounded); nothing for none. */

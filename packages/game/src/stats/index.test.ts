@@ -75,7 +75,11 @@ function withId(id: string | null = ID_A): SaveData {
   return d;
 }
 
-function setup(data: SaveData = defaultSave(), kv = memory(), opts: { platform?: string } = {}) {
+function setup(
+  data: SaveData = defaultSave(),
+  kv = memory(),
+  opts: { platform?: string; form?: 'touch' | 'desktop' } = {},
+) {
   let now = 0;
   let cloud: CloudState = 'synced';
   const doc = fakeDoc();
@@ -91,6 +95,7 @@ function setup(data: SaveData = defaultSave(), kv = memory(), opts: { platform?:
     cloud: () => cloud,
     lang: () => 'de',
     platform: opts.platform ?? 'web',
+    form: () => opts.form,
   });
   return {
     stats,
@@ -139,6 +144,12 @@ describe('stats', () => {
     expect(data.play!.devices[device]!.attempts).toEqual({ '1-1': 1 });
     // counting does not save (a first move stays free of it): the next save carries it
     expect(persist).not.toHaveBeenCalled();
+  });
+
+  test("a launch records this device's form", () => {
+    const { stats, data } = setup(withId(), memory(), { form: 'touch' });
+    stats.start();
+    expect(data.play!.devices[stats.device]!.form).toBe('touch');
   });
 
   test('what was counted is saved on hide, once', () => {

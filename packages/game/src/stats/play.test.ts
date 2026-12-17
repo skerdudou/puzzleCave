@@ -47,7 +47,7 @@ describe('play', () => {
     const b = play({ devices: { [B]: counts({ launches: 2, attempts: { x: 1 }, changed: 20 }) } });
     const m = mergePlay(a, b)!;
     expect(Object.keys(m.devices).sort()).toEqual([A, B]);
-    expect(playTotals(m)).toEqual({ launches: 5, playMs: 0, attempts: { x: 3 } });
+    expect(playTotals(m)).toMatchObject({ launches: 5, playMs: 0, attempts: { x: 3 } });
     expect(mergePlay(a, undefined)).toBe(a);
     expect(mergePlay(undefined, b)).toBe(b);
     expect(mergePlay(undefined, undefined)).toBeUndefined();
@@ -117,7 +117,7 @@ describe('play', () => {
         [B]: counts({ launches: 4, playMs: 9, attempts: { x: 2 }, changed: 0 }),
       },
     });
-    expect(playTotals(p)).toEqual({ launches: 5, playMs: 9, attempts: { x: 2 } });
+    expect(playTotals(p)).toMatchObject({ launches: 5, playMs: 9, attempts: { x: 2 } });
   });
 
   test('keepOnly keeps the own compartment, clears gone and firstWin', () => {
@@ -480,5 +480,51 @@ describe('arcade runs', () => {
     expect(kept.devices[A]!.arcade).toEqual(p.devices[A]!.arcade);
     kept.devices[A]!.arcade!.pieces.a = 5;
     expect(p.devices[A]!.arcade!.pieces.a).toBe(1);
+  });
+});
+
+describe('device form', () => {
+  test('countLaunch with a form writes it in the compartment', () => {
+    const data = defaultSave();
+    countLaunch(data, A, 1, 'touch');
+    expect(data.play!.devices[A]!.form).toBe('touch');
+    countLaunch(data, A, 2, 'desktop');
+    expect(data.play!.devices[A]!.form).toBe('desktop');
+    // an undetected form leaves the known one
+    countLaunch(data, A, 3);
+    expect(data.play!.devices[A]).toMatchObject({ launches: 3, form: 'desktop' });
+  });
+
+  test('sanitisePlay keeps a valid form and drops another value', () => {
+    const p = sanitisePlay({
+      devices: {
+        [A]: { ...counts({ launches: 1 }), form: 'touch' },
+        [B]: { ...counts({ launches: 2 }), form: 'phone' },
+      },
+    })!;
+    expect(p.devices[A]).toEqual(counts({ launches: 1, form: 'touch' }));
+    expect(p.devices[B]).toEqual(counts({ launches: 2 }));
+  });
+
+  test('a merge of copies of equal dates keeps the form, whichever side holds it', () => {
+    const known = play({ devices: { [A]: counts({ changed: 5, form: 'touch' }) } });
+    const without = play({ devices: { [A]: counts({ changed: 5 }) } });
+    expect(mergePlay(known, without)!.devices[A]!.form).toBe('touch');
+    expect(mergePlay(without, known)!.devices[A]!.form).toBe('touch');
+    expect(mergePlay(without, without)!.devices[A]).toEqual(counts({ changed: 5 }));
+  });
+
+  test('playTotals sums the play time per form; a device without a form is in neither', () => {
+    const p = play({
+      devices: {
+        [A]: counts({ playMs: 60_000, form: 'touch' }),
+        [B]: counts({ playMs: 30_000, form: 'desktop' }),
+        [C]: counts({ playMs: 10_000 }),
+      },
+    });
+    expect(playTotals(p)).toMatchObject({
+      playMs: 100_000,
+      forms: { touch: 60_000, desktop: 30_000 },
+    });
   });
 });

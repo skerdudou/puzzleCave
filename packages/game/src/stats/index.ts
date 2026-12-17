@@ -2,6 +2,7 @@ import { version as gameVersion } from '../../package.json';
 import { getLang } from '../i18n';
 import { PREVIEW } from '../preview';
 import { browserStorage, type KV, type SaveData } from '../save';
+import { isTouchDevice } from '../touch';
 import { postForget, postTotals } from './api';
 import { ensureStats, newStatsId, optIn, optOut, splitStats } from './identity';
 import {
@@ -13,6 +14,7 @@ import {
   hasOtherDevices,
   keepOnly,
   type ArcadeRunEnd,
+  type DeviceForm,
 } from './play';
 import { STATS_KEYS, StatsTracker } from './tracker';
 
@@ -43,6 +45,8 @@ export interface StatsDeps {
   lang?: () => string;
   /** the build's platform, sent with the settings. Default: 'web'. */
   platform?: string;
+  /** what this device is, recorded at each launch. Default: none. */
+  form?: () => DeviceForm | undefined;
 }
 
 /**
@@ -214,7 +218,7 @@ export function makeStats(deps: StatsDeps) {
       // the id the save holds now (drawn if none yet); a change since the last send is followed
       followId();
       void flushForget();
-      count((d, now) => countLaunch(d, device, now));
+      count((d, now) => countLaunch(d, device, now, deps.form?.()));
       if (enabled() && !deps.doc?.hidden) tracker.visible(deps.now());
       void send();
       deps.doc?.addEventListener('visibilitychange', onVisibility);
@@ -328,6 +332,7 @@ export function startStats(
     cloud,
     // a portal build sets its own (DEVELOPMENT.md); GitHub Pages sets none
     platform: import.meta.env.VITE_PLATFORM || 'web',
+    form: () => (isTouchDevice() ? 'touch' : 'desktop'),
   });
   bound.start();
 }
