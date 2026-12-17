@@ -275,6 +275,34 @@ dialog.charts .close:focus-visible {
 .chart .bar.hot {
   fill: #ffe49a;
 }
+/* the device forms (the pair validated for colour vision in the arcade's deaths) */
+.swatch.form-touch {
+  background: #338ced;
+}
+.swatch.form-desktop {
+  background: #e76624;
+}
+.swatch.form-unknown {
+  background: #6b6778;
+}
+.chart .bar.form-touch {
+  fill: #338ced;
+}
+.chart .bar.form-touch.hot {
+  fill: #74b2f6;
+}
+.chart .bar.form-desktop {
+  fill: #e76624;
+}
+.chart .bar.form-desktop.hot {
+  fill: #f39a6b;
+}
+.chart .bar.form-unknown {
+  fill: #6b6778;
+}
+.chart .bar.form-unknown.hot {
+  fill: #918da0;
+}
 .chart .hit {
   fill: transparent;
 }

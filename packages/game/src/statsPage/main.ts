@@ -87,9 +87,11 @@ function counts(agg: StatsAggregates): HTMLElement {
     'Lancements',
     histogramSpec(agg, 'launches'),
   ]);
+  const play = histogramSpec(agg, 'play');
   add(minutes(agg.medianPlayMs), 'temps de jeu (médiane, actifs 30 j)', [
     'Temps de jeu',
-    histogramSpec(agg, 'play'),
+    play,
+    play?.series && 'La couleur est celle de l’appareil où le joueur a le plus joué.',
   ]);
   return ul;
 }

@@ -15,8 +15,8 @@ import {
   type StatsAggregates,
 } from './compute';
 
-// A level's distribution charts, in a dialog: one histogram per chart (one series, one colour),
-// the thresholds as dashed markers at their exact place on a linear scale.
+// A level's distribution charts, in a dialog: one histogram per chart (one series, one colour;
+// the play time: a colour per device form), the thresholds as dashed markers at their exact place on a linear scale.
 
 type LevelStats = StatsAggregates['levels'][string];
 
@@ -58,6 +58,14 @@ interface Marker {
   label: string;
 }
 
+/** A part of every bar, in its own colour. */
+interface Series {
+  name: string;
+  /** the colour's class (style.css), of the segments and the legend */
+  cls: string;
+  h: Histogram;
+}
+
 interface ChartSpec {
   title: string;
   h: Histogram;
@@ -81,6 +89,8 @@ interface ChartSpec {
   empty?: string;
   /** what a bar counts, with its number (default: players) */
   unit?: (n: number) => string;
+  /** the bars split, stacked from the bottom in this order (their sum is `h`) */
+  series?: Series[];
 }
 
 /** The markers, those at the same place merged into one label. */
@@ -205,6 +215,41 @@ export function chartSpecs(s: LevelStats, level: LevelData): ChartSpec[] {
   return specs;
 }
 
+/** The segments of the bar of the values lo to hi, the empty ones left out. */
+export function stackParts(
+  series: Series[] | undefined,
+  lo: number,
+  hi: number,
+): { name: string; cls: string; count: number }[] {
+  return (series ?? [])
+    .map(({ name, cls, h }) => ({
+      name,
+      cls,
+      count: h.reduce((s, [v, c]) => (v >= lo && v <= hi ? s + c : s), 0),
+    }))
+    .filter((p) => p.count > 0);
+}
+
+/** The play-time histogram's series, by device form; undefined when the aggregates lack them. */
+function formSeries(agg: StatsAggregates): Series[] | undefined {
+  const f = agg.playHistForms;
+  if (!f) return undefined;
+  const parts = [
+    { name: 'tactile', cls: 'form-touch', counts: f.touch },
+    { name: 'desktop', cls: 'form-desktop', counts: f.desktop },
+    { name: 'inconnu', cls: 'form-unknown', counts: f.unknown },
+  ];
+  if (parts.some((p) => !Array.isArray(p.counts) || p.counts.length !== PLAY_BUCKETS.length))
+    return undefined;
+  return parts
+    .filter((p) => p.cls !== 'form-unknown' || p.counts.some((c) => c > 0))
+    .map(({ name, cls, counts }) => ({
+      name,
+      cls,
+      h: counts.map((c, i): [number, number] => [i, c]),
+    }));
+}
+
 /**
  * The chart of the launches or the play time of the players active in 30 days: one bar per
  * bucket (the value is the bucket's index); null when the aggregates lack it (an older Worker).
@@ -226,6 +271,7 @@ export function histogramSpec(agg: StatsAggregates, kind: 'launches' | 'play'): 
       : agg.medianPlayMs === null
         ? null
         : `${Math.round(agg.medianPlayMs / 60000)} min`;
+  const series = kind === 'play' ? formSeries(agg) : undefined;
   return {
     title: kind === 'launches' ? 'Lancements (actifs 30 j)' : 'Temps de jeu (actifs 30 j)',
     h: counts.map((c, i): [number, number] => [i, c]),
@@ -238,6 +284,7 @@ export function histogramSpec(agg: StatsAggregates, kind: 'launches' | 'play'): 
     summary: [players(n), median && `médiane ${median}`].filter(Boolean).join(' · '),
     extent: [0, labels.length - 1],
     tick: (i) => labels[i] ?? '',
+    ...(series ? { series } : {}),
   };
 }
 
@@ -383,6 +430,16 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
     return fig;
   }
 
+  if (spec.series) {
+    const legend = el('p', 'legend');
+    for (const s of spec.series) {
+      const key = el('span', 'key');
+      key.append(el('i', `swatch ${s.cls}`), document.createTextNode(s.name));
+      legend.append(key);
+    }
+    fig.append(legend);
+  }
+
   const W = Math.max(260, width);
   const extent: [number, number] | undefined =
     spec.extent ??
@@ -480,50 +537,68 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
     const slot = bar.x1 - bar.x0;
     const w = Math.max(1, b.step === 1 || bar.hi === Infinity ? Math.min(24, slot - 2) : slot - 2);
     const left = bar.x0 + (slot - w) / 2;
-    let mark: SVGPathElement | null = null;
-    if (bar.count > 0) {
-      const t = y(bar.count);
-      const r = Math.min(4, w / 2, base - t);
-      // rounded at the data end, square at the baseline
-      mark = svg(
+    /** A mark from the count `from` up to `to`: rounded at the bar's end, square elsewhere. */
+    const draw = (from: number, to: number, cls: string): SVGPathElement => {
+      const [b, t] = [y(from), y(to)];
+      const r = to === bar.count ? Math.min(4, w / 2, b - t) : 0;
+      const mark = svg(
         'path',
         {
-          d: `M${left},${base}V${t + r}Q${left},${t} ${left + r},${t}H${left + w - r}Q${left + w},${t} ${left + w},${t + r}V${base}Z`,
+          d: `M${left},${b}V${t + r}Q${left},${t} ${left + r},${t}H${left + w - r}Q${left + w},${t} ${left + w},${t + r}V${b}Z`,
         },
-        'bar',
+        cls,
       );
       marks.append(mark);
-    }
-    // the hit target: the whole column of the bin
-    const hit = svg('rect', { x: bar.x0, y: top, width: slot, height: PLOT_H }, 'hit');
-    const text = `${bar.label} : `;
-    const show = () => {
-      hideTip(tip);
-      mark?.classList.add('hot');
-      const strong = el('b', undefined, (spec.unit ?? players)(bar.count));
-      tip.replaceChildren(document.createTextNode(text), strong);
-      // the one tooltip moves into the hovered chart, placed above the bar
-      fig.append(tip);
-      tip.hidden = false;
-      const box = fig.getBoundingClientRect();
-      const plot = root.getBoundingClientRect();
-      const cx = plot.left - box.left + (bar.x0 + bar.x1) / 2;
-      const left = Math.min(Math.max(cx - tip.offsetWidth / 2, 0), box.width - tip.offsetWidth);
-      tip.style.left = `${left}px`;
-      tip.style.top = `${plot.top - box.top + y(bar.count) - tip.offsetHeight - 6}px`;
+      return mark;
     };
-    // a mouse shows the bar while over it; a touch shows it from the tap until a tap elsewhere
-    // (a touch leaves the bar as soon as the finger lifts)
-    hit.addEventListener('pointerenter', (e) => {
-      if (e.pointerType !== 'touch') show();
-    });
-    hit.addEventListener('pointerdown', show);
-    hit.addEventListener('pointerleave', (e) => {
-      if (e.pointerType !== 'touch') hideTip(tip);
-    });
-    // a long press neither opens the context menu nor selects
-    hit.addEventListener('contextmenu', (e) => e.preventDefault());
-    hits.append(hit);
+    // what a pointer can hit, the last on top: the whole column of the bin, then its segments
+    const targets: { name?: string; count: number; y0: number; y1: number; on: Element[] }[] = [];
+    const parts = stackParts(spec.series, bar.lo, bar.hi);
+    let from = 0;
+    for (const p of parts) {
+      const to = from + p.count;
+      const on = [draw(from, to, `bar ${p.cls}`)];
+      targets.push({ name: p.name, count: p.count, y0: y(to), y1: y(from), on });
+      from = to;
+    }
+    const whole = parts.length > 0 ? targets.flatMap((t) => t.on) : [];
+    if (parts.length === 0 && bar.count > 0) whole.push(draw(0, bar.count, 'bar'));
+    targets.unshift({ count: bar.count, y0: top, y1: base, on: whole });
+    for (const target of targets) {
+      const hit = svg(
+        'rect',
+        { x: bar.x0, y: target.y0, width: slot, height: target.y1 - target.y0 },
+        'hit',
+      );
+      const text = `${bar.label}${target.name ? `, ${target.name}` : ''} : `;
+      const show = () => {
+        hideTip(tip);
+        for (const mark of target.on) mark.classList.add('hot');
+        const strong = el('b', undefined, (spec.unit ?? players)(target.count));
+        tip.replaceChildren(document.createTextNode(text), strong);
+        // the one tooltip moves into the hovered chart, placed above the bar
+        fig.append(tip);
+        tip.hidden = false;
+        const box = fig.getBoundingClientRect();
+        const plot = root.getBoundingClientRect();
+        const cx = plot.left - box.left + (bar.x0 + bar.x1) / 2;
+        const left = Math.min(Math.max(cx - tip.offsetWidth / 2, 0), box.width - tip.offsetWidth);
+        tip.style.left = `${left}px`;
+        tip.style.top = `${plot.top - box.top + y(bar.count) - tip.offsetHeight - 6}px`;
+      };
+      // a mouse shows the bar while over it; a touch shows it from the tap until a tap elsewhere
+      // (a touch leaves the bar as soon as the finger lifts)
+      hit.addEventListener('pointerenter', (e) => {
+        if (e.pointerType !== 'touch') show();
+      });
+      hit.addEventListener('pointerdown', show);
+      hit.addEventListener('pointerleave', (e) => {
+        if (e.pointerType !== 'touch') hideTip(tip);
+      });
+      // a long press neither opens the context menu nor selects
+      hit.addEventListener('contextmenu', (e) => e.preventDefault());
+      hits.append(hit);
+    }
   }
   root.append(svg('line', { x1: LEFT, x2: W - RIGHT, y1: base + 0.5, y2: base + 0.5 }, 'axis'));
   root.append(marks);
@@ -551,9 +626,13 @@ function chart(spec: ChartSpec, width: number, tip: HTMLElement): HTMLElement {
   for (const bar of bars) {
     if (bar.count === 0) continue;
     const tr = el('tr');
+    const parts = stackParts(spec.series, bar.lo, bar.hi)
+      .map((p) => `${p.name} ${p.count}`)
+      .join(' · ');
+    const total = (spec.unit ?? players)(bar.count);
     tr.append(
       el('td', undefined, bar.label),
-      el('td', undefined, (spec.unit ?? players)(bar.count)),
+      el('td', undefined, parts ? `${total} (${parts})` : total),
     );
     table.append(tr);
   }

@@ -7,6 +7,7 @@ import {
   chartSpecs,
   histogramSpec,
   plural,
+  stackParts,
 } from './charts';
 import { LAUNCH_BUCKETS, PLAY_BUCKETS, type StatsAggregates } from './compute';
 
@@ -119,6 +120,49 @@ describe('histogramSpec', () => {
     expect(PLAY_BUCKETS.map((_, i) => play.range(i, i))).toEqual([...PLAY_BUCKETS]);
     expect(PLAY_BUCKETS.map((_, i) => play.tick!(i))).toEqual([...PLAY_BUCKETS]);
     expect(play.summary).toBe('10 joueurs · médiane 20 min');
+  });
+
+  const pairs = (counts: number[]) => counts.map((c, i) => [i, c]);
+
+  it('the play-time histogram is stacked by device form', () => {
+    const playHistForms = {
+      touch: [1, 0, 3, 0, 0, 0, 0],
+      desktop: [0, 0, 2, 4, 0, 0, 0],
+      unknown: [0, 0, 0, 1, 0, 0, 0],
+    };
+    const a = agg({ playHist: [1, 0, 5, 5, 0, 0, 0], playHistForms });
+    const play = histogramSpec(a, 'play')!;
+    expect(play.h).toEqual(pairs([1, 0, 5, 5, 0, 0, 0]));
+    expect(play.series!.map((s) => [s.name, s.h])).toEqual([
+      ['tactile', pairs(playHistForms.touch)],
+      ['desktop', pairs(playHistForms.desktop)],
+      ['inconnu', pairs(playHistForms.unknown)],
+    ]);
+    // a bar's segments: its counts per form, the empty ones left out
+    expect(stackParts(play.series, 2, 2).map((p) => [p.name, p.count])).toEqual([
+      ['tactile', 3],
+      ['desktop', 2],
+    ]);
+    expect(stackParts(play.series, 0, 3).map((p) => p.count)).toEqual([4, 6, 1]);
+    expect(stackParts(play.series, 1, 1)).toEqual([]);
+  });
+
+  it('the unknown form is left out once every player has one', () => {
+    const zeros = [0, 0, 0, 0, 0, 0, 0];
+    const playHistForms = { touch: [1, 0, 0, 0, 0, 0, 0], desktop: zeros, unknown: zeros };
+    const play = histogramSpec(agg({ playHist: [1, 0, 0, 0, 0, 0, 0], playHistForms }), 'play')!;
+    expect(play.series!.map((s) => s.name)).toEqual(['tactile', 'desktop']);
+  });
+
+  it('is in one colour without the forms: an older cached result, the launches', () => {
+    const hist = [1, 0, 0, 0, 0, 0, 0];
+    expect(histogramSpec(agg({ playHist: hist }), 'play')!.series).toBeUndefined();
+    const playHistForms = { touch: hist, desktop: [], unknown: hist };
+    expect(histogramSpec(agg({ playHist: hist, playHistForms }), 'play')!.series).toBeUndefined();
+    const all = { touch: hist, desktop: hist, unknown: hist };
+    const a = agg({ launchesHist: hist, playHistForms: all });
+    expect(histogramSpec(a, 'launches')!.series).toBeUndefined();
+    expect(stackParts(undefined, 0, 0)).toEqual([]);
   });
 
   it('a missing histogram or settings block is hidden', () => {
