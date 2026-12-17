@@ -382,6 +382,8 @@ export class ArcadeScene extends Phaser.Scene {
     this.dpad?.destroy();
     this.dpad = null;
     this.children.removeAll(true);
+    // off the screen with the rest: kept, the next run would draw its keys with icons never shown
+    this.keyIcons = [];
     this.sunk?.stopFx();
     this.blocks.clear();
     this.rockImgs.clear();
@@ -479,7 +481,13 @@ export class ArcadeScene extends Phaser.Scene {
     this.top = px(HUD_H);
     const band = this.children.getByName('band') as Phaser.GameObjects.Rectangle | null;
     band?.setSize(w, this.top);
-    this.bestText.setPosition(w - px(12), px(12));
+    // px grows with the screen (a window resized, full screen): the texts' sizes follow too
+    this.timeText.setFontSize(`${px(16)}px`).setPosition(px(12), px(10));
+    this.keysText.setFontSize(`${px(12)}px`).setY(px(20));
+    this.stillIcon.setY(px(20));
+    this.stillText.setFontSize(`${px(12)}px`).setY(px(20));
+    this.bestText.setFontSize(`${px(11)}px`).setPosition(w - px(12), px(12));
+    this.seedText?.setFontSize(`${px(9)}px`);
     this.seedText?.setPosition(px(8), h - px(6));
     this.zoomTo(this.visRows);
   }
@@ -1111,6 +1119,14 @@ export class ArcadeScene extends Phaser.Scene {
         zoom: this.scale16,
         // the play zone (columns) and the view's offset in it; the fire's glow (0 to 1)
         zone: { cols: this.zoneCols, offset, glow },
+        // the heading: the keys' icons really on the screen (their x from the time's right edge),
+        // the time's font size, CSS px
+        hud: {
+          keys: this.keyIcons
+            .filter((icon) => icon.visible && this.children.exists(icon))
+            .map((icon) => Math.round((icon.x - this.timeText.x - this.timeText.width) / dpr())),
+          timeSize: parseFloat(String(this.timeText.style.fontSize)) / dpr(),
+        },
         // the window of cells, its box in CSS px
         window: {
           cols: this.win.cols,

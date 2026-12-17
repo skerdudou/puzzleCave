@@ -28,6 +28,8 @@ interface ArcadeState {
   window: { cols: number; rows: number; x: number; y: number; w: number; h: number };
   /** the play zone (columns), the view's offset in it, the fire's glow on its left edge (0 to 1) */
   zone: { cols: number; offset: number; glow: number };
+  /** the heading: each key icon's distance from the time, the time's font size (CSS px) */
+  hud: { keys: number[]; timeSize: number };
 }
 const arcadeState = async (page: Page) => (await field(page, 'arcade')) as ArcadeState | undefined;
 
@@ -731,4 +733,40 @@ test.describe('touch', () => {
     expect(await playerX(page)).toBe(again);
     await touch(cdp, 'touchEnd', ...pad.right);
   });
+});
+
+/** Gives the run at hand `n` keys (the dev build's window.arcadeRun). */
+const carryKeys = (page: Page, n: number) =>
+  page.evaluate((n) => {
+    (window as unknown as { arcadeRun: { keys: number } }).arcadeRun.keys = n;
+  }, n);
+const hud = async (page: Page) => (await arcadeState(page))!.hud;
+
+test('the keys carried show from the first one in every run, not only the first run', async ({
+  page,
+}) => {
+  await preload(page);
+  await openArcade(page);
+  await carryKeys(page, 3);
+  await expect.poll(async () => (await hud(page)).keys.length).toBe(3);
+  const first = (await hud(page)).keys;
+  // a new run: the icons of the last one are gone with it, the new ones start beside the time
+  await page.keyboard.press('r');
+  await expect.poll(async () => (await hud(page)).keys.length).toBe(0);
+  for (const n of [1, 2, 5]) {
+    await carryKeys(page, n);
+    await expect.poll(async () => (await hud(page)).keys.length).toBe(n);
+    expect((await hud(page)).keys[0]).toBe(first[0]);
+  }
+});
+
+test("the heading's texts follow the screen's size during a run", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await preload(page);
+  await openArcade(page);
+  const small = (await hud(page)).timeSize;
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await expect.poll(async () => (await hud(page)).timeSize).toBe(small * 2);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(async () => (await hud(page)).timeSize).toBe(small);
 });
