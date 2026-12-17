@@ -492,7 +492,9 @@ in the save (`play`, save version 5, `src/stats/play.ts`): one compartment per d
 device id kept in the `puzzlecave.stats.v1` storage key, so the Drive merge keeps every device's
 counts; nothing is counted while the player opted out. The game sends the save's totals with a
 freshness stamp (`POST /stats`, text/plain JSON; the levels that changed since the last acknowledged
-send) at launch and when the page is hidden (at most every 15 minutes), and nothing while connected
+send) at launch, then while playing at most every 5 minutes (`SEND_GAP_MS`: the first change at once,
+the next ones together at the end of the 5 minutes, nothing without a change), and what is left when
+the page is hidden or closed (at most once a minute); about 4 D1 rows a send. Nothing goes while connected
 to Drive but not in sync, nor while disconnected from Drive with a save another device still shares
 (a Disconnect that could not split this device off: its counts wait in its compartment until it
 reconnects); the Worker replaces its values unless its stamp is newer. A body of per-device batches

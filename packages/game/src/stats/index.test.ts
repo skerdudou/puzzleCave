@@ -88,6 +88,7 @@ function setup(
 ) {
   let now = 0;
   let cloud: CloudState = 'synced';
+  const timers: { at: number; fn: () => void }[] = [];
   const doc = fakeDoc();
   const persist = vi.fn();
   const stats = makeStats({
@@ -102,6 +103,7 @@ function setup(
     lang: () => 'de',
     platform: opts.platform ?? 'web',
     form: () => opts.form,
+    later: (fn, ms) => void timers.push({ at: now + ms, fn }),
   });
   // in a level from the start on: its time counts
   const { start } = stats;
@@ -126,7 +128,12 @@ function setup(
     sync: (s: boolean) => (cloud = s ? 'synced' : 'waiting'),
     /** the cloud state the sends see */
     cloudAs: (s: CloudState) => (cloud = s),
-    /** hidden, then visible again (a hide sends when none was sent for 15 minutes) */
+    /** the timers due by now run, then their sends settle */
+    tick: async () => {
+      for (const t of timers.splice(0)) t.at <= now ? t.fn() : timers.push(t);
+      await settle();
+    },
+    /** hidden, then visible again (a hide sends when none was sent for a minute) */
     hide: async (t: number) => {
       for (; now + MIN < t; now += MIN) doc.input();
       now = t;
@@ -341,7 +348,7 @@ describe('stats', () => {
     // hidden at once: no play time to count from here
     doc.set(true);
     expect(sends()).toHaveLength(1);
-    /** shown and hidden at once, 15 minutes after the send: a send point with no play time */
+    /** shown and hidden at once, long after the send: a send point with no play time */
     const blink = async () => {
       doc.set(false);
       doc.set(true);
@@ -594,55 +601,126 @@ describe('stats', () => {
     ]);
   });
 
-  test('sends at start and on hidden, at most once per 15 minutes', async () => {
-    const { stats, doc, at } = setup(withId());
+  test('a change goes at once when nothing was sent for 5 minutes, the next ones together after 5', async () => {
+    const { stats, at, tick } = setup(withId());
     stats.start();
     await settle();
-    expect(sends().map((c) => c.body.launches)).toEqual([1]);
-    // hidden 5 minutes later: sent too recently, kept for later
-    stats.attempt('1-1');
-    at(5 * MIN);
-    doc.set(true);
-    await settle();
-    expect(calls).toHaveLength(1);
-    // visible again, then hidden 16 minutes after the send: sent, with keepalive
+    expect(sends()).toHaveLength(1);
     at(6 * MIN);
-    doc.set(false);
-    at(16 * MIN);
-    doc.set(true);
-    await settle();
-    expect(calls).toHaveLength(2);
-    expect(calls[1]).toMatchObject({
-      keepalive: true,
-      body: { launches: 1, gameMs: 15 * MIN, levels: [{ level: '1-1', attempts: 1 }] },
-    });
+    stats.attempt('1-1');
+    // not on the first move's path
+    expect(sends()).toHaveLength(1);
+    await tick();
+    expect(sends()).toHaveLength(2);
+    stats.finished('1-1', false);
+    at(8 * MIN);
+    stats.attempt('1-2');
+    await tick();
+    expect(sends()).toHaveLength(2);
+    at(11 * MIN);
+    await tick();
+    expect(sends()).toHaveLength(3);
+    expect(sends()[2]!.body).toMatchObject({ levels: [{ level: '1-2', attempts: 1 }] });
+    // nothing counted since: no timer left, nothing more
+    at(60 * MIN);
+    await tick();
+    expect(sends()).toHaveLength(3);
   });
 
-  test('a failed send goes again: hidden sends it 15 minutes after the attempt', async () => {
+  test('a level left sends its time', async () => {
+    const { stats, at, tick } = setup(withId());
+    stats.start();
+    await settle();
+    at(6 * MIN);
+    stats.game(false);
+    await tick();
+    expect(sends()[1]!.body).toMatchObject({ gameMs: 6 * MIN });
+    // no game was on: nothing
+    at(20 * MIN);
+    stats.game(false);
+    await tick();
+    expect(sends()).toHaveLength(2);
+  });
+
+  test('hidden, what is left goes without the 5 minutes, at most once a minute', async () => {
+    const { stats, doc, at, tick } = setup(withId());
+    stats.start();
+    await settle();
+    // hidden 30 seconds after the send: too soon, left to the timer
+    stats.attempt('1-1');
+    at(0.5 * MIN);
+    doc.set(true);
+    await tick();
+    expect(sends()).toHaveLength(1);
+    doc.set(false);
+    at(2 * MIN);
+    doc.set(true);
+    await settle();
+    expect(sends()).toHaveLength(2);
+    expect(sends()[1]).toMatchObject({
+      keepalive: true,
+      body: { launches: 1, gameMs: 2 * MIN, levels: [{ level: '1-1', attempts: 1 }] },
+    });
+    // the timer set before finds nothing new
+    at(10 * MIN);
+    await tick();
+    await tick();
+    expect(sends()).toHaveLength(2);
+  });
+
+  test('hidden too soon after a send, the page living on: the timer sends', async () => {
+    const { stats, doc, at, tick } = setup(withId());
+    stats.start();
+    await settle();
+    at(0.5 * MIN);
+    doc.set(true);
+    at(5 * MIN);
+    await tick();
+    expect(sends()).toHaveLength(2);
+    expect(sends()[1]!.body).toMatchObject({ gameMs: 0.5 * MIN });
+  });
+
+  test('a send due while the cloud syncs goes once it is in sync', async () => {
+    const { stats, sync, at, tick } = setup(withId());
+    stats.start();
+    await settle();
+    at(10 * MIN);
+    stats.attempt('1-1');
+    sync(false);
+    await tick();
+    expect(sends()).toHaveLength(1);
+    sync(true);
+    stats.synced();
+    await settle();
+    expect(sends()).toHaveLength(2);
+    // once
+    stats.attempt('1-1');
+    stats.synced();
+    await settle();
+    expect(sends()).toHaveLength(2);
+  });
+
+  test('a failed send goes again: hidden sends it a minute after the attempt', async () => {
     const { stats, doc, at } = setup(withId());
     answer['/stats'] = 'network';
     stats.start();
     await settle();
+    /** hidden at `t`, then visible again */
+    const hideAt = async (t: number) => {
+      at(t);
+      doc.set(true);
+      await settle();
+      doc.set(false);
+    };
     // the Worker is down: a hide soon after the failed attempt does not ask it again
-    at(MIN);
-    doc.set(true);
-    await settle();
+    await hideAt(0.5 * MIN);
     expect(sends()).toHaveLength(1);
-    // nor every hide while it stays down: one attempt per 15 minutes
-    doc.set(false);
-    at(16 * MIN);
-    doc.set(true);
-    await settle();
-    doc.set(false);
-    at(20 * MIN);
-    doc.set(true);
-    await settle();
+    // nor every hide while it stays down: one attempt a minute
+    await hideAt(MIN);
+    await hideAt(1.5 * MIN);
     expect(sends()).toHaveLength(2);
     answer['/stats'] = 200;
-    doc.set(false);
-    at(31 * MIN);
-    doc.set(true);
-    await settle();
+    await hideAt(2 * MIN);
     expect(sends()).toHaveLength(3);
     // what failed went with it: the launch, never acknowledged before
     expect(sends()[2]!.body).toMatchObject({ launches: 1 });

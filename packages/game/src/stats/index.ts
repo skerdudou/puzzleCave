@@ -19,10 +19,16 @@ import {
 import { STATS_KEYS, StatsTracker } from './tracker';
 
 /**
- * When hidden, the page sends only if nothing was sent for this long (measured from the last
- * attempt, so that a Worker down or busy is not asked again at every hide).
+ * What is counted goes at once when nothing was sent for this long, else once that time has passed,
+ * everything counted meanwhile in one send. Measured from the last attempt, so that a Worker down or
+ * busy is not asked more often.
  */
-export const HIDDEN_SEND_GAP_MS = 15 * 60 * 1000;
+export const SEND_GAP_MS = 5 * 60 * 1000;
+/**
+ * The page hidden (or closed), what is left goes without waiting for SEND_GAP_MS: the player may
+ * never come back. At most once in this time, for one who keeps going from tab to tab.
+ */
+export const HIDDEN_SEND_GAP_MS = 60 * 1000;
 
 /** The part of `document` the statistics use (a fake one in the tests). */
 export interface StatsDoc {
@@ -52,6 +58,8 @@ export interface StatsDeps {
   lang?: () => string;
   /** the build's platform, sent with the settings. Default: 'web'. */
   platform?: string;
+  /** runs `fn` in `ms` (a timer). Default: setTimeout. */
+  later?: (fn: () => void, ms: number) => void;
   /** what this device is, recorded at each launch. Default: none. */
   form?: () => DeviceForm | undefined;
 }
@@ -76,6 +84,7 @@ export function makeStats(deps: StatsDeps) {
   const cloud = deps.cloud ?? (() => 'off');
   const lang = deps.lang ?? getLang;
   const platform = deps.platform ?? 'web';
+  const later = deps.later ?? ((fn, ms) => void setTimeout(fn, ms));
   /** whether the save's totals may be sent now (CloudState) */
   function maySend(): boolean {
     const state = cloud();
@@ -84,6 +93,10 @@ export function makeStats(deps: StatsDeps) {
   }
   /** when totals were last sent, acknowledged or not (this page), null before */
   let lastAttempt: number | null = null;
+  /** a send was due while the cloud was not in sync: it goes once it is (synced) */
+  let owed = false;
+  /** a timer is set to send (sendSoon) */
+  let planned = false;
   let sending = false;
   /** the send in flight (resolved when none): a forget waits for it */
   let inflight: Promise<void> = Promise.resolve();
@@ -164,7 +177,8 @@ export function makeStats(deps: StatsDeps) {
     followId();
     if (sending) return inflight;
     flushPlay(tracker.take(deps.now()));
-    if (!maySend()) return inflight;
+    owed = !maySend();
+    if (owed) return inflight;
     // a send goes only 'synced' (connected) or 'off' (not connected): the Drive connection
     const totals = tracker.next(deps.data(), deps.version, {
       lang: lang(),
@@ -219,6 +233,25 @@ export function makeStats(deps: StatsDeps) {
     }
   }
 
+  /**
+   * Something was counted: it goes once SEND_GAP_MS has passed since the last send (now, if it has;
+   * by a timer even then: not on the input's path, and after the caller's other counts).
+   */
+  function sendSoon(): void {
+    if (planned) return;
+    planned = true;
+    const wait = lastAttempt === null ? 0 : lastAttempt + SEND_GAP_MS - deps.now();
+    later(
+      () => {
+        planned = false;
+        // sent meanwhile (the page was hidden): what was counted since waits for its own turn
+        if (lastAttempt !== null && deps.now() - lastAttempt < SEND_GAP_MS) sendSoon();
+        else void send();
+      },
+      Math.max(0, wait),
+    );
+  }
+
   function onVisibility(): void {
     const now = deps.now();
     if (deps.doc?.hidden) {
@@ -226,6 +259,8 @@ export function makeStats(deps: StatsDeps) {
       saveCounts();
       if (lastAttempt === null || now - lastAttempt >= HIDDEN_SEND_GAP_MS)
         void send({ keepalive: true });
+      // else with the timer, should the page live on
+      else sendSoon();
     } else openStretch();
   }
 
@@ -247,7 +282,7 @@ export function makeStats(deps: StatsDeps) {
         });
     },
     /**
-     * The cloud save is ready or in sync: a send skipped meanwhile (none yet this page) goes now.
+     * The cloud save is ready or in sync: a send skipped meanwhile goes now.
      * An id split off from a deleted Drive save stands for the whole save once that save is on a
      * Drive again: no longer split, it sends all the progress.
      */
@@ -258,17 +293,20 @@ export function makeStats(deps: StatsDeps) {
         deps.persist();
         void send();
       }
-      if (lastAttempt === null) void send();
+      if (lastAttempt === null || owed) void send();
     },
     /** A level or an arcade run begins (true) or is left (false): the time between counts. */
     game(on: boolean): void {
+      const left = inGame && !on;
       inGame = on;
-      if (on) openStretch();
-      else flushPlay(tracker.close(deps.now()));
+      if (on) return openStretch();
+      flushPlay(tracker.close(deps.now()));
+      if (left) sendSoon();
     },
     /** A run of `level` began (its first move). */
     attempt(level: string): void {
       count((d, now) => countAttempt(d, device, level, now));
+      sendSoon();
     },
     /**
      * A run of `level` was won; `wasCompleted`: the level was completed before it. Not saved here:
@@ -276,10 +314,12 @@ export function makeStats(deps: StatsDeps) {
      */
     finished(level: string, wasCompleted: boolean): void {
       if (!wasCompleted) count((d) => countFirstWin(d, level));
+      sendSoon();
     },
     /** An arcade run ended. Not saved here: the caller saves right after. */
     arcadeRun(run: ArcadeRunEnd): void {
       count((d, now) => countArcadeRun(d, device, run, now));
+      sendSoon();
     },
     /**
      * The Options switch. Off: the id is dropped (saved), and the Worker is asked to delete its

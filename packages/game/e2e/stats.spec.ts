@@ -61,6 +61,8 @@ test('a won level reaches the Worker with its attempts', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect.poll(() => scene(page)).toBe('Game');
   expect((await debug(page)).levelId).toBe('pc-01');
+  // nothing played yet: no player, nothing sent
+  expect(raw).toHaveLength(0);
 
   // a first run, restarted after a move, then a second one won
   await page.keyboard.press(KEY[solution[0]!]);
@@ -68,10 +70,14 @@ test('a won level reaches the Worker with its attempts', async ({ page }) => {
   for (const d of solution) await page.keyboard.press(KEY[d]);
   await expect.poll(() => scene(page)).toBe('Result');
 
-  // nothing was sent at the opening (nothing played yet: no player); the page hidden, the send goes
-  expect(raw).toHaveLength(0);
-  await page.evaluate(() => (window as unknown as { __hide: () => void }).__hide());
+  // the first move was sent at once; the rest waits, and goes when the page is hidden a minute later
   await expect.poll(() => raw.length).toBe(1);
+  await page.evaluate(() => {
+    const real = Date.now;
+    Date.now = () => real() + 2 * 60 * 1000;
+    (window as unknown as { __hide: () => void }).__hide();
+  });
+  await expect.poll(() => raw.length).toBe(2);
 
   const bodies = raw.map((r) => JSON.parse(r) as Body);
   const ids = new Set(bodies.map((b) => b.id));
