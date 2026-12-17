@@ -535,7 +535,10 @@ empties `stats_cache`; apply it before deploying the Worker. It is additive, so 
 may come before or after. `0006_stats_days.sql` adds `stats_days` and empties `stats_cache`; the
 same: apply it before deploying the Worker, additive. `0008_stats_arcade.sql` adds `player_arcade`
 and empties `stats_cache`: apply it before deploying the Worker, and deploy the Worker before the
-game counts arcade runs (see the migrations list above).
+game counts arcade runs (see the migrations list above). `0009_stats_forms.sql` adds
+`players.touch_ms` and `desktop_ms` and empties `stats_cache`: apply it before deploying the
+Worker, additive. The Stats page may lack the split up to 10 minutes after the deploy (the old
+Worker may have refilled `stats_cache` in between).
 
 - **Cron**: `17 3 * * *` (daily, UTC) deletes the players unseen for 760 days, the old budget
   days and the daily active counts older than 400 days.

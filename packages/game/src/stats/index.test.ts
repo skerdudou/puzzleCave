@@ -152,6 +152,17 @@ describe('stats', () => {
     expect(data.play!.devices[stats.device]!.form).toBe('touch');
   });
 
+  test('a compartment made after the launch (the save erased) records the form too', () => {
+    const { stats, data } = setup(withId(), memory(), { form: 'touch' });
+    stats.start();
+    delete data.play;
+    stats.attempt('1-1');
+    expect(data.play!.devices[stats.device]).toMatchObject({
+      attempts: { '1-1': 1 },
+      form: 'touch',
+    });
+  });
+
   test('what was counted is saved on hide, once', () => {
     const { stats, doc, persist } = setup(withId());
     stats.start();

@@ -106,7 +106,12 @@ export function makeStats(deps: StatsDeps) {
    */
   function count(fn: (data: SaveData, now: number) => void): void {
     if (!enabled()) return;
-    fn(deps.data(), deps.now());
+    const data = deps.data();
+    fn(data, deps.now());
+    // a compartment made since the launch (an erase, an import, an opt-in) has no form yet
+    const own = data.play?.devices[device];
+    const form = own && !own.form ? deps.form?.() : undefined;
+    if (own && form) own.form = form;
     unsaved = true;
   }
 
