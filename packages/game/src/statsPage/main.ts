@@ -14,6 +14,7 @@ import {
   ARCADE_CAUSES,
   arcadeView,
   DETAIL_SETTINGS,
+  formShares,
   levelRows,
   settingRows,
   SUMMARY_SETTINGS,
@@ -93,6 +94,8 @@ function counts(agg: StatsAggregates): HTMLElement {
     play,
     play?.series && 'La couleur est celle de l’appareil où le joueur a le plus joué.',
   ]);
+  const shares = formShares(agg.formsMs);
+  if (shares) add(shares, 'du temps de jeu (actifs 30 j)');
   return ul;
 }
 

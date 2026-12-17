@@ -141,6 +141,16 @@ export function arcadeView(a: StatsAggregates['arcade']): ArcadeView | null {
   };
 }
 
+/**
+ * The share of the play time on each device form (that of the devices that did not tell left
+ * out); null when there is none.
+ */
+export function formShares(ms: StatsAggregates['formsMs']): string | null {
+  if (!ms || !(ms.touch + ms.desktop > 0)) return null;
+  const touch = Math.round((ms.touch / (ms.touch + ms.desktop)) * 100);
+  return `${touch} % tactile · ${100 - touch} % desktop`;
+}
+
 /** The buckets of launchesHist (an edge belongs to the bucket it opens). */
 export const LAUNCH_BUCKETS = ['1', '2', '3–5', '6–10', '11–20', '21–50', '51+'] as const;
 /** The buckets of playHist. */

@@ -8,6 +8,7 @@ import {
   arcadeView,
   binHistogram,
   displayCap,
+  formShares,
   goldTimeLimitDs,
   levelRows,
   median,
@@ -454,5 +455,19 @@ describe('arcade', () => {
       days: 'sur les 30 derniers jours',
       lifetime: 'toutes les parties des joueurs actifs sur 30 jours',
     });
+  });
+});
+
+describe('formShares', () => {
+  it('the share of the play time on each device form, adding up to 100', () => {
+    expect(formShares({ touch: 620, desktop: 380 })).toBe('62 % tactile · 38 % desktop');
+    expect(formShares({ touch: 1, desktop: 2 })).toBe('33 % tactile · 67 % desktop');
+    expect(formShares({ touch: 125, desktop: 875 })).toBe('13 % tactile · 87 % desktop');
+    expect(formShares({ touch: 0, desktop: 5 })).toBe('0 % tactile · 100 % desktop');
+  });
+
+  it('nothing without play time on a known form, or from an older Worker', () => {
+    expect(formShares({ touch: 0, desktop: 0 })).toBeNull();
+    expect(formShares(undefined)).toBeNull();
   });
 });
