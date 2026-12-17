@@ -30,6 +30,13 @@ export interface StatsAggregates {
   launchesHist: number[];
   /** over the players active in 30 days: 7 counts, in the order of the play-time buckets */
   playHist: number[];
+  /**
+   * playHist split by the device form each player played the most on (a tie: touch); unknown:
+   * no play time from a device that told its form
+   */
+  playHistForms: { touch: number[]; desktop: number[]; unknown: number[] };
+  /** the play time (ms) on each device form, summed over the players active in 30 days */
+  formsMs: { touch: number; desktop: number };
   /** setting key → value (as a string) → players active in 30 days; includes 'platform' */
   settings: Record<string, Record<string, number>>;
   /** the players active each UTC day: the last 30 days ending today, oldest first (0 if none) */
@@ -93,7 +100,7 @@ const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 /**
  * The statistics in D1 (see migrations/0002_stats.sql, 0004_stats_totals.sql,
- * 0006_stats_days.sql).
+ * 0006_stats_days.sql, 0009_stats_forms.sql).
  */
 export class D1StatsStore implements StatsStore {
   constructor(private readonly db: D1Database) {}
@@ -134,13 +141,15 @@ export class D1StatsStore implements StatsStore {
       this.db
         .prepare(
           `INSERT INTO players (id, version, first_seen, last_seen, launches, play_ms, stamp,
-             settings, platform)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             settings, platform, touch_ms, desktop_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (id) DO UPDATE SET
              version = excluded.version, last_seen = excluded.last_seen,
              launches = excluded.launches, play_ms = excluded.play_ms, stamp = excluded.stamp,
              settings = COALESCE(excluded.settings, players.settings),
-             platform = COALESCE(excluded.platform, players.platform)`,
+             platform = COALESCE(excluded.platform, players.platform),
+             touch_ms = COALESCE(excluded.touch_ms, players.touch_ms),
+             desktop_ms = COALESCE(excluded.desktop_ms, players.desktop_ms)`,
         )
         .bind(
           t.id,
@@ -152,6 +161,8 @@ export class D1StatsStore implements StatsStore {
           t.stamp,
           t.settings ? JSON.stringify(t.settings) : null,
           t.platform ?? null,
+          t.forms?.touch ?? null,
+          t.forms?.desktop ?? null,
         ),
     ];
     for (const l of t.levels) {
@@ -344,8 +355,10 @@ export class D1StatsStore implements StatsStore {
     // the buckets: launches 1, 2, 3-5, 6-10, 11-20, 21-50, 51+; play time < 5 min, 5-15 min,
     // 15-30 min, 30 min-1 h, 1-2 h, 2-5 h, 5 h+ (an edge belongs to the bucket it opens)
     const MIN = 60_000;
+    const bucketOf = (column: string, edges: number[]): string =>
+      edges.map((e) => `(${column} >= ${e})`).join(' + ');
     const bucketed = async (column: string, edges: number[]): Promise<number[]> => {
-      const index = edges.map((e) => `(${column} >= ${e})`).join(' + ');
+      const index = bucketOf(column, edges);
       const { results } = await this.db
         .prepare(`SELECT ${index} AS b, COUNT(*) AS n FROM players WHERE last_seen >= ? GROUP BY b`)
         .bind(since30)
@@ -355,10 +368,34 @@ export class D1StatsStore implements StatsStore {
       return out;
     };
     const launchesHist = await bucketed('launches', [2, 3, 6, 11, 21, 51]);
-    const playHist = await bucketed(
-      'play_ms',
-      [5, 15, 30, 60, 120, 300].map((m) => m * MIN),
-    );
+    const playEdges = [5, 15, 30, 60, 120, 300].map((m) => m * MIN);
+    const playHist = await bucketed('play_ms', playEdges);
+
+    const zeros = () => new Array<number>(7).fill(0);
+    const playHistForms = { touch: zeros(), desktop: zeros(), unknown: zeros() };
+    const formsMs = { touch: 0, desktop: 0 };
+    const formRows = await this.db
+      .prepare(
+        `SELECT ${bucketOf('play_ms', playEdges)} AS b,
+                CASE WHEN COALESCE(touch_ms, 0) + COALESCE(desktop_ms, 0) = 0 THEN 'unknown'
+                  WHEN touch_ms >= desktop_ms THEN 'touch' ELSE 'desktop' END AS f,
+                COUNT(*) AS n, COALESCE(SUM(touch_ms), 0) AS touch,
+                COALESCE(SUM(desktop_ms), 0) AS desktop
+         FROM players WHERE last_seen >= ? GROUP BY b, f`,
+      )
+      .bind(since30)
+      .all<{
+        b: number;
+        f: keyof typeof playHistForms;
+        n: number;
+        touch: number;
+        desktop: number;
+      }>();
+    for (const r of formRows.results) {
+      playHistForms[r.f][r.b] = r.n;
+      formsMs.touch += r.touch;
+      formsMs.desktop += r.desktop;
+    }
 
     const settings: StatsAggregates['settings'] = {};
     const settingRows = await this.db
@@ -399,6 +436,8 @@ export class D1StatsStore implements StatsStore {
       chapters: chapterRows,
       launchesHist,
       playHist,
+      playHistForms,
+      formsMs,
       settings,
       activeDays,
       arcade,

@@ -389,6 +389,10 @@ Players and sending (since v1.1.2, design `docs/superpowers/specs/2026-12-07-ran
   game sends its arcade totals again only once they change (its next run). Right after the
   deploy, the Stats page's Arcade section may stay hidden up to 10 minutes: the old Worker may
   have refilled `stats_cache` between the migration and the deploy.
+- Migration `0009_stats_forms.sql` adds `players.touch_ms` and `desktop_ms` (the play time of a
+  stats id's touch and desktop devices) and empties `stats_cache`. Apply it remotely before
+  deploying the Worker (its `/stats` writes and reads the columns). Additive: an older Worker
+  ignores the `forms` field, an older game sends none and the stored ones are kept.
 - The **arcade board** (`arcadeRoutes.ts`, `arcadeStore.ts`): `GET /arcade/board` answers
   `{rows: [{by, ticks, at}]}`, at most 100, best first (more ticks first, the earlier `at` first on
   equal ticks; never the owner, seed or run). `POST /arcade/submit {run, id?, by?}` (an allowed

@@ -24,11 +24,18 @@ export interface StatsAggregates {
     }
   >;
   chapters: { first: string; any: number; all: number }[];
-  // the four below can be missing: a result cached by an older Worker (up to 10 minutes)
+  // those below can be missing: a result cached by an older Worker (up to 10 minutes)
   /** over the players active in 30 days: 7 counts, in the order of LAUNCH_BUCKETS */
   launchesHist?: number[];
   /** over the players active in 30 days: 7 counts, in the order of PLAY_BUCKETS */
   playHist?: number[];
+  /**
+   * playHist split by the device form each player played the most on; unknown: no play time from
+   * a device that told its form
+   */
+  playHistForms?: { touch: number[]; desktop: number[]; unknown: number[] };
+  /** the play time (ms) on each device form, summed over the players active in 30 days */
+  formsMs?: { touch: number; desktop: number };
   /** setting key → value (as a string) → players active in 30 days; includes 'platform' */
   settings?: Record<string, Record<string, number>>;
   /** the players active each UTC day: the last 30 days ending today, oldest first (0 if none) */

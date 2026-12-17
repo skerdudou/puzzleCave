@@ -319,6 +319,12 @@ describe('D1StatsStore', () => {
       ],
       launchesHist: [0, 0, 1, 1, 0, 0, 0],
       playHist: [2, 0, 0, 0, 0, 0, 0],
+      playHistForms: {
+        touch: [0, 0, 0, 0, 0, 0, 0],
+        desktop: [0, 0, 0, 0, 0, 0, 0],
+        unknown: [2, 0, 0, 0, 0, 0, 0],
+      },
+      formsMs: { touch: 0, desktop: 0 },
       settings: {},
       activeDays: last30(NOW, { 1: 1, 10: 1 }),
       // no arcade run: its own tests below
@@ -373,6 +379,12 @@ describe('D1StatsStore', () => {
       chapters: [{ first: 'a', any: 0, all: 0 }],
       launchesHist: [0, 0, 0, 0, 0, 0, 0],
       playHist: [0, 0, 0, 0, 0, 0, 0],
+      playHistForms: {
+        touch: [0, 0, 0, 0, 0, 0, 0],
+        desktop: [0, 0, 0, 0, 0, 0, 0],
+        unknown: [0, 0, 0, 0, 0, 0, 0],
+      },
+      formsMs: { touch: 0, desktop: 0 },
       settings: {},
       activeDays: last30(NOW, {}),
       arcade: {
@@ -440,6 +452,45 @@ describe('D1StatsStore', () => {
     const out = await store.aggregates(NOW, []);
     expect(out.launchesHist).toEqual([1, 1, 2, 2, 2, 2, 2]);
     expect(out.playHist).toEqual([2, 1, 1, 1, 1, 2, 4]);
+  });
+
+  it('apply stores the play time per device form; a send without it keeps the stored one', async () => {
+    const forms = { touch: 700, desktop: 300 };
+    await store.apply(batch({ forms }), NOW, STATS_DAILY_ROWS);
+    expect(await player()).toMatchObject({ touch_ms: 700, desktop_ms: 300 });
+    await store.apply(batch({ stamp: 2 }), NOW, STATS_DAILY_ROWS);
+    expect(await player()).toMatchObject({ touch_ms: 700, desktop_ms: 300 });
+    // zeros are values, not a missing field
+    await store.apply(
+      batch({ stamp: 3, forms: { touch: 0, desktop: 900 } }),
+      NOW,
+      STATS_DAILY_ROWS,
+    );
+    expect(await player()).toMatchObject({ touch_ms: 0, desktop_ms: 900 });
+  });
+
+  it('aggregates split the play time by device form: players by their main one, and the sums', async () => {
+    const MIN = 60_000;
+    const cases: [number, Totals['forms'], number][] = [
+      [2 * MIN, { touch: 100_000, desktop: 20_000 }, NOW], // mostly touch
+      [10 * MIN, { touch: 0, desktop: 10 * MIN }, NOW], // desktop
+      [2 * MIN, undefined, NOW], // an older client: unknown
+      [MIN, { touch: 0, desktop: 0 }, NOW], // no device told: unknown
+      [2000, { touch: 1000, desktop: 1000 }, NOW], // a tie: touch
+      [MIN, { touch: MIN, desktop: 0 }, NOW - 31 * DAY], // unseen for 31 days: left out
+    ];
+    for (const [i, [playMs, forms, at]] of cases.entries()) {
+      const id = 'PPPPPPPPPPPPPPPPPPPPP' + i;
+      await store.apply(batch({ id, playMs, ...(forms ? { forms } : {}) }), at, STATS_DAILY_ROWS);
+    }
+    const out = await store.aggregates(NOW, []);
+    expect(out.playHist).toEqual([4, 1, 0, 0, 0, 0, 0]);
+    expect(out.playHistForms).toEqual({
+      touch: [2, 0, 0, 0, 0, 0, 0],
+      desktop: [0, 1, 0, 0, 0, 0, 0],
+      unknown: [2, 0, 0, 0, 0, 0, 0],
+    });
+    expect(out.formsMs).toEqual({ touch: 101_000, desktop: 621_000 });
   });
 
   it('aggregates count settings values, platform included, skipping null settings', async () => {
