@@ -23,6 +23,8 @@ export interface LevelTotals {
 
 /** The game's settings worth counting; every key is optional, a bad one is dropped by the Worker. */
 export interface StatsSettings {
+  /** what the device is played with: a touch screen, or a mouse and keyboard */
+  form?: 'touch' | 'desktop';
   lang?: string;
   repeatRate?: number;
   cloud?: boolean;

@@ -3,6 +3,13 @@ import { resolveThresholds, type Chapter, type LevelData } from '@puzzlecave/cor
 /** A histogram: [value, count] pairs, value ascending. */
 export type Histogram = [number, number][];
 
+/** A figure by device form: touch screens, desktops, and the devices that did not tell. */
+export interface Forms<T> {
+  touch: T;
+  desktop: T;
+  unknown: T;
+}
+
 /** The body of GET /stats, mirrored from packages/records/src/statsStore.ts. */
 export interface StatsAggregates {
   players: { active7: number; active30: number; total: number };
@@ -30,22 +37,28 @@ export interface StatsAggregates {
   /** over the players active in 30 days: 7 counts, in the order of PLAY_BUCKETS */
   playHist?: number[];
   /**
-   * playHist split by the device form each player played the most on; unknown: no play time from
-   * a device that told its form
+   * playHist split by the device form of each player: the one they played the most on, else that of
+   * their last send; unknown: an older game
    */
-  playHistForms?: { touch: number[]; desktop: number[]; unknown: number[] };
+  playHistForms?: Forms<number[]>;
+  /** the players active in 30 days by their device form (as in playHistForms) */
+  activeForms?: Forms<number>;
   /** the play time (ms) on each device form, summed over the players active in 30 days */
   formsMs?: { touch: number; desktop: number };
   /** setting key → value (as a string) → players active in 30 days; includes 'platform' */
   settings?: Record<string, Record<string, number>>;
   /** the players active each UTC day: the last 30 days ending today, oldest first (0 if none) */
   activeDays?: [string, number][];
+  /** activeDays by the form of the device used that day */
+  activeDaysForms?: Forms<number[]>;
   /** the arcade runs of the players active in 30 days (missing from an older cached result) */
   arcade?: {
     /** the players with at least one run */
     players: number;
     /** players by their best, 15 s buckets (40, the last taking the longer ones) */
     best: number[];
+    /** `best` by the players' device form */
+    bestForms?: Forms<number[]>;
     /** the runs each UTC day, the last 30 days ending today, oldest first */
     runsByDay: { day: string; runs: number }[];
     /** the runs by duration, 15 s buckets like `best` (missing from an older cached result) */
@@ -152,6 +165,20 @@ export function formShares(ms: StatsAggregates['formsMs']): string | null {
   const touch = Math.round((ms.touch / (ms.touch + ms.desktop)) * 100);
   // (no line break inside a share)
   return `${touch}\u00a0%\u00a0tactile · ${100 - touch}\u00a0%\u00a0desktop`;
+}
+
+/** The players on each device form ("3 tactile · 2 desktop · 1 inconnu"); '' when unknown to us. */
+export function formCounts(f: Forms<number> | undefined): string {
+  if (!f) return '';
+  const unknown = f.unknown > 0 ? ` · ${f.unknown} ${f.unknown > 1 ? 'inconnus' : 'inconnu'}` : '';
+  return `${f.touch} tactile · ${f.desktop} desktop${unknown}`;
+}
+
+/** The players a split histogram counts, on each device form. */
+export function formTotals(f: Forms<number[]> | undefined): Forms<number> | undefined {
+  if (!f) return undefined;
+  const sum = (a: number[]) => a.reduce((s, n) => s + n, 0);
+  return { touch: sum(f.touch), desktop: sum(f.desktop), unknown: sum(f.unknown) };
 }
 
 /** The buckets of launchesHist (an edge belongs to the bucket it opens). */

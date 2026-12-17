@@ -20,6 +20,8 @@ export interface LevelTotals {
 
 /** The game's settings worth counting; every key is optional, a bad one is dropped on parsing. */
 export interface StatsSettings {
+  /** what the sending device is played with: a touch screen, or a mouse and keyboard */
+  form?: 'touch' | 'desktop';
   lang?: string;
   repeatRate?: number;
   cloud?: boolean;
@@ -104,11 +106,14 @@ const MAX_SETTING_STRING = 16;
 const MAX_SETTING_NUMBER = 1000;
 const PLATFORM_RE = /^[a-z0-9-]{1,16}$/;
 const RANKINGS = ['initials', 'anonymous', 'off', 'none'];
-const SETTING_TYPES: Record<keyof StatsSettings, 'string' | 'number' | 'boolean' | 'ranking'> = {
+const FORMS = ['touch', 'desktop'];
+/** A setting's type, or the values it may have. */
+const SETTING_TYPES: Record<keyof StatsSettings, 'string' | 'number' | 'boolean' | string[]> = {
+  form: FORMS,
   lang: 'string',
   repeatRate: 'number',
   cloud: 'boolean',
-  ranking: 'ranking',
+  ranking: RANKINGS,
   music: 'boolean',
   musicVolume: 'number',
   sfx: 'boolean',
@@ -212,8 +217,8 @@ function parseSettings(raw: unknown): StatsSettings | undefined {
         ? typeof v === 'boolean'
         : type === 'number'
           ? typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_SETTING_NUMBER
-          : type === 'ranking'
-            ? typeof v === 'string' && RANKINGS.includes(v)
+          : Array.isArray(type)
+            ? typeof v === 'string' && type.includes(v)
             : typeof v === 'string' && v.length <= MAX_SETTING_STRING;
     if (ok) out[key] = v;
   }

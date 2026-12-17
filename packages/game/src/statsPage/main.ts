@@ -15,6 +15,8 @@ import {
   ARCADE_CAUSES,
   arcadeView,
   DETAIL_SETTINGS,
+  formCounts,
+  formTotals,
   formShares,
   levelRows,
   settingRows,
@@ -83,7 +85,13 @@ function counts(agg: StatsAggregates): HTMLElement {
   add(String(agg.players.active30), 'actifs sur 30 jours', [
     'Joueurs actifs par jour (30 derniers jours)',
     activeDaysSpec(agg),
-    'Le comptage par jour a commencé avec cette version : les jours d’avant affichent 0.',
+    [
+      agg.activeForms && `Sur 30 jours : ${formCounts(agg.activeForms)}.`,
+      agg.activeDaysForms &&
+        'La couleur est celle de l’appareil du jour, connue depuis le 17 décembre.',
+    ]
+      .filter(Boolean)
+      .join(' '),
   ]);
   add(String(agg.players.total), 'joueurs au total');
   add(num(agg.medianLaunches), 'lancements (médiane, actifs 30 j)', [
@@ -192,7 +200,8 @@ function arcadeSection(agg: StatsAggregates): HTMLElement[] | null {
   // two windows: the runs of the 30 days, and every run (ever) of the players active in 30 days
   const lifetime = v.scope.lifetime;
   const scopeNote = (text: string) => el('p', 'note', text);
-  const bestNote = `Meilleur temps de chaque joueur, sur ${lifetime}.`;
+  const bestForms = formCounts(formTotals(a.bestForms));
+  const bestNote = `Meilleur temps de chaque joueur, sur ${lifetime}.${bestForms && ` Joueurs : ${bestForms}.`}`;
   const runsNote = `Parties jouées ${v.scope.days}, tous joueurs confondus.`;
   add(
     String(v.players),

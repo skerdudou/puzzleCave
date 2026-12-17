@@ -8,6 +8,8 @@ import {
   arcadeView,
   binHistogram,
   displayCap,
+  formCounts,
+  formTotals,
   formShares,
   goldTimeLimitDs,
   levelRows,
@@ -477,5 +479,20 @@ describe('formShares', () => {
   it('nothing without play time on a known form, or from an older Worker', () => {
     expect(formShares({ touch: 0, desktop: 0 })).toBeNull();
     expect(formShares(undefined)).toBeNull();
+  });
+});
+
+describe('players by device form', () => {
+  it('says each form, the unknown one only when there is some', () => {
+    expect(formCounts({ touch: 3, desktop: 2, unknown: 0 })).toBe('3 tactile · 2 desktop');
+    expect(formCounts({ touch: 0, desktop: 2, unknown: 4 })).toBe(
+      '0 tactile · 2 desktop · 4 inconnus',
+    );
+    expect(formCounts(undefined)).toBe('');
+    expect(formTotals({ touch: [1, 2], desktop: [0, 1], unknown: [0, 0] })).toEqual({
+      touch: 3,
+      desktop: 1,
+      unknown: 0,
+    });
   });
 });

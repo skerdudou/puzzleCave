@@ -184,6 +184,7 @@ export function makeStats(deps: StatsDeps) {
       lang: lang(),
       cloud: cloud() === 'synced',
       platform,
+      form: deps.form?.(),
     });
     if (!totals) return inflight;
     sending = true;

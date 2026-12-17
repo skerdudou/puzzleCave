@@ -9,7 +9,7 @@ import {
   type Totals,
 } from './api';
 import { ID_SHAPE, newStatsId } from './identity';
-import { arcadeTotals, playStamp, playTotals } from './play';
+import { arcadeTotals, playStamp, playTotals, type DeviceForm } from './play';
 
 /** Where this device's id and what the Worker acknowledged are kept (per device, never synced). */
 export const STATS_KEYS = {
@@ -44,6 +44,8 @@ export interface SendEnv {
   cloud: boolean;
   /** the build's platform (VITE_PLATFORM, 'web' by default) */
   platform: string;
+  /** what this device is (absent: not known) */
+  form?: DeviceForm;
 }
 
 interface State {
@@ -120,6 +122,7 @@ function fingerprint(v: unknown): string {
 export function settingsOf(data: SaveData, env: SendEnv): StatsSettings {
   const s = data.settings;
   return {
+    ...(env.form ? { form: env.form } : {}),
     lang: env.lang,
     repeatRate: s.repeatRate,
     cloud: env.cloud,

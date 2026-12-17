@@ -256,6 +256,16 @@ describe('activeDaysSpec', () => {
     expect(spec.range(20, 23)).toBe('30 nov.–3 déc.');
   });
 
+  it('is split by device form when the aggregates have it', () => {
+    const zeros = activeDays.map(() => 0);
+    const touch = activeDays.map(([, n]) => n);
+    const activeDaysForms = { touch, desktop: zeros, unknown: zeros };
+    const spec = activeDaysSpec(agg({ activeDays, activeDaysForms }))!;
+    expect(spec.series!.map((s) => s.name)).toEqual(['tactile', 'desktop']);
+    expect(spec.series![0]!.h).toEqual(spec.h);
+    expect(activeDaysSpec(agg({ activeDays }))!.series).toBeUndefined();
+  });
+
   it('is hidden without activeDays (an older cached aggregate)', () => {
     expect(activeDaysSpec(agg({}))).toBeNull();
   });

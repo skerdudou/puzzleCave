@@ -11,12 +11,13 @@ import {
   median,
   PLAY_BUCKETS,
   shareAtMost,
+  type Forms,
   type Histogram,
   type StatsAggregates,
 } from './compute';
 
 // A level's distribution charts, in a dialog: one histogram per chart (one series, one colour;
-// the play time: a colour per device form), the thresholds as dashed markers at their exact place on a linear scale.
+// the players' days, play time and arcade best: a colour per device form), the thresholds as dashed markers at their exact place on a linear scale.
 
 type LevelStats = StatsAggregates['levels'][string];
 
@@ -233,17 +234,15 @@ export function stackParts(
     .filter((p) => p.count > 0);
 }
 
-/** The play-time histogram's series, by device form; undefined when the aggregates lack them. */
-function formSeries(agg: StatsAggregates): Series[] | undefined {
-  const f = agg.playHistForms;
+/** A histogram's series by device form (`size` bars); undefined when the aggregates lack them. */
+function formSeries(f: Forms<number[]> | undefined, size: number): Series[] | undefined {
   if (!f) return undefined;
   const parts = [
     { name: 'tactile', cls: 'form-touch', counts: f.touch },
     { name: 'desktop', cls: 'form-desktop', counts: f.desktop },
     { name: 'inconnu', cls: 'form-unknown', counts: f.unknown },
   ];
-  if (parts.some((p) => !Array.isArray(p.counts) || p.counts.length !== PLAY_BUCKETS.length))
-    return undefined;
+  if (parts.some((p) => !Array.isArray(p.counts) || p.counts.length !== size)) return undefined;
   return parts
     .filter((p) => p.cls !== 'form-unknown' || p.counts.some((c) => c > 0))
     .map(({ name, cls, counts }) => ({
@@ -274,7 +273,7 @@ export function histogramSpec(agg: StatsAggregates, kind: 'launches' | 'play'): 
       : agg.medianPlayMs === null
         ? null
         : `${Math.round(agg.medianPlayMs / 60000)} min`;
-  const series = kind === 'play' ? formSeries(agg) : undefined;
+  const series = kind === 'play' ? formSeries(agg.playHistForms, PLAY_BUCKETS.length) : undefined;
   return {
     title: kind === 'launches' ? 'Lancements (actifs 30 j)' : 'Temps de jeu (actifs 30 j)',
     h: counts.map((c, i): [number, number] => [i, c]),
@@ -325,6 +324,7 @@ export function activeDaysSpec(agg: StatsAggregates): ChartSpec | null {
     const [d, m] = shortDay(day);
     return `${d} ${m}`;
   };
+  const series = formSeries(agg.activeDaysForms, days.length);
   const counts = days.map(([, c]) => c);
   const today = counts.at(-1) ?? 0;
   return {
@@ -348,6 +348,7 @@ export function activeDaysSpec(agg: StatsAggregates): ChartSpec | null {
     ),
     extent: [0, days.length - 1],
     tick: label,
+    ...(series ? { series } : {}),
   };
 }
 
@@ -356,7 +357,11 @@ export function activeDaysSpec(agg: StatsAggregates): ChartSpec | null {
  * bucket's index), up to the last bucket someone reached.
  */
 export function arcadeBestSpec(a: NonNullable<StatsAggregates['arcade']>): ChartSpec {
-  return bucketSpec('Meilleure partie des joueurs (actifs 30 j)', a.best, players(a.players));
+  const series = formSeries(a.bestForms, a.best.length);
+  return {
+    ...bucketSpec('Meilleure partie des joueurs (actifs 30 j)', a.best, players(a.players)),
+    ...(series ? { series } : {}),
+  };
 }
 
 /** The chart of the arcade runs by their duration; null when the aggregates lack it. */

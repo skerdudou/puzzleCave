@@ -342,9 +342,15 @@ describe('D1StatsStore', () => {
         desktop: [0, 0, 0, 0, 0, 0, 0],
         unknown: [2, 0, 0, 0, 0, 0, 0],
       },
+      activeForms: { touch: 0, desktop: 0, unknown: 2 },
       formsMs: { touch: 0, desktop: 0 },
       settings: {},
       activeDays: last30(NOW, { 1: 1, 10: 1 }),
+      activeDaysForms: {
+        touch: new Array(30).fill(0),
+        desktop: new Array(30).fill(0),
+        unknown: last30(NOW, { 1: 1, 10: 1 }).map(([, n]) => n),
+      },
       // no arcade run: its own tests below
       arcade: expect.objectContaining({ players: 0 }),
     });
@@ -404,10 +410,21 @@ describe('D1StatsStore', () => {
       },
       formsMs: { touch: 0, desktop: 0 },
       settings: {},
+      activeForms: { touch: 0, desktop: 0, unknown: 0 },
       activeDays: last30(NOW, {}),
+      activeDaysForms: {
+        touch: new Array(30).fill(0),
+        desktop: new Array(30).fill(0),
+        unknown: new Array(30).fill(0),
+      },
       arcade: {
         players: 0,
         best: new Array(40).fill(0),
+        bestForms: {
+          touch: new Array(40).fill(0),
+          desktop: new Array(40).fill(0),
+          unknown: new Array(40).fill(0),
+        },
         runsByDay: last30(NOW, {}).map(([day]) => ({ day, runs: 0 })),
         durations: new Array(40).fill(0),
         medianMs: null,
@@ -487,6 +504,41 @@ describe('D1StatsStore', () => {
       STATS_DAILY_ROWS,
     );
     expect(await player()).toMatchObject({ touch_ms: 0, desktop_ms: 900 });
+  });
+
+  it('the players, their days and their arcade best by device form', async () => {
+    const p = (n: number) => 'PPPPPPPPPPPPPPPPPPPP0' + n;
+    const arcade = {
+      runs: 1,
+      bestMs: 20_000,
+      byDay: {},
+      durations: [0, 1],
+      deaths: {},
+      pieces: {},
+    };
+    const send = (over: Partial<Totals>, at = NOW) =>
+      store.apply(batch({ arcade, ...over }), at, STATS_DAILY_ROWS);
+    // no time yet (a first move): the form of the device that sent
+    await send({ id: p(1), settings: { form: 'touch' }, forms: { touch: 0, desktop: 0 } });
+    // mostly on a desktop, on the phone today
+    await send({ id: p(2), settings: { form: 'touch' }, forms: { touch: 1, desktop: 900 } });
+    await send({ id: p(3), settings: { form: 'desktop' } }, NOW - DAY);
+    // an older client
+    await send({ id: p(4) });
+    // a second send the same day counts once
+    await send({ id: p(1), stamp: 2, settings: { form: 'touch' } });
+    const out = await store.aggregates(NOW, []);
+    expect(out.activeForms).toEqual({ touch: 1, desktop: 2, unknown: 1 });
+    expect(out.activeDays.slice(-2).map(([, n]) => n)).toEqual([1, 3]);
+    const { touch, desktop, unknown } = out.activeDaysForms;
+    expect([touch, desktop, unknown].map((a) => a.slice(-2))).toEqual([
+      [0, 2],
+      [1, 0],
+      [0, 1],
+    ]);
+    const { best, bestForms } = out.arcade;
+    expect(best[1]).toBe(4);
+    expect([bestForms.touch[1], bestForms.desktop[1], bestForms.unknown[1]]).toEqual([1, 2, 1]);
   });
 
   it('aggregates split the play time by device form: players by their main one, and the sums', async () => {

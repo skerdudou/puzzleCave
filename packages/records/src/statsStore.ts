@@ -6,6 +6,25 @@ export type ApplyResult = 'ok' | 'busy' | 'stale' | 'empty';
 /** A histogram: [value, count] pairs, value ascending. */
 type Histogram = [number, number][];
 
+/** A figure by device form: touch screens, desktops, and the devices that did not tell. */
+interface Forms<T> {
+  touch: T;
+  desktop: T;
+  unknown: T;
+}
+
+const forms = <T>(make: () => T): Forms<T> => ({
+  touch: make(),
+  desktop: make(),
+  unknown: make(),
+});
+
+/** SQL: the device form of a row of `players` (aliased `p`). */
+const FORM_OF = `CASE
+  WHEN COALESCE(p.touch_ms, 0) + COALESCE(p.desktop_ms, 0) = 0
+    THEN COALESCE(json_extract(p.settings, '$.form'), 'unknown')
+  WHEN p.touch_ms >= p.desktop_ms THEN 'touch' ELSE 'desktop' END`;
+
 export interface StatsAggregates {
   players: { active7: number; active30: number; total: number };
   /** over the players active in 30 days */
@@ -32,22 +51,28 @@ export interface StatsAggregates {
   /** over the players active in 30 days: 7 counts, in the order of the play-time buckets */
   playHist: number[];
   /**
-   * playHist split by the device form each player played the most on (a tie: touch); unknown:
-   * no play time from a device that told its form
+   * playHist split by the device form of each player: the one they played the most on (a tie:
+   * touch), else, without such a time, that of their last send; unknown: an older client
    */
-  playHistForms: { touch: number[]; desktop: number[]; unknown: number[] };
+  playHistForms: Forms<number[]>;
+  /** the players active in 30 days by their device form (as in playHistForms) */
+  activeForms: Forms<number>;
   /** the play time (ms) on each device form, summed over the players active in 30 days */
   formsMs: { touch: number; desktop: number };
   /** setting key → value (as a string) → players active in 30 days; includes 'platform' */
   settings: Record<string, Record<string, number>>;
   /** the players active each UTC day: the last 30 days ending today, oldest first (0 if none) */
   activeDays: [string, number][];
+  /** activeDays by the form of the device of each player's first send that day */
+  activeDaysForms: Forms<number[]>;
   /** the arcade runs of the players active in 30 days */
   arcade: {
     /** the players with at least one run */
     players: number;
     /** players by their best, 15 s buckets (ARCADE_BUCKETS, the last taking the longer ones) */
     best: number[];
+    /** `best` by the players' device form (as in playHistForms) */
+    bestForms: Forms<number[]>;
     /** the runs each UTC day, the last 30 days ending today, oldest first */
     runsByDay: { day: string; runs: number }[];
     /** the runs by duration, 15 s buckets (ARCADE_BUCKETS, the last taking the longer ones) */
@@ -105,7 +130,7 @@ const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 /**
  * The statistics in D1 (see migrations/0002_stats.sql, 0004_stats_totals.sql,
- * 0006_stats_days.sql, 0009_stats_forms.sql).
+ * 0006_stats_days.sql, 0009_stats_forms.sql, 0011_stats_days_forms.sql).
  */
 export class D1StatsStore implements StatsStore {
   constructor(private readonly db: D1Database) {}
@@ -221,10 +246,11 @@ export class D1StatsStore implements StatsStore {
       statements.push(
         this.db
           .prepare(
-            `INSERT INTO stats_days (day, players) VALUES (?, 1)
-             ON CONFLICT (day) DO UPDATE SET players = players + 1`,
+            `INSERT INTO stats_days (day, players, touch, desktop) VALUES (?, 1, ?, ?)
+             ON CONFLICT (day) DO UPDATE SET players = players + 1,
+               touch = touch + excluded.touch, desktop = desktop + excluded.desktop`,
           )
-          .bind(day),
+          .bind(day, t.settings?.form === 'touch' ? 1 : 0, t.settings?.form === 'desktop' ? 1 : 0),
       );
     }
     statements.push(
@@ -381,17 +407,15 @@ export class D1StatsStore implements StatsStore {
     const playEdges = [5, 15, 30, 60, 120, 300].map((m) => m * MIN);
     const playHist = await bucketed('play_ms', playEdges);
 
-    const zeros = () => new Array<number>(7).fill(0);
-    const playHistForms = { touch: zeros(), desktop: zeros(), unknown: zeros() };
+    const playHistForms = forms(() => new Array<number>(7).fill(0));
     const formsMs = { touch: 0, desktop: 0 };
     const formRows = await this.db
       .prepare(
         `SELECT ${bucketOf('play_ms', playEdges)} AS b,
-                CASE WHEN COALESCE(touch_ms, 0) + COALESCE(desktop_ms, 0) = 0 THEN 'unknown'
-                  WHEN touch_ms >= desktop_ms THEN 'touch' ELSE 'desktop' END AS f,
+                ${FORM_OF} AS f,
                 COUNT(*) AS n, COALESCE(SUM(touch_ms), 0) AS touch,
                 COALESCE(SUM(desktop_ms), 0) AS desktop
-         FROM players WHERE last_seen >= ? AND play_ms > 0 GROUP BY b, f`,
+         FROM players p WHERE last_seen >= ? AND play_ms > 0 GROUP BY b, f`,
       )
       .bind(since30)
       .all<{
@@ -406,6 +430,14 @@ export class D1StatsStore implements StatsStore {
       formsMs.touch += r.touch;
       formsMs.desktop += r.desktop;
     }
+    const activeForms = forms(() => 0);
+    const activeRows = await this.db
+      .prepare(
+        `SELECT ${FORM_OF} AS f, COUNT(*) AS n FROM players p WHERE last_seen >= ? GROUP BY f`,
+      )
+      .bind(since30)
+      .all<{ f: keyof Forms<number>; n: number }>();
+    for (const r of activeRows.results) activeForms[r.f] = r.n;
 
     const settings: StatsAggregates['settings'] = {};
     const settingRows = await this.db
@@ -430,11 +462,15 @@ export class D1StatsStore implements StatsStore {
       dayOf(now - (ACTIVE_DAYS_SHOWN - 1 - i) * DAY_MS),
     );
     const dayRows = await this.db
-      .prepare('SELECT day, players FROM stats_days WHERE day >= ? AND day <= ?')
+      .prepare('SELECT day, players, touch, desktop FROM stats_days WHERE day >= ? AND day <= ?')
       .bind(days[0], days.at(-1))
-      .all<{ day: string; players: number }>();
-    const byDay = new Map(dayRows.results.map((r) => [r.day, r.players]));
-    const activeDays = days.map((d): [string, number] => [d, byDay.get(d) ?? 0]);
+      .all<{ day: string; players: number; touch: number; desktop: number }>();
+    const byDay = new Map(dayRows.results.map((r) => [r.day, r]));
+    const activeDays = days.map((d): [string, number] => [d, byDay.get(d)?.players ?? 0]);
+    const touch = days.map((d) => byDay.get(d)?.touch ?? 0);
+    const desktop = days.map((d) => byDay.get(d)?.desktop ?? 0);
+    const unknown = activeDays.map(([, n], i) => Math.max(0, n - touch[i]! - desktop[i]!));
+    const activeDaysForms = { touch, desktop, unknown };
 
     const arcade = await this.arcadeAggregates(since30, days);
 
@@ -447,9 +483,11 @@ export class D1StatsStore implements StatsStore {
       launchesHist,
       playHist,
       playHistForms,
+      activeForms,
       formsMs,
       settings,
       activeDays,
+      activeDaysForms,
       arcade,
     };
   }
@@ -463,14 +501,18 @@ export class D1StatsStore implements StatsStore {
     const active = `FROM player_arcade a JOIN players p ON p.id = a.player
                     WHERE p.last_seen >= ? AND a.runs > 0`;
     const best = new Array<number>(ARCADE_BUCKETS).fill(0);
+    const bestForms = forms(() => new Array<number>(ARCADE_BUCKETS).fill(0));
     const bests = await this.db
       .prepare(
-        `SELECT MIN(a.best_ms / ${ARCADE_BUCKET_MS}, ${ARCADE_BUCKETS - 1}) AS b, COUNT(*) AS n
-         ${active} GROUP BY b`,
+        `SELECT MIN(a.best_ms / ${ARCADE_BUCKET_MS}, ${ARCADE_BUCKETS - 1}) AS b, ${FORM_OF} AS f,
+                COUNT(*) AS n ${active} GROUP BY b, f`,
       )
       .bind(since30)
-      .all<{ b: number; n: number }>();
-    for (const r of bests.results) best[r.b] = r.n;
+      .all<{ b: number; f: keyof Forms<number>; n: number }>();
+    for (const r of bests.results) {
+      best[r.b]! += r.n;
+      bestForms[r.f][r.b] = r.n;
+    }
 
     /** A JSON column's entries summed by key over the active players. */
     const summed = async (column: 'by_day' | 'durations' | 'deaths' | 'pieces') =>
@@ -499,6 +541,7 @@ export class D1StatsStore implements StatsStore {
     return {
       players: best.reduce((s, n) => s + n, 0),
       best,
+      bestForms,
       runsByDay: days.map((day) => ({ day, runs: runs.get(day) ?? 0 })),
       durations,
       medianMs: median === null ? null : median * ARCADE_BUCKET_MS,
