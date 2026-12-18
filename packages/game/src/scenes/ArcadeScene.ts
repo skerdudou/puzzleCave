@@ -97,31 +97,49 @@ const CAUSE: Record<arcade.DeathCause, MessageKey> = {
   rock: 'arcadeCrushed',
 };
 
-/** A rock, 16×16 art px: o outline, d dark, m mid, l light. */
+/**
+ * A rock, 16×16 art px, in the cave's own slate (the walls' and pebbles' greys), its shading
+ * dithered, lit from the top left: o outline (the barrel's), d dark, m mid, l light.
+ */
 const ROCK_ART = [
   '................',
-  '.....oooooo.....',
-  '...oolllmmmoo...',
-  '..olllmmmmmddo..',
-  '.ollmmmmmmmmddo.',
-  '.olmmmmmmmmmddo.',
-  'olmmmlmmmmmmmddo',
-  'olmmmmmmmmmdmddo',
-  'ommmmmmmmmmmdddo',
-  'ommmmmmdmmmmdddo',
-  'odmmmmmmmmmddddo',
-  '.odmmmmmmmdddddo',
-  '.oddmmmmdddddoo.',
-  '..oodddddddoo...',
-  '....ooooooo.....',
+  '................',
+  '......ooo.......',
+  '....oollloo.....',
+  '..oollllllloo...',
+  '..ollllllllllo..',
+  '.ollllllllmlmmo.',
+  '.olllllllllmmmo.',
+  '.ollllllmlmmmmo.',
+  '..ollllmlmmmmdo.',
+  '..olmlmmmmdmddo.',
+  '..omlmlmmmmddo..',
+  '..ommmmmddddo...',
+  '...ommmdmdoo....',
+  '....oooooo......',
   '................',
 ];
 const ROCK_COLORS: Record<string, number> = {
-  o: 0x2a2433,
-  d: 0x5b5266,
-  m: 0x857b8f,
-  l: 0xb3aabb,
+  o: 0x28252f,
+  d: 0x3e414e,
+  m: 0x4e5964,
+  l: 0x5c7678,
 };
+/**
+ * A fallen rock's shadow on the floor, under it and cast away from the light (down right): its
+ * own sprite, smoothed apart (smoothed with the rock, it would smear onto the rock's outline).
+ */
+const ROCK_SHADOW_TEX = 'ARCADE_ROCK_SHADOW';
+const ROCK_SHADOW_ART = [
+  '......#######...',
+  '...#############',
+  '..##############',
+  '...#############',
+  '......#######...',
+];
+/** The shadow's first row in the cell, its colour and alpha. */
+const ROCK_SHADOW_Y = 11;
+const ROCK_SHADOW = { rgb: 0x0e0c14, alpha: 0x68 };
 
 const CODE_DIRS: Record<string, Dir> = {
   ArrowUp: 'up',
@@ -195,7 +213,8 @@ export class ArcadeScene extends Phaser.Scene {
   private blocks = new Map<string, Phaser.GameObjects.Image>();
   /** the barrels sunk in the water (the cell stays drawn as water), their splashes and ripples */
   private sunk: SunkBarrels | null = null;
-  private rockImgs = new Map<string, Phaser.GameObjects.Image>();
+  /** the fallen rocks drawn, each its shadow and itself, by cell ("x,y") */
+  private rockImgs = new Map<string, Phaser.GameObjects.Image[]>();
   private shadows!: Phaser.GameObjects.Graphics;
   private falling!: Phaser.GameObjects.Container;
   private player!: Phaser.GameObjects.Image;
@@ -985,9 +1004,13 @@ export class ArcadeScene extends Phaser.Scene {
         case 'rockFell':
           this.cameras.main.shake(120, 0.004);
           if (e.landed) {
+            // the rock in its shadow, both under the player
+            const shadow = this.sprite(e.at.x * TILE, e.at.y * TILE, ROCK_SHADOW_TEX);
             const img = this.sprite(e.at.x * TILE, e.at.y * TILE, ROCK_TEX);
-            this.world.addAt(img, this.world.getIndex(this.player));
-            this.rockImgs.set(`${e.at.x},${e.at.y}`, img);
+            const below = this.world.getIndex(this.player);
+            this.world.addAt(shadow, below);
+            this.world.addAt(img, below + 1);
+            this.rockImgs.set(`${e.at.x},${e.at.y}`, [shadow, img]);
           } else if (this.run.cause === 'rock')
             // on the player: the rock over them
             this.world.add(this.sprite(e.at.x * TILE, e.at.y * TILE, ROCK_TEX));
@@ -995,7 +1018,7 @@ export class ArcadeScene extends Phaser.Scene {
           break;
         case 'rockBroke': {
           const k = `${e.at.x},${e.at.y}`;
-          this.rockImgs.get(k)?.destroy();
+          for (const img of this.rockImgs.get(k) ?? []) img.destroy();
           this.rockImgs.delete(k);
           this.crumble(e.at.x, e.at.y);
           break;
@@ -1382,19 +1405,37 @@ export class ArcadeScene extends Phaser.Scene {
     }
   }
 
-  /** The rock's art, made once, and smoothed like the other sprites. */
+  /** The rock's art and its shadow's, made once, and smoothed like the other sprites. */
   private makeRockTexture(): void {
     if (this.textures.exists(ROCK_TEX)) return;
-    const data = new Uint8Array(TILE * TILE * 4);
-    ROCK_ART.forEach((row, y) =>
-      [...row].forEach((ch, x) => {
-        const c = ROCK_COLORS[ch];
-        if (c === undefined) return;
-        data.set([(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff, 255], (y * TILE + x) * 4);
-      }),
+    const paint = (
+      key: string,
+      rows: readonly string[],
+      top: number,
+      pick: (ch: string) => [number, number] | undefined,
+    ) => {
+      const data = new Uint8Array(TILE * TILE * 4);
+      rows.forEach((row, y) =>
+        [...row].forEach((ch, x) => {
+          const c = pick(ch);
+          if (!c) return;
+          const [rgb, a] = c;
+          data.set(
+            [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, a],
+            ((top + y) * TILE + x) * 4,
+          );
+        }),
+      );
+      const art: Rgba = { w: TILE, h: TILE, data };
+      addPixels(this.textures, key, art, false, false);
+      addPixels(this.textures, smoothKey(key, true), smoothSprite(art));
+    };
+    paint(ROCK_TEX, ROCK_ART, 0, (ch) => {
+      const c = ROCK_COLORS[ch];
+      return c === undefined ? undefined : [c, 255];
+    });
+    paint(ROCK_SHADOW_TEX, ROCK_SHADOW_ART, ROCK_SHADOW_Y, (ch) =>
+      ch === '#' ? [ROCK_SHADOW.rgb, ROCK_SHADOW.alpha] : undefined,
     );
-    const art: Rgba = { w: TILE, h: TILE, data };
-    addPixels(this.textures, ROCK_TEX, art, false, false);
-    addPixels(this.textures, smoothKey(ROCK_TEX, true), smoothSprite(art));
   }
 }

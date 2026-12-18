@@ -82,4 +82,6 @@ describe('arcade rules', () => {
 });
 
 const PINNED = { rules: 2, behaviour: '02ecf22a' };
-const PINNED_CODE = { rules: 2, code: '092d8522' };
+// rules 2 changed in place on 2026-12-18 (a fallen rock bars its cell 1 s, not 2 s): the arcade
+// is in the preview only, so no frozen copy of the 2 s rules (the user's choice)
+const PINNED_CODE = { rules: 2, code: '73463776' };

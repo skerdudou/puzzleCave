@@ -36,7 +36,7 @@ seed and its moves, and ranked.
   13 rows from 180.
 - **Rocks**: from 60 s, in waves of 5 s every 16 s, from 5 minutes growing to 8 s every 10 s at 8 minutes, each announced by a quake; a rock's shadow
   grows for about a second (1.1 s, shortening to 0.7 s as the run goes), drawn over the player; under it at the impact, the player dies; a
-  fallen rock bars its cell 2 s, then breaks.
+  fallen rock bars its cell 1 s (2 s until 2026-12-18), then breaks.
 - **The view**: the art smoothed through xBR (terrain by pages of 8 columns), the zoom easing out
   continuously along the run (at the reach's edge: each band shown from the column it starts),
   deep rock dark with a grain.

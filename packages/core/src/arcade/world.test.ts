@@ -216,7 +216,7 @@ describe('arcade run', () => {
     expect(kinds).toContain('rockFell');
     expect(kinds).toContain('rockBroke');
     expect(run.seconds).toBeGreaterThanOrEqual(ROCKS_FROM_S);
-    expect(ROCK_TICKS * TICK_MS).toBe(2000);
+    expect(ROCK_TICKS * TICK_MS).toBe(1000);
   });
 
   it('crushes the player under a falling rock', () => {

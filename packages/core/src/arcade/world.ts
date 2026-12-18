@@ -201,8 +201,8 @@ export function redSpeed(seconds: number): number {
 
 /** Rocks start falling at this many seconds into the run. */
 export const ROCKS_FROM_S = 60;
-/** How long a fallen rock bars its cell before it breaks, ticks (2 s). */
-export const ROCK_TICKS = 80;
+/** How long a fallen rock bars its cell before it breaks, ticks (1 s). */
+export const ROCK_TICKS = 40;
 /**
  * The rocks come in waves (from ROCKS_FROM_S on), each announced by a quake QUAKE_TICKS before
  * its first rock; nothing falls between two waves. A wave ROCK_WAVE_S long every ROCK_CYCLE_S,
