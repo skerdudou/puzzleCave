@@ -1,5 +1,5 @@
 // global state: save, language, author mode
-import { KONAMI, grant, newlyEarned } from './achievements';
+import { KONAMI, arcadeBestEarned, grant, newlyEarned } from './achievements';
 import { setDebug } from './debug';
 import { detectLang, setLang, t } from './i18n';
 import { showNotice, showToast } from './notice';
@@ -162,8 +162,17 @@ export const app = {
     playSfx('achievement', this.data.settings.sfx);
     return fresh;
   },
-  /** Earns what the level records now earn (after a finished level, an import). */
+  /**
+   * Earns what the level records now earn (after a finished level, an import), and what the
+   * arcade best does (Highway to Hell, for a best from before it).
+   */
   checkRecords(quiet = false): string[] {
-    return this.earn(newlyEarned(achievements, this.data.levels, this.data.achievements), quiet);
+    return this.earn(
+      [
+        ...newlyEarned(achievements, this.data.levels, this.data.achievements),
+        ...arcadeBestEarned(this.data.arcade?.best),
+      ],
+      quiet,
+    );
   },
 };

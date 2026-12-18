@@ -1,7 +1,12 @@
 import { expect, test } from 'vitest';
 import type { Chapter, LevelRecord, Records } from '@puzzlecave/core';
 import {
+  ARCADE_4MIN_MS,
   DEEP_THOUGHT_MS,
+  atTheEdge,
+  KeyHunt,
+  arcadeBestEarned,
+  arcadeEarned,
   KonamiCode,
   Stillness,
   achievementList,
@@ -49,9 +54,15 @@ test('the list: per known chapter, then global medals, then the secrets', () => 
     'master1',
     'grandMaster1',
     'completionist',
+    'arcade4min',
+    'arcadeBurn',
+    'arcadeRock',
+    'arcadeWater',
+    'arcadeEdge',
     'deepThought',
     'konami',
     'bigBrain',
+    'arcadeKeys',
   ]);
   // 10 and 25 golds: only with that many levels
   const many = Array.from({ length: 25 }, (_, i) => `m${i}`);
@@ -67,11 +78,100 @@ test('the list: per known chapter, then global medals, then the secrets', () => 
 
 test('the secrets are hidden; all but Big Brain are earned by an action only', () => {
   const secrets = achievementList(lv).filter((a) => a.hidden);
-  expect(secrets.map((a) => a.id)).toEqual(['deepThought', 'konami', 'bigBrain']);
+  expect(secrets.map((a) => a.id)).toEqual(['deepThought', 'konami', 'bigBrain', 'arcadeKeys']);
   expect(secrets.filter((a) => a.progress === undefined).map((a) => a.id)).toEqual([
     'deepThought',
     'konami',
+    'arcadeKeys',
   ]);
+});
+
+test('the arcade ones: earned by a run, none by the records', () => {
+  const arcade = achievementList(lv).filter((a) => a.id.startsWith('arcade'));
+  expect(arcade.map((a) => a.id)).toEqual([
+    'arcade4min',
+    'arcadeBurn',
+    'arcadeRock',
+    'arcadeWater',
+    'arcadeEdge',
+    'arcadeKeys',
+  ]);
+  expect(arcade.filter((a) => a.progress)).toEqual([]);
+  expect(arcade.filter((a) => a.hidden).map((a) => a.id)).toEqual(['arcadeKeys']);
+});
+
+test('what a run earns: its death, 4 minutes, the keys', () => {
+  expect(ARCADE_4MIN_MS).toBe(240_000);
+  expect(arcadeEarned({ cause: 'red', ms: 1000, allKeys: false, edge: false })).toEqual([
+    'arcadeBurn',
+  ]);
+  const drowned = arcadeEarned({ cause: 'water', ms: 240_000, allKeys: false, edge: false });
+  expect(drowned).toContain('arcade4min');
+  expect(drowned).toContain('arcadeWater');
+  expect(drowned).toHaveLength(2);
+  const crushed = arcadeEarned({ cause: 'rock', ms: 239_999, allKeys: true, edge: false });
+  expect(crushed).toContain('arcadeRock');
+  expect(crushed).toContain('arcadeKeys');
+  expect(crushed).not.toContain('arcade4min');
+});
+
+test('The Edge of Glory: a run that stood on the last column it may enter', () => {
+  expect(arcadeEarned({ cause: 'red', ms: 1000, allKeys: false, edge: true })).toEqual([
+    'arcadeBurn',
+    'arcadeEdge',
+  ]);
+  // limitX is the first column the player may not enter
+  expect(atTheEdge(56, 57)).toBe(true);
+  expect(atTheEdge(55, 57)).toBe(false);
+});
+
+test('Highway to Hell from the saved best', () => {
+  expect(arcadeBestEarned(undefined)).toEqual([]);
+  expect(arcadeBestEarned(239_999)).toEqual([]);
+  expect(arcadeBestEarned(240_000)).toEqual(['arcade4min']);
+});
+
+// columns 0-9 the start, 10-22 a bomberman13b, 23-30 another piece, 31-43 a second bomberman13b
+const pieceAt = (x: number) =>
+  x < 10
+    ? 'start'
+    : x <= 22
+      ? 'bomberman13b'
+      : x <= 30
+        ? 'cellars9'
+        : x <= 43
+          ? 'bomberman13b'
+          : '';
+
+test('I Want It All: the 5 keys of one bomberman13b', () => {
+  const hunt = new KeyHunt();
+  // its keys stand in its columns 1, 5, 6, 8 and 10 (the piece laid from column 10)
+  expect([11, 15, 16, 18].map((x) => hunt.picked(x, pieceAt))).toEqual([
+    false,
+    false,
+    false,
+    false,
+  ]);
+  expect(hunt.picked(20, pieceAt)).toBe(true);
+});
+
+test('I Want It All: a bonus key on the entry of the piece does not count', () => {
+  const hunt = new KeyHunt();
+  // the bonus on its first column, then 4 of its own keys (the pocket's left)
+  expect([10, 11, 15, 16, 18].map((x) => hunt.picked(x, pieceAt)).some(Boolean)).toBe(false);
+});
+
+test('I Want It All: keys of two pieces laid, or of other pieces, are not added', () => {
+  const hunt = new KeyHunt();
+  const got = [11, 15, 16, 36, 38, 5, 25].map((x) => hunt.picked(x, pieceAt));
+  expect(got.some(Boolean)).toBe(false);
+});
+
+test('I Want It All: a new run starts from no key', () => {
+  const hunt = new KeyHunt();
+  for (const x of [11, 15, 16, 18]) hunt.picked(x, pieceAt);
+  hunt.reset();
+  expect(hunt.picked(20, pieceAt)).toBe(false);
 });
 
 test('Big Brain: a level with master mode finished under its grand master limit', () => {

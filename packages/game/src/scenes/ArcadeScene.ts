@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { arcade, type Dir } from '@puzzlecave/core';
+import { KeyHunt, arcadeEarned, atTheEdge } from '../achievements';
 import { app } from '../app';
 import { ArcadeClock, type CountStep } from '../arcadeClock';
 import { ArcadeInput } from '../arcadeInput';
@@ -179,6 +180,11 @@ export class ArcadeScene extends Phaser.Scene {
   private dirs = new ArcadeInput();
   /** the levels' d-pad, the only touch control (touch screens only; none on the run's end) */
   private dpad: DpadControl | null = null;
+  /** the keys picked per bomberman13b laid, and whether the run took all of one (I Want It All) */
+  private keyHunt = new KeyHunt();
+  private allKeys = false;
+  /** the player stood on the right edge during the run (The Edge of Glory) */
+  private edge = false;
   /** the art smoothed (Options), as on the board */
   private smooth = true;
   /**
@@ -380,6 +386,9 @@ export class ArcadeScene extends Phaser.Scene {
         ? asked >>> 0
         : crypto.getRandomValues(new Uint32Array(1))[0]!;
     this.run = new ArcadeRun(seed);
+    this.keyHunt.reset();
+    this.allKeys = false;
+    this.edge = false;
     this.clock.restart();
     this.dirs.reset();
     this.over?.destroy();
@@ -947,6 +956,7 @@ export class ArcadeScene extends Phaser.Scene {
     for (const e of events)
       switch (e.type) {
         case 'moved':
+          if (atTheEdge(e.to.x, this.run.limitX)) this.edge = true;
           this.placePlayer(MOVE_MS);
           this.sunk?.stepOn(e.to.x, e.to.y, MOVE_MS);
           sound ??= 'step';
@@ -984,6 +994,7 @@ export class ArcadeScene extends Phaser.Scene {
         }
         case 'keyPicked':
           this.takeThing(e.at);
+          if (this.keyHunt.picked(e.at.x, (x) => this.run.pieceAt(x))) this.allKeys = true;
           sound = 'key';
           break;
         case 'clockPicked':
@@ -1306,6 +1317,8 @@ export class ArcadeScene extends Phaser.Scene {
     // the run counted in the anonymous statistics (nothing while opted out), saved with the best
     statsArcadeRun(arcadeRunEnd(r));
     app.persist();
+    // the run's achievements, their toasts over the end screen (none during the run)
+    app.earn(arcadeEarned({ cause: r.cause, ms, allKeys: this.allKeys, edge: this.edge }));
     const submission = arcadeSubmission(
       app.data,
       { text: arcade.formatArcadeRun(r), ticks: r.tick, ms },

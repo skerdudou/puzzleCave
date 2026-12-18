@@ -1,5 +1,5 @@
 // Achievements (pure, no Phaser): what they are, how far the player is, when they are earned.
-import type { Chapter, Records } from '@puzzlecave/core';
+import { ARCADE_CHUNKS, type Chapter, type Records, type arcade } from '@puzzlecave/core';
 import type { MessageKey } from './i18n';
 
 /** What the achievements need to know about the game's levels. */
@@ -40,6 +40,17 @@ export const DEEP_THOUGHT = 'deepThought';
 export const KONAMI = 'konami';
 /** The secret earned by the records: a level finished in fewer moves than its grand master limit. */
 export const BIG_BRAIN = 'bigBrain';
+/** The arcade's, earned by a run that dies (an abandoned run earns nothing). */
+export const ARCADE_4MIN = 'arcade4min';
+export const ARCADE_BURN = 'arcadeBurn';
+export const ARCADE_ROCK = 'arcadeRock';
+export const ARCADE_WATER = 'arcadeWater';
+/** The Edge of Glory: the right edge reached, the last column the player may enter. */
+export const ARCADE_EDGE = 'arcadeEdge';
+/** The secret: every key of one bomberman13b laid, picked in a run. */
+export const ARCADE_KEYS = 'arcadeKeys';
+/** Highway to Hell: 4 minutes survived, when the fire reaches its top speed. */
+export const ARCADE_4MIN_MS = 240_000;
 
 /** The chapters that have achievements, by their id, and the names of these. */
 const CHAPTER_NAMES: Readonly<
@@ -169,6 +180,11 @@ export function achievementList(lv: AchievementLevels): Achievement[] {
         goal: all.length + withMaster.length,
       }),
     },
+    { id: ARCADE_4MIN, name: 'achArcade4min', desc: 'achDescArcade4min' },
+    { id: ARCADE_BURN, name: 'achArcadeBurn', desc: 'achDescArcadeBurn' },
+    { id: ARCADE_ROCK, name: 'achArcadeRock', desc: 'achDescArcadeRock' },
+    { id: ARCADE_WATER, name: 'achArcadeWater', desc: 'achDescArcadeWater' },
+    { id: ARCADE_EDGE, name: 'achArcadeEdge', desc: 'achDescArcadeEdge' },
     { id: DEEP_THOUGHT, name: 'achDeepThought', desc: 'achDescDeepThought', hidden: true },
     { id: KONAMI, name: 'achKonami', desc: 'achDescKonami', hidden: true },
     {
@@ -187,6 +203,7 @@ export function achievementList(lv: AchievementLevels): Achievement[] {
         goal: limits.length > 0 ? 1 : 0,
       }),
     },
+    { id: ARCADE_KEYS, name: 'achArcadeKeys', desc: 'achDescArcadeKeys', hidden: true },
   );
   // none that cannot be earned: a chapter with no levels, more golds than there are levels
   return list.filter((a) => !a.progress || (a.progress({}).goal > 0 && (a.n ?? 0) <= all.length));
@@ -216,6 +233,73 @@ export function grant(
   const fresh = ids.filter((id) => earned[id] === undefined);
   for (const id of fresh) earned[id] = now;
   return fresh;
+}
+
+const DEATHS: Readonly<Record<arcade.DeathCause, string>> = {
+  red: ARCADE_BURN,
+  rock: ARCADE_ROCK,
+  water: ARCADE_WATER,
+};
+
+/** The arcade achievements a run that ended earns: 4 minutes, its death, the edge, the keys. */
+export function arcadeEarned(end: {
+  cause: arcade.DeathCause | null;
+  ms: number;
+  allKeys: boolean;
+  /** the player stood on the right edge (atTheEdge) at some point of the run */
+  edge: boolean;
+}): string[] {
+  const ids: string[] = [];
+  if (end.ms >= ARCADE_4MIN_MS) ids.push(ARCADE_4MIN);
+  if (end.cause) ids.push(DEATHS[end.cause]);
+  if (end.edge) ids.push(ARCADE_EDGE);
+  if (end.allKeys) ids.push(ARCADE_KEYS);
+  return ids;
+}
+
+/** The player at column `x` stands on the right edge: `limitX` is the first column barred. */
+export function atTheEdge(x: number, limitX: number): boolean {
+  return x >= limitX - 1;
+}
+
+/** What the saved arcade best earns (a best from before these achievements). */
+export function arcadeBestEarned(best: number | undefined): string[] {
+  return (best ?? 0) >= ARCADE_4MIN_MS ? [ARCADE_4MIN] : [];
+}
+
+/** The piece whose keys earn I Want It All. */
+const HUNTED = 'bomberman13b';
+const HUNTED_ROWS = ARCADE_CHUNKS.find((c) => c.id === HUNTED)?.rows ?? [];
+/** How many keys it has (as drawn), and the columns they stand in (the same upside down). */
+const HUNTED_KEYS = HUNTED_ROWS.join('').split('k').length - 1;
+const KEY_COLUMNS = new Set(
+  HUNTED_ROWS.flatMap((r) => [...r].flatMap((c, x) => (c === 'k' ? [x] : []))),
+);
+
+/**
+ * Counts the keys picked in each bomberman13b laid (the world never lays two of one family in a
+ * row: one piece is the columns of that id side by side), for I Want It All: only the piece's own
+ * keys, by their columns, not a bonus key laid on its entry (its first column, which holds none).
+ */
+export class KeyHunt {
+  /** keys picked, by the first column of the piece laid */
+  private picks = new Map<number, number>();
+
+  /** A new run: no key picked. */
+  reset(): void {
+    this.picks.clear();
+  }
+
+  /** A key picked at column `x`; true when it is the last of its bomberman13b. */
+  picked(x: number, pieceAt: (x: number) => string): boolean {
+    if (HUNTED_KEYS === 0 || pieceAt(x) !== HUNTED) return false;
+    let first = x;
+    while (pieceAt(first - 1) === HUNTED) first--;
+    if (!KEY_COLUMNS.has(x - first)) return false;
+    const n = (this.picks.get(first) ?? 0) + 1;
+    this.picks.set(first, n);
+    return n === HUNTED_KEYS;
+  }
 }
 
 /** Deep Thought: this long without a move, in the middle of a level. */
