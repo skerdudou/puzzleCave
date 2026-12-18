@@ -381,8 +381,9 @@ export class ArcadeScene extends Phaser.Scene {
     // the d-pad goes with the rest (its finger let go), and comes back for the new run
     this.dpad?.destroy();
     this.dpad = null;
-    this.children.removeAll(true);
-    // off the screen with the rest: kept, the next run would draw its keys with icons never shown
+    // the last run's objects destroyed, not only taken off the screen (a text's canvas, an
+    // image's place in the lists would stay, a few more each run)
+    for (const o of [...this.children.list]) o.destroy();
     this.keyIcons = [];
     this.sunk?.stopFx();
     this.blocks.clear();
@@ -459,7 +460,14 @@ export class ArcadeScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0)
       .setDepth(8);
-    setDebug({ scene: 'Arcade', arcadeSeed: seed, arcadeOver: null, arcadeMenu: false });
+    setDebug({
+      scene: 'Arcade',
+      arcadeSeed: seed,
+      arcadeOver: null,
+      arcadeMenu: false,
+      // the texts' canvases in use, every scene's: the same from one run to the next
+      canvases: Phaser.Display.Canvas.CanvasPool.total(),
+    });
     // the menu: no fire, no countdown, no d-pad (its place kept) until Play
     if (menu) {
       this.fire.hide();

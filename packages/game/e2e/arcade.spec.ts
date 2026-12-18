@@ -770,3 +770,19 @@ test("the heading's texts follow the screen's size during a run", async ({ page 
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect.poll(async () => (await hud(page)).timeSize).toBe(small);
 });
+
+test("a new run leaves nothing of the last one behind: the texts' canvases stay as many", async ({
+  page,
+}) => {
+  await preload(page);
+  await openArcade(page);
+  await page.keyboard.press('r');
+  await expect.poll(() => field(page, 'arcadeCountdown')).toBe(3);
+  const canvases = await field(page, 'canvases');
+  for (let n = 0; n < 4; n++) {
+    const seed = await field(page, 'arcadeSeed');
+    await page.keyboard.press('r');
+    await expect.poll(() => field(page, 'arcadeSeed')).not.toBe(seed);
+  }
+  expect(await field(page, 'canvases')).toBe(canvases);
+});
