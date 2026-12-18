@@ -59,12 +59,14 @@ The game never replays runs itself (only the Worker does): it needs no old copie
 2. **Which**: k odd a key, k even a clock: a key at 100, a clock at 200, a key at 300, a clock
    at 400… The first key comes before the first doors (column 110); keys are already carried from
    piece to piece (`run.keys`).
-3. **The clock**: picked, it stops the fire for 5 s (200 ticks): the red front stands still. The rock waves go on, and so does the time (the score,
+3. **The clock**: picked, it stops the fire for 5 s (200 ticks): the red front stands still. The time goes on (the score,
    the fire's speed ramp, which goes by time). A clock picked while the fire stands still adds its
    5 s to what is left. Changed 2026-12-18 (rules 2 in place, preview only): the reach's edge no
    longer stands still with the fire; it goes on at the fire's pace, and what it gains on the fire
    is kept for the rest of the run (`ArcadeRun.gained`): the first clock above all helps the player
-   ahead, who gained nothing before.
+   ahead, who gained nothing before. No rock comes while the fire stands still either: the waves' calendar goes by the
+   rocks' own time, which stands still with the fire (the rocks already warned fall, the fallen
+   ones break, as ever).
 4. **On screen**:
    - the clock: a new 16 px sprite (a small round clock) on its cell; a sound on pickup;
    - while the fire stands still: a clock icon and the seconds left beside the time; the fire's

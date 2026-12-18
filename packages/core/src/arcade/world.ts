@@ -298,6 +298,13 @@ export class ArcadeRun {
   fallbacks = 0;
   private nextMoveTick = 0;
   private nextRockTick = 0;
+  /**
+   * The rocks' own time, ticks: it stands still with the fire (a clock), so that no rock comes
+   * while the fire stands still, the waves' calendar going on after it (the user, 2026-12-18);
+   * the rocks already warned fall, the fallen ones break, as ever. The waves and the next rock go
+   * by it (rockWave, nextRockTick); a rock's warning, fall and break by the run's ticks.
+   */
+  private rockTick = 0;
   /** the events of the move or tick at hand (emit), null until one comes */
   private events: ArcadeEvent[] | null = null;
 
@@ -433,21 +440,25 @@ export class ArcadeRun {
     this.tick++;
     // a clock picked: the fire stands still (the time, the rocks go on)
     const step = redSpeed(this.seconds) * (TICK_MS / 1000);
-    if (this.tick > this.stillUntil) this.redX += step;
-    else this.gained += step;
+    const moving = this.tick > this.stillUntil;
+    if (moving) {
+      this.redX += step;
+      this.rockTick++;
+    } else this.gained += step;
     if (this.rocks.length) this.landRocks();
     if (this.fallen.length) this.breakRocks();
     this.checkRed();
-    const wave = rockWave(this.tick);
+    // no wave, no rock while the fire stands still (the rocks' time with it)
+    const wave = moving ? rockWave(this.rockTick) : null;
     if (this.status === 'playing' && wave !== null) {
       // a wave starts: the cave rumbles, the first rock a moment after
       if (wave === 0) {
         this.emit({ type: 'quake' });
-        this.nextRockTick = this.tick + QUAKE_TICKS;
+        this.nextRockTick = this.rockTick + QUAKE_TICKS;
       }
-      if (this.tick >= this.nextRockTick) {
+      if (this.rockTick >= this.nextRockTick) {
         const times = rockTimes(this.seconds);
-        this.nextRockTick = this.tick + times.every;
+        this.nextRockTick = this.rockTick + times.every;
         const rock = this.aim(times.warning);
         if (rock) {
           this.rocks.push(rock);

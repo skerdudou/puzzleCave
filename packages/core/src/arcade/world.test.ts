@@ -545,4 +545,29 @@ describe('arcade bonuses: a key, then a clock, every 100 columns', () => {
     expect(run.gained).toBeCloseTo(paced, 9);
     expect(run.limitX - run.redX).toBeGreaterThan(ahead - 1);
   });
+
+  it('no rock while the fire stands still: the waves come as much later', () => {
+    const TPS = 1000 / TICK_MS;
+    /** The tick of a run's first quake, the fire standing still up to `still` (the red front held back: the player lives). */
+    const firstQuake = (still: number): { quake: number; warnedWhileStill: boolean } => {
+      const run = new ArcadeRun(3);
+      run.stillUntil = still;
+      const red = run.redX;
+      let warnedWhileStill = false;
+      for (;;) {
+        for (const e of run.advance()) {
+          if (e.type === 'rockWarned' && run.tick <= still) warnedWhileStill = true;
+          if (e.type === 'quake') return { quake: run.tick, warnedWhileStill };
+        }
+        run.redX = red;
+      }
+    };
+    expect(firstQuake(0).quake).toBe(ROCKS_FROM_S * TPS);
+    // over the first wave's time (60 s): none then, the first one 60 s of moving fire after
+    const still = 70 * TPS;
+    expect(firstQuake(still)).toEqual({
+      quake: still + ROCKS_FROM_S * TPS,
+      warnedWhileStill: false,
+    });
+  });
 });
