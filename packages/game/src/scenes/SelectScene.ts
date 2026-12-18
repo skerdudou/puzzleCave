@@ -525,6 +525,8 @@ export class SelectScene extends Phaser.Scene {
     const rankingButton = (by: number) =>
       this.button(0, by, t('ranking'), () => this.openRanking(), 12).setName('ranking');
     let ranking: Phaser.GameObjects.Text | undefined;
+    /** a button added to the row later (the saved solution's, read asynchronously); null: the band */
+    let addToRow: ((b: Phaser.GameObjects.Text) => boolean) | null = null;
     if (side) {
       // a low screen: in the band, from its right edge: Master, Play, the camera, Ranking
       if (master === 'open') inBand(this.button(0, 0, t('master'), () => this.play('master'), 14));
@@ -549,37 +551,58 @@ export class SelectScene extends Phaser.Scene {
           row[row.length - 1] = ranking = this.rankingIconButton(y);
         }
       }
-      const widths = row.reduce((sum, b) => sum + b.width, 0);
-      const gap = Math.min(px(32), Math.max(px(6), (infoW - px(16) - widths) / (row.length - 1)));
-      let x = icx - (widths + gap * (row.length - 1)) / 2;
-      for (const b of row) {
-        b.setX(x + b.width / 2);
-        x += b.width + gap;
-      }
+      const place = () => {
+        const widths = row.reduce((sum, b) => sum + b.width, 0);
+        const gap = Math.min(px(32), Math.max(px(6), (infoW - px(16) - widths) / (row.length - 1)));
+        let x = icx - (widths + gap * (row.length - 1)) / 2;
+        for (const b of row) {
+          b.setX(x + b.width / 2);
+          x += b.width + gap;
+        }
+        camera.emit('placed');
+        ranking?.emit('placed');
+      };
+      place();
+      // on the row too when it fits the column, the row laid out again (else in the band)
+      addToRow = (b) => {
+        row.push(b.setY(y));
+        if (total() <= infoW - px(16)) {
+          place();
+          return true;
+        }
+        row.pop();
+        return false;
+      };
       playButton = row[0]!;
     }
-    camera.emit('placed');
-    ranking?.emit('placed');
+    if (side) {
+      camera.emit('placed');
+      ranking?.emit('placed');
+    }
     setDebug({ rankingIcon: ranking?.name === 'rankingIcon' });
     // for the e2e tests: the Play and camera buttons' centres, CSS px
     const centre = (b: Phaser.GameObjects.Text | undefined) => {
       const r = b?.getBounds();
       return r && [r.centerX / dpr(), r.centerY / dpr()];
     };
-    setDebug({ playButton: centre(playButton), rankingButton: centre(ranking) ?? null });
-    setDebug({
-      cameraButton: centre(camera) ?? null,
-      cameraHasReplay: !!getReplay(level.id),
-    });
+    // published again when the row is laid out again (the saved solution's button added)
+    const publish = () => {
+      setDebug({ playButton: centre(playButton), rankingButton: centre(ranking) ?? null });
+      setDebug({
+        cameraButton: centre(camera) ?? null,
+        cameraHasReplay: !!getReplay(level.id),
+      });
+    };
+    publish();
     if (savedSolutionsAvailable()) {
       // the button only appears if a solution is saved (asynchronous read)
       const id = level.id;
-      const by = y + px(52);
       void savedSolution(id).then((sol) => {
         if (!sol || !this.sys.isActive() || this.currentId() !== id) return;
-        const b = this.button(icx, by, t('replaySaved'), () => this.replaySaved(), 12);
-        if (side) inBand(b);
+        const b = this.button(icx, y, t('replaySaved'), () => this.replaySaved(), 12);
+        if (!addToRow?.(b)) inBand(b);
         b.setName('replaySaved');
+        publish();
       });
     }
   }
