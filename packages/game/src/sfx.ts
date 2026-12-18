@@ -56,11 +56,17 @@ let context: AudioContext | null = null;
 const SFX_FULL = 0.3;
 /** the options' effects volume, 0–1 */
 let sfxLevel = 1;
+/**
+ * ZzFX's master volume for the options' level: squared, because ZzFX up to 1.3.2 applied its
+ * master volume twice (to the samples and to the gain), and the sounds were tuned so; 1.4.0
+ * applies it once: squared, they keep their loudness at every level.
+ */
+const masterVolume = (): number => (SFX_FULL * sfxLevel) ** 2;
 
 /** The options' sound effects volume (%), for the next sounds. */
 export function setSfxVolume(percent: number): void {
   sfxLevel = percent / 100;
-  if (zzfx) zzfx.volume = SFX_FULL * sfxLevel;
+  if (zzfx) zzfx.volume = masterVolume();
 }
 
 /**
@@ -75,7 +81,7 @@ export function initSfx(game: Phaser.Game): void {
     const own = ZZFX.audioContext;
     ZZFX.audioContext = ctx;
     void own.close().catch(() => {});
-    ZZFX.volume = SFX_FULL * sfxLevel;
+    ZZFX.volume = masterVolume();
     zzfx = ZZFX;
   });
 }

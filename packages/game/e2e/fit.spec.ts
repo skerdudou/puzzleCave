@@ -154,7 +154,10 @@ for (const { width, height, touch, langs } of [
         }, save(lang));
         const failures: string[] = [];
         const check = checker(page, { width, height }, lang, failures);
+        // the welcome at the first Play (from the menu)
         await page.goto('/');
+        await sceneIs(page, 'Menu');
+        await page.keyboard.press('Enter');
         await sceneIs(page, 'Welcome');
         // step 1, the save (the cloud on; this save has progress: "Continue my game", the longer
         // label), from the keyboard
@@ -177,6 +180,9 @@ for (const { width, height, touch, langs } of [
         await page.keyboard.press('ArrowUp');
         await expect.poll(() => field(page, 'focus')).toBe('go');
         await page.keyboard.press('Enter');
+        // on to the levels (Play led to the welcome), then back to the menu
+        await sceneIs(page, 'Select');
+        await page.keyboard.press('Escape');
         await sceneIs(page, 'Menu');
         // Play, Arcade, Options
         for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
@@ -203,9 +209,12 @@ for (const { width, height, touch, langs } of VIEWS) {
         const failures: string[] = [];
         const check = checker(page, { width, height }, lang, failures);
 
-        // the welcome screen first (the e2e builds show it only to a page that asks)
+        // the welcome screen first, at the first Play (the e2e builds show it only to a page that
+        // asks)
         await page.addInitScript(() => localStorage.setItem('puzzlecave.e2e.welcome', '1'));
         await page.goto('/');
+        await sceneIs(page, 'Menu');
+        await page.keyboard.press('Enter');
         await sceneIs(page, 'Welcome');
         await check('welcome');
         // the initials' entry, from the keyboard, then confirmed (AAA): shown on their row
@@ -220,6 +229,9 @@ for (const { width, height, touch, langs } of VIEWS) {
         await page.keyboard.press('ArrowUp');
         await expect.poll(() => field(page, 'focus')).toBe('go');
         await page.keyboard.press('Enter');
+        // on to the levels (Play led to the welcome), then back to the menu
+        await sceneIs(page, 'Select');
+        await page.keyboard.press('Escape');
         await sceneIs(page, 'Menu');
         await check('menu');
 
@@ -386,7 +398,8 @@ test.describe('320×568 arcade', () => {
       await expect.poll(() => field(page, 'arcadeMenu')).toBe(false);
       await expect.poll(() => field(page, 'arcadeCountdown')).toBe(3);
       await check('arcade countdown', false, true);
-      await expect.poll(() => field(page, 'arcadeCountdown')).toBe(0);
+      // "GO !" shows only a moment: polled often (as in arcade.spec), not to miss it
+      await expect.poll(() => field(page, 'arcadeCountdown'), { intervals: [30] }).toBe(0);
       await check('arcade run', false, true);
       // the window of cells: as wide as the screen, under the heading, above the d-pad's touch
       // area (its buttons and half a button around them)

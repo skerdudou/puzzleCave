@@ -43,7 +43,9 @@ export default defineConfig({
     launchOptions: { args: browserArgs },
   },
   webServer: {
-    command: 'npx vite --configLoader runner --port 5199 --strictPort',
+    // --bypass-lock: Vite (8.4) refuses a second dev server of the project, and one is often
+    // running beside the tests (its own port)
+    command: 'npx vite --configLoader runner --port 5199 --strictPort --bypass-lock',
     url: 'http://localhost:5199/',
     reuseExistingServer: false,
     timeout: 60_000,
