@@ -85,4 +85,5 @@ const PINNED = { rules: 2, behaviour: '02ecf22a' };
 // rules 2 changed in place on 2026-12-18 (a fallen rock bars its cell 1 s, not 2 s; a clock
 // stops the fire, not the reach's edge, its gain kept, and the rocks' waves with it): the arcade
 // is in the preview only, so no frozen copy of the 2 s rules (the user's choice)
-const PINNED_CODE = { rules: 2, code: '02d26c23' };
+// (2026-12-18: redReachesMs added, for the Stats page only: no run plays differently)
+const PINNED_CODE = { rules: 2, code: 'ec9ab8e3' };
