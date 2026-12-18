@@ -512,7 +512,10 @@ active each UTC day (`stats_days`: a player counts on a day with the first send 
 that day; a stale send does not count), and `GET /stats` gives the last 30 days (`activeDays`),
 charted on the Stats page beside "actifs sur 30 jours" (counted from migration 0006 on: earlier
 days read 0). The arcade runs are counted in the save too (per device: runs, best, runs per
-day, duration buckets, deaths per cause and phase, deaths per piece; `src/stats/play.ts`), sent
+day, duration buckets, deaths per cause and phase, deaths per cause and duration bucket
+(`deathTimes`, from 2026-12-18 on: the Stats page's chart of the deaths over the run's time, the
+fire's entry into each phase marked by `arcade.redReachesMs`), deaths per piece;
+`src/stats/play.ts`), sent
 with the totals only when they changed, stored in `player_arcade` and shown in the Stats page's
 "Arcade" section (players active in 30 days). The e2e builds send
 nothing unless the page sets the storage flag `puzzlecave.e2e.stats` to `1`
@@ -548,7 +551,10 @@ game counts arcade runs (see the migrations list above). `0009_stats_forms.sql` 
 Worker, additive. `0011_stats_days_forms.sql` adds `stats_days.touch` and `desktop` (the form sent with
 the settings) and empties `stats_cache`: the same. `0012_stats_time_forms.sql` adds
 `player_levels.best_time_form` and `player_arcade.durations_forms` (the device of a best time,
-`bestTimeForm` in the save, and of the arcade runs) and empties `stats_cache`: the same. `0010_stats_game_time.sql` sets the stored play times back to 0 (they had the menus
+`bestTimeForm` in the save, and of the arcade runs) and empties `stats_cache`: the same.
+`0013_stats_death_times.sql` adds `player_arcade.death_times` (the arcade deaths per cause and
+duration bucket; an older client's totals keep the stored ones) and empties `stats_cache`: the
+same. `0010_stats_game_time.sql` sets the stored play times back to 0 (they had the menus
 in them; the totals now carry `gameMs`, an older game's `playMs` is ignored), deletes the players who
 played nothing and empties `stats_cache`: apply it, then deploy the Worker, **before** the game goes
 out (the older Worker refuses totals without `playMs`). The Stats page may lack the split up to 10 minutes after the deploy (the old

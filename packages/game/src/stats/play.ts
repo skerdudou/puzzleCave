@@ -19,6 +19,11 @@ export interface ArcadeCounts {
   deaths: Record<string, number>;
   /** the id of the piece the player died on → deaths there */
   pieces: Record<string, number>;
+  /**
+   * `${cause}:${bucket}` → deaths, the bucket that of `durations`; absent before the first run
+   * counted with it (2026-12-18), so it counts fewer runs than `durations`
+   */
+  deathTimes?: Record<string, number>;
 }
 
 export type { DeviceForm };
@@ -51,6 +56,8 @@ export const ARCADE_DAYS = 30;
 /** At most this many piece ids in the totals (the Worker's cap; the game has far fewer pieces). */
 export const ARCADE_MAX_PIECES = 120;
 const DEATH_KEY = /^(red|water|rock):[0-3]$/;
+/** a cause and a duration bucket, 0 to ARCADE_BUCKETS − 1 */
+const DEATH_TIME_KEY = /^(red|water|rock):([0-9]|[1-3][0-9])$/;
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const PIECE_KEY = /^[A-Za-z0-9_-]{1,32}$/;
 
@@ -121,6 +128,8 @@ function sanitiseArcade(raw: unknown): ArcadeCounts | undefined {
   const deaths = keyedCounts(raw.deaths, DEATH_KEY, 12);
   const pieces = keyedCounts(raw.pieces, PIECE_KEY, ARCADE_MAX_PIECES);
   if (!byDay || !deaths || !pieces) return undefined;
+  // added later: a bad one is dropped alone
+  const deathTimes = keyedCounts(raw.deathTimes, DEATH_TIME_KEY, 3 * ARCADE_BUCKETS);
   return withoutStartRuns({
     runs: raw.runs,
     bestMs: raw.bestMs,
@@ -128,6 +137,7 @@ function sanitiseArcade(raw: unknown): ArcadeCounts | undefined {
     durations: [...(durations as number[])],
     deaths,
     pieces,
+    ...(deathTimes ? { deathTimes } : {}),
   });
 }
 
@@ -228,6 +238,10 @@ function mergeArcade(a?: ArcadeCounts, b?: ArcadeCounts): ArcadeCounts | undefin
     ),
     deaths: maxEach(a.deaths, b.deaths),
     pieces: maxEach(a.pieces, b.pieces),
+    // a copy that went through an older game has lost it
+    ...(a.deathTimes || b.deathTimes
+      ? { deathTimes: maxEach(a.deathTimes ?? {}, b.deathTimes ?? {}) }
+      : {}),
   };
 }
 
@@ -241,6 +255,7 @@ function copyArcade(a?: ArcadeCounts): ArcadeCounts | undefined {
     durations: [...a.durations],
     deaths: { ...a.deaths },
     pieces: { ...a.pieces },
+    ...(a.deathTimes ? { deathTimes: { ...a.deathTimes } } : {}),
   };
 }
 
@@ -310,6 +325,7 @@ export function arcadeTotals(p?: PlayData): ArcadeCounts | undefined {
     a.durations.forEach((n, i) => (out!.durations[i] = (out!.durations[i] ?? 0) + n));
     addEach(out.deaths, a.deaths);
     addEach(out.pieces, a.pieces);
+    if (a.deathTimes) addEach((out.deathTimes ??= {}), a.deathTimes);
   }
   if (!out) return undefined;
   // a shorter list filled with zeros (a device with fewer buckets)
@@ -325,6 +341,7 @@ export function arcadeTotals(p?: PlayData): ArcadeCounts | undefined {
   out.byDay = sortedKeys(out.byDay);
   out.deaths = sortedKeys(out.deaths);
   out.pieces = sortedKeys(out.pieces);
+  if (out.deathTimes) out.deathTimes = sortedKeys(out.deathTimes);
   return out;
 }
 
@@ -463,6 +480,8 @@ export function countArcadeRun(d: SaveData, device: string, run: ArcadeRunEnd, n
   a.durations[bucket]!++;
   const death = `${run.cause}:${run.phase}`;
   if (DEATH_KEY.test(death)) a.deaths[death] = (a.deaths[death] ?? 0) + 1;
+  const timed = `${run.cause}:${bucket}`;
+  if (DEATH_TIME_KEY.test(timed)) (a.deathTimes ??= {})[timed] = (a.deathTimes[timed] ?? 0) + 1;
   if (PIECE_KEY.test(run.piece)) a.pieces[run.piece] = (a.pieces[run.piece] ?? 0) + 1;
 }
 

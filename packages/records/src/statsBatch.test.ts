@@ -200,4 +200,12 @@ describe('the device of the times', () => {
     for (const bad of [[4], [1, 1], [-1], 'x', undefined]) expect(forms(bad, [])).toBeUndefined();
     expect(forms([2], [2])).toBeUndefined();
   });
+
+  it('the deaths by cause and duration bucket are kept when good, else dropped', () => {
+    const times = (deathTimes: unknown) => parse({ arcade: { ...arcade, deathTimes } }).arcade!;
+    expect(times({ 'rock:39': 1, 'red:0': 2 }).deathTimes).toEqual({ 'red:0': 2, 'rock:39': 1 });
+    // a bad key, a bad count, more deaths than runs: dropped, the arcade totals kept
+    for (const bad of [{ 'rock:40': 1 }, { 'fire:0': 1 }, { 'red:0': 1.5 }, { 'red:0': 4 }, 'x'])
+      expect(times(bad)).toEqual(arcade);
+  });
 });

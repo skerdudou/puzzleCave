@@ -435,6 +435,7 @@ describe('stats', () => {
       durations: [0, 1],
       deaths: { 'water:1': 1 },
       pieces: { ford7: 1 },
+      deathTimes: { 'water:1': 1 },
     });
     // something else changed: the arcade counts, acknowledged, are not sent again
     stats.attempt('1-1');

@@ -93,6 +93,11 @@ export interface StatsAggregates {
     medianMs: number | null;
     /** `${cause}:${phase}` → deaths */
     deaths: Record<string, number>;
+    /**
+     * `${cause}:${bucket}` → deaths (the 15 s buckets of `durations`): only the runs the game
+     * counted since it knows them, so fewer than `durations`
+     */
+    deathTimes: Record<string, number>;
     /** the ARCADE_TOP_PIECES deadliest pieces, the deadliest first */
     pieces: { id: string; deaths: number }[];
   };
@@ -143,7 +148,7 @@ const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 /**
  * The statistics in D1 (see migrations/0002_stats.sql, 0004_stats_totals.sql,
  * 0006_stats_days.sql, 0009_stats_forms.sql, 0011_stats_days_forms.sql,
- * 0012_stats_time_forms.sql).
+ * 0012_stats_time_forms.sql, 0013_stats_death_times.sql).
  */
 export class D1StatsStore implements StatsStore {
   constructor(private readonly db: D1Database) {}
@@ -167,7 +172,12 @@ export class D1StatsStore implements StatsStore {
         .prepare(`SELECT ${ARCADE_COLUMNS.join(', ')} FROM player_arcade WHERE player = ?`)
         .bind(t.id)
         .first<Record<string, number | string | null>>();
-      arcadeChanged = !row || ARCADE_COLUMNS.some((c, i) => row[c] !== arcade[i]);
+      // (death_times not told keeps the stored one: no change)
+      arcadeChanged =
+        !row ||
+        ARCADE_COLUMNS.some(
+          (c, i) => row[c] !== arcade[i] && !(c === 'death_times' && arcade[i] === null),
+        );
     }
     // the player row, one row per level, the arcade row (when changed), the day's actives (when
     // counted) and the budget row
@@ -250,9 +260,14 @@ export class D1StatsStore implements StatsStore {
         this.db
           .prepare(
             `INSERT INTO player_arcade (player, ${ARCADE_COLUMNS.join(', ')})
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ${ARCADE_COLUMNS.map(() => '?').join(', ')})
              ON CONFLICT (player) DO UPDATE SET
-               ${ARCADE_COLUMNS.map((c) => `${c} = excluded.${c}`).join(', ')}`,
+               ${ARCADE_COLUMNS.map((c) =>
+                 // not told (an older client): the stored one stays
+                 c === 'death_times'
+                   ? `${c} = COALESCE(excluded.${c}, player_arcade.${c})`
+                   : `${c} = excluded.${c}`,
+               ).join(', ')}`,
           )
           .bind(t.id, ...arcade),
       );
@@ -545,7 +560,7 @@ export class D1StatsStore implements StatsStore {
     }
 
     /** A JSON column's entries summed by key over the active players. */
-    const summed = async (column: 'by_day' | 'durations' | 'deaths' | 'pieces') =>
+    const summed = async (column: 'by_day' | 'durations' | 'deaths' | 'pieces' | 'death_times') =>
       (
         await this.db
           .prepare(
@@ -580,6 +595,9 @@ export class D1StatsStore implements StatsStore {
     );
     const deaths: Record<string, number> = {};
     for (const r of await summed('deaths')) deaths[String(r.k)] = r.n;
+    // (json_each of a null column, an older client's, gives no row)
+    const deathTimes: Record<string, number> = {};
+    for (const r of await summed('death_times')) deathTimes[String(r.k)] = r.n;
     const pieces = (await summed('pieces'))
       .map((r) => ({ id: String(r.k), deaths: r.n }))
       .sort((x, y) => y.deaths - x.deaths || (x.id < y.id ? -1 : 1))
@@ -595,6 +613,7 @@ export class D1StatsStore implements StatsStore {
       durationsForms,
       medianMs: median === null ? null : median * ARCADE_BUCKET_MS,
       deaths,
+      deathTimes,
       pieces,
     };
   }
@@ -637,6 +656,7 @@ const ARCADE_COLUMNS = [
   'deaths',
   'pieces',
   'durations_forms',
+  'death_times',
 ] as const;
 
 /** A record as JSON, its keys sorted: the same values give the same text. */
@@ -655,6 +675,7 @@ function arcadeColumns(a: ArcadeTotals): (number | string | null)[] {
     a.durationsForms
       ? JSON.stringify({ touch: a.durationsForms.touch, desktop: a.durationsForms.desktop })
       : null,
+    a.deathTimes ? sortedJson(a.deathTimes) : null,
   ];
 }
 

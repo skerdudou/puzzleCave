@@ -1,4 +1,4 @@
-import { resolveThresholds, type Chapter, type LevelData } from '@puzzlecave/core';
+import { arcade, resolveThresholds, type Chapter, type LevelData } from '@puzzlecave/core';
 
 /** A histogram: [value, count] pairs, value ascending. */
 export type Histogram = [number, number][];
@@ -71,6 +71,11 @@ export interface StatsAggregates {
     medianMs: number | null;
     /** `${cause}:${phase}` → deaths */
     deaths: Record<string, number>;
+    /**
+     * `${cause}:${bucket}` → deaths, the 15 s buckets of `durations`; only the runs counted since
+     * the game counts it (missing from an older Worker)
+     */
+    deathTimes?: Record<string, number>;
     /** the 15 deadliest pieces, the deadliest first */
     pieces: { id: string; deaths: number }[];
   };
@@ -93,8 +98,11 @@ export function arcadeBucket(i: number): { tick: string; range: string } {
   return { tick: start, range: `${start}–${minSec((i + 1) * ARCADE_BUCKET_MS)}` };
 }
 
-/** The arcade's phases (the bands of the cave, in order) and causes of death, in French. */
-export const ARCADE_PHASES = ['Murs', 'Eau', 'Clés et portes', '13 rangées'] as const;
+/**
+ * The arcade's phases after the first (the bands of the cave: arcade.BANDS) and causes of death,
+ * in French.
+ */
+export const ARCADE_PHASES = ['Eau', 'Clés et portes', '13 rangées'] as const;
 export const ARCADE_CAUSES = [
   { cause: 'red', label: 'feu' },
   { cause: 'water', label: 'eau' },
@@ -109,16 +117,8 @@ export interface ArcadeView {
   runs: number;
   /** the median run's bucket ("0:45–1:00"), null without runs */
   median: string | null;
-  /** every death counted */
-  deaths: number;
-  /** one stacked bar per phase: its deaths by cause */
-  phases: {
-    name: string;
-    total: number;
-    parts: { cause: ArcadeCause; label: string; count: number }[];
-  }[];
-  /** the deadliest phase's deaths (the full length of a bar) */
-  maxPhase: number;
+  /** the deaths by the time into the run; null when the aggregates lack them (an older Worker) */
+  deathTimes: DeathTimes | null;
   /** the deadliest pieces; `label` the id, or a name for the open column */
   pieces: { id: string; label: string; deaths: number }[];
   /**
@@ -134,27 +134,82 @@ export const ARCADE_SCOPE = {
   lifetime: 'toutes les parties des joueurs actifs sur 30 jours',
 } as const;
 
+/**
+ * The arcade's deaths by the time into the run: per 15 s bucket, those of each cause and the
+ * runs still going at its start. Each run counted ends in one death, so the runs that reach a
+ * bucket are the deaths in it and after it.
+ */
+export interface DeathTimes {
+  /** the runs counted (each one death) */
+  runs: number;
+  /** the buckets shown, 0 to buckets − 1: up to the last death, and past the phases' marks */
+  buckets: number;
+  /** the runs still going at each bucket's start */
+  alive: number[];
+  series: {
+    cause: ArcadeCause;
+    label: string;
+    counts: number[];
+    /** the share of the runs going at the bucket's start that die there of this; null: none */
+    rates: (number | null)[];
+  }[];
+  /** where the fire enters each phase after the first (no clock picked), in buckets */
+  phases: { name: string; at: number }[];
+}
+
+/**
+ * The fewest runs going for a rate to be drawn: below, one death makes it jump (the last runs
+ * give 100 %); the tooltip and the table still give it.
+ */
+export const RATE_MIN_RUNS = 10;
+
+/** The deaths by time, from `${cause}:${bucket}` counts. */
+export function deathTimes(counts: Record<string, number>): DeathTimes {
+  const phases = ARCADE_PHASES.map((name, i) => ({
+    name,
+    at: arcade.redReachesMs(arcade.BANDS[i + 1]![0]) / ARCADE_BUCKET_MS,
+  }));
+  const raw = ARCADE_CAUSES.map(({ cause }) =>
+    Array.from({ length: ARCADE_BUCKETS }, (_, b) => counts[`${cause}:${b}`] ?? 0),
+  );
+  const total = (b: number) => raw.reduce((s, c) => s + c[b]!, 0);
+  let lastDeath = -1;
+  for (let b = 0; b < ARCADE_BUCKETS; b++) if (total(b) > 0) lastDeath = b;
+  const buckets = Math.min(ARCADE_BUCKETS, Math.max(lastDeath, Math.floor(phases.at(-1)!.at)) + 1);
+  const alive = new Array<number>(buckets).fill(0);
+  let going = 0;
+  for (let b = ARCADE_BUCKETS - 1; b >= 0; b--) {
+    going += total(b);
+    if (b < buckets) alive[b] = going;
+  }
+  return {
+    runs: going,
+    buckets,
+    alive,
+    series: ARCADE_CAUSES.map(({ cause, label }, i) => {
+      const c = raw[i]!.slice(0, buckets);
+      return {
+        cause,
+        label,
+        counts: c,
+        rates: c.map((n, b) => (alive[b]! > 0 ? n / alive[b]! : null)),
+      };
+    }),
+    phases,
+  };
+}
+
 /** The open column laid when no piece fits (world.ts OPEN_PIECE): not a piece, named for what it is. */
 const PIECE_LABELS: Record<string, string> = { open: 'raccord (colonne ouverte)' };
 
 /** The Arcade section's figures, or null when the aggregates have none (an older Worker). */
 export function arcadeView(a: StatsAggregates['arcade']): ArcadeView | null {
   if (!a) return null;
-  const phases = ARCADE_PHASES.map((name, phase) => {
-    const parts = ARCADE_CAUSES.map(({ cause, label }) => ({
-      cause,
-      label,
-      count: a.deaths[`${cause}:${phase}`] ?? 0,
-    }));
-    return { name, total: parts.reduce((s, p) => s + p.count, 0), parts };
-  });
   return {
     players: a.players,
     runs: a.runsByDay.reduce((s, d) => s + d.runs, 0),
     median: a.medianMs === null ? null : arcadeBucket(a.medianMs / ARCADE_BUCKET_MS).range,
-    deaths: phases.reduce((s, p) => s + p.total, 0),
-    phases,
-    maxPhase: Math.max(0, ...phases.map((p) => p.total)),
+    deathTimes: a.deathTimes ? deathTimes(a.deathTimes) : null,
     pieces: a.pieces.map((p) => ({ ...p, label: PIECE_LABELS[p.id] ?? p.id })),
     scope: { ...ARCADE_SCOPE },
   };

@@ -10,6 +10,7 @@ import {
   reachAt,
   rockWave,
   redSpeed,
+  redReachesMs,
   ROCKS_FROM_S,
   ROCK_TICKS,
   ROWS,
@@ -411,6 +412,14 @@ describe('arcade pieces and phases, for the statistics', () => {
   it('tells the phase of a column: the band it is in (walls, water, keys and doors, 13 rows)', () => {
     expect([0, 35, 36, 109, 110, 179, 180].map(phaseOfColumn)).toEqual([0, 0, 1, 1, 2, 2, 3]);
     expect(phaseOfColumn(-3)).toBe(0);
+  });
+
+  it('tells when the fire reaches a column, in whole ticks, later for a farther one', () => {
+    // the bands' starts: about 20 s, 56 s and 1 min 28 s (the speed's ramp)
+    expect([36, 110, 180].map((x) => Math.round(redReachesMs(x) / 1000))).toEqual([20, 56, 88]);
+    expect(redReachesMs(36) % TICK_MS).toBe(0);
+    expect(redReachesMs(-3)).toBe(0);
+    expect(redReachesMs(37)).toBeGreaterThan(redReachesMs(36));
   });
 });
 

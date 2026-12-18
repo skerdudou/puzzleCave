@@ -234,6 +234,7 @@ describe('arcade runs', () => {
           durations: [0, 0, 0, 1],
           deaths: { 'rock:2': 1 },
           pieces: { maze11: 1 },
+          deathTimes: { 'rock:3': 1 },
         }),
       }),
     );
@@ -248,6 +249,8 @@ describe('arcade runs', () => {
     expect([a.durations[0], a.durations[3], a.durations[39]]).toEqual([1, 1, 1]);
     expect(a.deaths).toEqual({ 'rock:2': 2, 'red:0': 1 });
     expect(a.pieces).toEqual({ maze11: 2, open: 1 });
+    // the cause and the duration bucket, the last taking the longer runs
+    expect(a.deathTimes).toEqual({ 'rock:3': 1, 'red:0': 1, 'rock:39': 1 });
     countArcadeRun(d, A, { ms: 1000, cause: 'water', phase: 1, piece: 'ford7' }, NOW + 3);
     expect(d.play!.devices[A]!.arcade!.bestMs).toBe(3_600_000);
   });
@@ -318,6 +321,7 @@ describe('arcade runs', () => {
             durations: [0, 1, 1, 1],
             deaths: { 'red:0': 1, 'water:1': 2 },
             pieces: { snake7: 2, ford7: 1 },
+            deathTimes: { 'water:2': 1, 'red:1': 1 },
           }),
         }),
         [C]: counts(),
@@ -331,8 +335,14 @@ describe('arcade runs', () => {
         durations: [1, 2, 1, 1],
         deaths: { 'red:0': 3, 'water:1': 2 },
         pieces: { start: 1, snake7: 3, ford7: 1 },
+        // only the device that counts them (its keys sorted)
+        deathTimes: { 'red:1': 1, 'water:2': 1 },
       }),
     );
+    expect(Object.keys(arcadeTotals(p)!.deathTimes!)).toEqual(['red:1', 'water:2']);
+    // no device counting them: none
+    delete p.devices[B]!.arcade!.deathTimes;
+    expect(arcadeTotals(p)!.deathTimes).toBeUndefined();
   });
 
   test('the totals list their keys sorted: the same totals, the same text, whatever the order', () => {
@@ -405,10 +415,12 @@ describe('arcade runs', () => {
             durations: [1, 2],
             deaths: { 'red:0': 1, 'rock:3': 2 },
             pieces: { a: 2, b: 1 },
+            deathTimes: { 'red:0': 1, 'rock:7': 2 },
           }),
         }),
       },
     });
+    // (x went through an older game: it lost its deathTimes, y's kept)
     expect(mergePlay(x, y)!.devices[A]!.arcade).toEqual(
       arcadeOf({
         runs: 3,
@@ -417,8 +429,11 @@ describe('arcade runs', () => {
         durations: [2, 2],
         deaths: { 'red:0': 2, 'rock:3': 2 },
         pieces: { a: 2, b: 1 },
+        deathTimes: { 'red:0': 1, 'rock:7': 2 },
       }),
     );
+    x.devices[A]!.arcade!.deathTimes = { 'red:0': 2 };
+    expect(mergePlay(x, y)!.devices[A]!.arcade!.deathTimes).toEqual({ 'red:0': 2, 'rock:7': 2 });
     // one copy without arcade runs: the other's
     const bare = play({ devices: { [A]: counts({ changed: 5 }) } });
     expect(mergePlay(bare, y)!.devices[A]!.arcade).toEqual(y.devices[A]!.arcade);
@@ -432,9 +447,17 @@ describe('arcade runs', () => {
       durations: [2],
       deaths: { 'water:1': 2 },
       pieces: { ford7: 2 },
+      deathTimes: { 'water:0': 2 },
     });
     const ok = play({ devices: { [A]: counts({ arcade: good }) } });
     expect(sanitisePlay(JSON.parse(JSON.stringify(ok)))).toEqual(ok);
+    // a bad deathTimes is dropped alone (added later: the rest of the counts kept)
+    for (const deathTimes of [{ 'water:40': 1 }, { 'fire:0': 1 }, { 'red:1': -1 }, 'x']) {
+      const { deathTimes: _, ...rest } = good;
+      expect(
+        sanitisePlay({ devices: { [A]: { ...counts(), arcade: { ...good, deathTimes } } } }),
+      ).toEqual(play({ devices: { [A]: counts({ arcade: rest }) } }));
+    }
     for (const bad of [
       { ...good, runs: -1 },
       { ...good, durations: [1.5] },

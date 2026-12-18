@@ -199,6 +199,20 @@ export function redSpeed(seconds: number): number {
   return Math.min(RED_SPEED_MAX, RED_SPEED + (RED_RAMP * (seconds - RED_START_S)) / 60);
 }
 
+/**
+ * When the red zone reaches column `x` (ms into the run), no clock picked: it advances as in
+ * ArcadeWorld.advance. A player still alive there went past it earlier (a clock delays it).
+ */
+export function redReachesMs(x: number): number {
+  let red = RED_START;
+  let tick = 0;
+  while (red < x) {
+    tick++;
+    red += redSpeed((tick * TICK_MS) / 1000) * (TICK_MS / 1000);
+  }
+  return tick * TICK_MS;
+}
+
 /** Rocks start falling at this many seconds into the run. */
 export const ROCKS_FROM_S = 60;
 /** How long a fallen rock bars its cell before it breaks, ticks (1 s). */

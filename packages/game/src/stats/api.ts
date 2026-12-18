@@ -63,6 +63,8 @@ export interface ArcadeTotals {
   deaths: Record<string, number>;
   /** piece id → deaths on it */
   pieces: Record<string, number>;
+  /** `${cause}:${bucket}` → deaths, the buckets of `durations` (absent before the first counted) */
+  deathTimes?: Record<string, number>;
 }
 
 /** The totals of a stats id: they replace the stored ones, unless the stored stamp is newer. */

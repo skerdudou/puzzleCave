@@ -437,6 +437,7 @@ describe('D1StatsStore', () => {
         },
         medianMs: null,
         deaths: {},
+        deathTimes: {},
         pieces: [],
       },
     });
@@ -571,6 +572,31 @@ describe('D1StatsStore', () => {
       [4, 2],
       [1, 5],
     ]);
+  });
+
+  it('the deaths by cause and duration bucket, summed; an older client keeps the stored ones', async () => {
+    const p = (n: number) => 'PPPPPPPPPPPPPPPPPPPP0' + n;
+    const runs = (deathTimes?: Record<string, number>, n = 3) => ({
+      runs: n,
+      bestMs: 1,
+      byDay: {},
+      durations: [n],
+      deaths: {},
+      pieces: {},
+      ...(deathTimes ? { deathTimes } : {}),
+    });
+    const send = (over: Partial<Totals>) => store.apply(batch(over), NOW, STATS_DAILY_ROWS);
+    await send({ id: p(1), arcade: runs({ 'red:0': 2, 'rock:5': 1 }) });
+    await send({ id: p(2), arcade: runs({ 'red:0': 1 }) });
+    // an older client: none
+    await send({ id: p(3), arcade: runs() });
+    const times = async () => (await store.aggregates(NOW, [])).arcade.deathTimes;
+    expect(await times()).toEqual({ 'red:0': 3, 'rock:5': 1 });
+    // p(1)'s save sent by an older game: its stored deaths by time stay
+    await send({ id: p(1), stamp: 2, arcade: runs(undefined, 4) });
+    expect(await times()).toEqual({ 'red:0': 3, 'rock:5': 1 });
+    await send({ id: p(1), stamp: 3, arcade: runs({ 'water:1': 1 }, 4) });
+    expect(await times()).toEqual({ 'red:0': 1, 'water:1': 1 });
   });
 
   it('the players, their days and their arcade best by device form', async () => {

@@ -59,6 +59,11 @@ export interface ArcadeTotals {
   deaths: Record<string, number>;
   /** piece id → deaths on it */
   pieces: Record<string, number>;
+  /**
+   * `${cause}:${bucket}` → deaths, the bucket that of `durations`; only the runs counted since the
+   * game counts it (absent from older clients)
+   */
+  deathTimes?: Record<string, number>;
 }
 
 /** The totals of a stats id: they replace the stored ones, unless the stored stamp is newer. */
@@ -103,6 +108,9 @@ const ARCADE_DEATH_KEYS = 12;
 const ARCADE_PIECES = 120;
 const MAX_ARCADE_RUNS = 10_000_000;
 const DEATH_KEY = /^(red|water|rock):[0-3]$/;
+/** a cause and a duration bucket, 0 to ARCADE_BUCKETS − 1 */
+const DEATH_TIME_KEY = /^(red|water|rock):([0-9]|[1-3][0-9])$/;
+const ARCADE_DEATH_TIME_KEYS = 3 * ARCADE_BUCKETS;
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const PIECE_KEY = /^[A-Za-z0-9_-]{1,32}$/;
 
@@ -220,6 +228,10 @@ function parseArcade(raw: unknown): ArcadeTotals | null {
   const pieces = keyedCounts(raw.pieces, PIECE_KEY, ARCADE_PIECES);
   if (!byDay || !deaths || !pieces) return null;
   const durationsForms = parseDurationsForms(raw.durationsForms, durations as number[]);
+  // an extra: a bad one is dropped, as are more deaths than runs
+  const times = keyedCounts(raw.deathTimes, DEATH_TIME_KEY, ARCADE_DEATH_TIME_KEYS);
+  const deathTimes =
+    times && Object.values(times).reduce((s, n) => s + n, 0) <= raw.runs ? times : null;
   return {
     runs: raw.runs,
     bestMs: raw.bestMs,
@@ -228,6 +240,7 @@ function parseArcade(raw: unknown): ArcadeTotals | null {
     ...(durationsForms ? { durationsForms } : {}),
     deaths,
     pieces,
+    ...(deathTimes ? { deathTimes } : {}),
   };
 }
 

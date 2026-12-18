@@ -6,6 +6,7 @@ import {
   SUMMARY_SETTINGS,
   arcadeBucket,
   arcadeView,
+  deathTimes,
   binHistogram,
   displayCap,
   formCounts,
@@ -424,22 +425,41 @@ describe('arcade', () => {
     expect(arcadeView(undefined)).toBeNull();
   });
 
-  it('the deaths by phase, stacked by cause (fire, water, rock), shares of all deaths', () => {
-    const v = arcadeView(arcade())!;
-    expect(v.deaths).toBe(11);
-    expect(v.phases.map((p) => [p.name, p.total])).toEqual([
-      ['Murs', 5],
-      ['Eau', 4],
-      ['Clés et portes', 2],
-      ['13 rangées', 0],
+  it('the deaths by time: per 15 s bucket and cause, the runs going, the rates', () => {
+    const v = deathTimes({ 'red:0': 2, 'water:1': 3, 'red:1': 1, 'rock:9': 4 });
+    expect(v.runs).toBe(10);
+    // up to the last death
+    expect(v.buckets).toBe(10);
+    expect(v.alive.slice(0, 3)).toEqual([10, 8, 4]);
+    expect(v.alive[9]).toBe(4);
+    const [red, water, rock] = v.series;
+    expect([red!.label, water!.label, rock!.label]).toEqual(['feu', 'eau', 'rocher']);
+    expect(red!.counts.slice(0, 2)).toEqual([2, 1]);
+    expect(red!.rates.slice(0, 2)).toEqual([0.2, 1 / 8]);
+    expect(water!.rates[1]).toBe(3 / 8);
+    expect(rock!.rates[9]).toBe(1);
+    // the fire's entry into each phase, in buckets (about 20 s, 56 s, 1 min 28 s)
+    expect(v.phases.map((p) => [p.name, Math.round(p.at * 15)])).toEqual([
+      ['Eau', 20],
+      ['Clés et portes', 56],
+      ['13 rangées', 88],
     ]);
-    expect(v.phases[1]!.parts).toEqual([
-      { cause: 'red', label: 'feu', count: 1 },
-      { cause: 'water', label: 'eau', count: 3 },
-      { cause: 'rock', label: 'rocher', count: 0 },
-    ]);
-    // the longest bar is the deadliest phase
-    expect(v.maxPhase).toBe(5);
+  });
+
+  it('the deaths by time: shown past the last phase; no runs going, no rate', () => {
+    const v = deathTimes({ 'red:0': 1 });
+    // the last phase's mark (1 min 28 s) in sight: buckets 0 to 5
+    expect(v.buckets).toBe(6);
+    expect(v.alive).toEqual([1, 0, 0, 0, 0, 0]);
+    expect(v.series[0]!.rates).toEqual([1, null, null, null, null, null]);
+    expect(deathTimes({}).runs).toBe(0);
+    // runs past the last bucket count in it
+    expect(deathTimes({ 'rock:39': 2 }).buckets).toBe(40);
+  });
+
+  it('the deaths by time only from a Worker that sends them', () => {
+    expect(arcadeView(arcade())!.deathTimes).toBeNull();
+    expect(arcadeView(arcade({ deathTimes: { 'red:2': 1 } }))!.deathTimes!.runs).toBe(1);
   });
 
   it('the deadliest pieces as the Worker ranked them, the open column named', () => {

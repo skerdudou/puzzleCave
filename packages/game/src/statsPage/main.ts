@@ -12,19 +12,21 @@ import {
   openDialog,
 } from './charts';
 import {
-  ARCADE_CAUSES,
   arcadeView,
   DETAIL_SETTINGS,
   formCounts,
   formTotals,
   formShares,
   levelRows,
+  RATE_MIN_RUNS,
   settingRows,
   SUMMARY_SETTINGS,
+  type DeathTimes,
   type LevelRow,
   type SettingRow,
   type StatsAggregates,
 } from './compute';
+import { deathsChart, type DeathsMode } from './deathsChart';
 import { drawPiece, pieceTiles, type PieceTiles } from './pieceArt';
 import './style.css';
 
@@ -180,7 +182,7 @@ function chapterBars(agg: StatsAggregates): HTMLElement {
 
 /**
  * The Arcade section (the players active in 30 days): players, runs and the median run, with the
- * charts of the players' best and of the runs per day; the deaths per phase, stacked by cause;
+ * charts of the players' best and of the runs per day; the deaths by cause over the run's time;
  * the deadliest pieces. Null when the aggregates have none (an older Worker).
  */
 function arcadeSection(agg: StatsAggregates): HTMLElement[] | null {
@@ -225,39 +227,7 @@ function arcadeSection(agg: StatsAggregates): HTMLElement[] | null {
     durations?.title,
   );
 
-  // the deaths: one bar per phase, a segment per cause, against the deadliest phase
-  const deaths = el('div', 'arcade-deaths');
-  const legend = el('p', 'legend');
-  for (const c of ARCADE_CAUSES) {
-    const key = el('span', 'key');
-    key.append(el('i', `swatch cause-${c.cause}`), document.createTextNode(c.label));
-    legend.append(key);
-  }
-  deaths.append(legend);
-  for (const p of v.phases) {
-    const row = el('div', 'bar');
-    const track = el('div', 'track stack');
-    for (const part of p.parts) {
-      if (part.count === 0) continue;
-      const seg = el('div', `seg cause-${part.cause}`);
-      seg.style.width = `${v.maxPhase > 0 ? (part.count / v.maxPhase) * 100 : 0}%`;
-      seg.title = `${p.name}, ${part.label} : ${part.count}`;
-      track.append(seg);
-    }
-    const nums = p.parts
-      .filter((part) => part.count > 0)
-      .map((part) => `${part.count} ${part.label}`)
-      .join(' · ');
-    row.append(el('span', 'name', p.name), track, el('span', 'nums', nums || '0'));
-    deaths.append(row);
-  }
-  deaths.append(
-    el(
-      'p',
-      'note',
-      `${v.deaths} morts sur ${lifetime} (pas seulement les 30 derniers jours), par phase de la grotte (murs, eau, clés et portes, 13 rangées) et par cause : la plus longue barre est la phase la plus meurtrière.`,
-    ),
-  );
+  const deaths = deathsBlock(v.deathTimes, lifetime);
 
   // the deadliest pieces: the piece under the player at death
   const pieces =
@@ -285,7 +255,7 @@ function arcadeSection(agg: StatsAggregates): HTMLElement[] | null {
       `Les parties par jour comptent les 30 derniers jours. Le meilleur temps, la partie médiane, les morts et les morceaux comptent ${lifetime} (depuis leur première partie).`,
     ),
     ul,
-    el('h3', undefined, 'Morts par phase et cause'),
+    el('h3', undefined, 'Morts par cause selon le temps de partie'),
     deaths,
     el('h3', undefined, 'Morceaux les plus meurtriers'),
     pieces,
@@ -294,6 +264,70 @@ function arcadeSection(agg: StatsAggregates): HTMLElement[] | null {
 }
 
 /** A piece's name, which opens its picture. */
+/**
+ * The arcade's deaths by the time into the run: the deaths or their rate (a toggle), drawn for the
+ * block's width and again when it changes.
+ */
+function deathsBlock(v: DeathTimes | null, lifetime: string): HTMLElement {
+  const block = el('div', 'arcade-deaths');
+  if (!v || v.runs === 0) {
+    block.append(
+      el(
+        'p',
+        undefined,
+        'Pas encore de données : le jeu note le moment de chaque mort depuis le 18 décembre 2026.',
+      ),
+    );
+    return block;
+  }
+  let mode: DeathsMode = 'count';
+  const toggle = el('div', 'toggle');
+  toggle.setAttribute('role', 'group');
+  toggle.setAttribute('aria-label', 'Afficher');
+  const buttons = (
+    [
+      ['count', 'Nombre de morts'],
+      ['rate', 'Taux de mort'],
+    ] as const
+  ).map(([m, label]) => {
+    const b = el('button', undefined, label);
+    b.type = 'button';
+    b.addEventListener('click', () => {
+      mode = m;
+      draw();
+    });
+    return [m, b] as const;
+  });
+  toggle.append(...buttons.map(([, b]) => b));
+  const holder = el('div');
+  const note = el('p', 'note');
+  let drawnWidth = -1;
+  const draw = () => {
+    for (const [m, b] of buttons) b.setAttribute('aria-pressed', String(m === mode));
+    drawnWidth = holder.clientWidth;
+    holder.replaceChildren(deathsChart(v, mode, drawnWidth));
+    note.textContent =
+      mode === 'count'
+        ? `Morts de chaque cause par tranche de 15 s de partie, sur ${v.runs} parties (${lifetime}, celles jouées depuis que le jeu note le moment de la mort). Moins de joueurs vont loin : les courbes baissent aussi pour cela, le taux le corrige.`
+        : `Parmi les parties encore en cours au début de chaque tranche de 15 s, la part qui y meurt de chaque cause (${v.runs} parties). Le taux n’est tracé que sur au moins ${RATE_MIN_RUNS} parties en cours (sur moins, une mort le fait bondir) : le survol et les valeurs le donnent partout.`;
+  };
+  // drawn once in the page (a width), then at each change of width only
+  new ResizeObserver(() => {
+    if (holder.clientWidth > 0 && holder.clientWidth !== drawnWidth) draw();
+  }).observe(holder);
+  block.append(
+    toggle,
+    holder,
+    note,
+    el(
+      'p',
+      'note',
+      'Les traits « ≈ » marquent le moment où le feu entre dans chaque phase sans horloge : le joueur y entre un peu avant, plus tard s’il prend des horloges.',
+    ),
+  );
+  return block;
+}
+
 function pieceButton(name: string, tiles: PieceTiles): HTMLButtonElement {
   const b = el('button', 'piece-btn', name);
   b.type = 'button';
