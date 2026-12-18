@@ -1094,7 +1094,13 @@ export class ArcadeScene extends Phaser.Scene {
   /** A broken rock's bits, flying off. */
   private crumble(x: number, y: number): void {
     for (let n = 0; n < 7; n++) {
-      const bit = this.add.rectangle(x * TILE + 8, y * TILE + 8, 2, 2, n % 2 ? 0x857b8f : 0x5b5266);
+      const bit = this.add.rectangle(
+        x * TILE + 8,
+        y * TILE + 8,
+        2,
+        2,
+        n % 2 ? ROCK_COLORS.l! : ROCK_COLORS.m!,
+      );
       this.world.add(bit);
       const a = (n / 7) * Math.PI * 2;
       this.tweens.add({
