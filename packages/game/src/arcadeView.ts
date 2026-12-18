@@ -64,6 +64,19 @@ export function followOffset(
   return Math.min(Math.max(0, room), Math.max(0, kept));
 }
 
+/** Room kept between the player and the view's left edge before the view goes back, columns. */
+export const RATCHET_ROOM = 1;
+
+/**
+ * The view's left edge (columns) as a ratchet: where it glides to (`followed`), but never back
+ * left of where it stands (`current`), so that walking back and forth does not swing the cave
+ * (the user, 2026-12-18: a view going back made one sick); it goes back only as far as keeps the
+ * player (at `px`, its sprite's place) RATCHET_ROOM in from its left edge.
+ */
+export function ratchetLeft(current: number, followed: number, px: number): number {
+  return Math.max(followed, Math.min(current, px - RATCHET_ROOM));
+}
+
 /** Columns past the view's left edge where the fire's glow at that edge is gone. */
 export const FIRE_GLOW_FADE = 20;
 /** Columns over which it comes on as the fire's front leaves the view. */

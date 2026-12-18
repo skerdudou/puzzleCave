@@ -6,6 +6,8 @@ import {
   fireGlow,
   fitWindow,
   followOffset,
+  ratchetLeft,
+  RATCHET_ROOM,
 } from './arcadeView';
 
 describe('fitWindow', () => {
@@ -135,5 +137,18 @@ describe('fireGlow', () => {
     expect(fireGlow(0.05)).toBeLessThan(0.15);
     for (let d = 0; d < 2; d += 0.01)
       expect(Math.abs(fireGlow(d + 0.01) - fireGlow(d))).toBeLessThan(0.03);
+  });
+});
+
+describe('ratchetLeft', () => {
+  test('goes right with the glide', () => {
+    expect(ratchetLeft(10, 12, 20)).toBe(12);
+  });
+  test('stays put when the glide would take it back left, the player well in view', () => {
+    expect(ratchetLeft(10, 8, 20)).toBe(10);
+  });
+  test('goes back only as far as keeps the player RATCHET_ROOM in from its left edge', () => {
+    expect(ratchetLeft(10, 5, 9.5)).toBe(9.5 - RATCHET_ROOM);
+    expect(ratchetLeft(10, 9, 9.5)).toBe(9);
   });
 });

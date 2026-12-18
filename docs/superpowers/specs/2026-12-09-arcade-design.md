@@ -22,7 +22,8 @@ seed and its moves, and ranked.
   40 at first, growing to 60 by column 170, barred like a wall (the user, 2026-12-15: twice the
   first reach of 20 to 30, to stop the lull at 30–45 s). The view keeps its size (half the reach plus the glimpse) and scrolls in
   that zone with the player: still in its first and last fifth, a smooth curve between, eased
-  (0.4 s); a darkened glimpse past the reach growing from 0 to 5 columns, and a red glow on the
+  (0.4 s), and a ratchet since 2026-12-18: it never goes back left but to keep the player one column in
+  from its left edge (going back and forth made one sick); a darkened glimpse past the reach growing from 0 to 5 columns, and a red glow on the
   view's left edge while the fire is out of sight.
 - **The cave**: hand-drawn pieces of 7, 9, 11 or 13 rows, upside-down flips allowed, no left-right
   mirror; the open band grows with the distance (7 rows, 9 from column 36, 11 from 110, 13 from

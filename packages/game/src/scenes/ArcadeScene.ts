@@ -3,7 +3,7 @@ import { arcade, type Dir } from '@puzzlecave/core';
 import { app } from '../app';
 import { ArcadeClock, type CountStep } from '../arcadeClock';
 import { ArcadeInput } from '../arcadeInput';
-import { cameraOffset, fireGlow, fitWindow, followOffset } from '../arcadeView';
+import { cameraOffset, fireGlow, fitWindow, followOffset, ratchetLeft } from '../arcadeView';
 import { setDebug } from '../debug';
 import { formatTime } from '../format';
 import { getLang, t, type MessageKey } from '../i18n';
@@ -767,7 +767,7 @@ export class ArcadeScene extends Phaser.Scene {
   private zoomTo(rows: number): void {
     const reach = reachAt(this.run.redX);
     const cols = BEHIND + viewReach(this.run.redX) / ZONE + preview(this.run.redX);
-    this.zoneCols = BEHIND + reach + preview(this.run.redX);
+    this.zoneCols = BEHIND + reach + this.run.gained + preview(this.run.redX);
     const win = fitWindow(this.freeSpace(), cols, rows);
     this.scale16 = Math.max(1 / TILE, win.scale / TILE);
     this.win = { cols, rows, x: win.x, y: win.y, w: win.w, h: win.h };
@@ -824,7 +824,7 @@ export class ArcadeScene extends Phaser.Scene {
     // before the run gets there. The fire's side, not the view's: the zoom never depends on
     // where the player stands. The reach the view is made for (viewReach), not the run's: the zoom
     // as it was before the reach was 60 all along.
-    const edge = this.run.redX + viewReach(this.run.redX);
+    const edge = this.run.redX + viewReach(this.run.redX) + this.run.gained;
     let rows = 0;
     for (let x = Math.floor(this.run.redX - BEHIND); x <= edge; x += 4)
       rows = Math.max(rows, bandAt(x).rows);
@@ -1084,6 +1084,8 @@ export class ArcadeScene extends Phaser.Scene {
     // the player's sprite and glides there (about 0.4 s), never so far behind that the player
     // leaves it. A new run (its menu, its countdown) starts in place: nothing glides at Play.
     this.zoneLeft = redNow - BEHIND;
+    // the zone as wide as the reach, and what the clocks gained on the fire
+    this.zoneCols = BEHIND + reachAt(r.redX) + r.gained + preview(r.redX);
     const fresh = !!this.menu && this.fresh;
     const at = this.player.x / TILE;
     const target = cameraOffset(at, this.zoneLeft, this.zoneCols, this.win.cols);
@@ -1096,6 +1098,14 @@ export class ArcadeScene extends Phaser.Scene {
         this.zoneCols - this.win.cols,
         at + 1 - this.zoneLeft - this.win.cols,
         at - this.zoneLeft,
+      );
+    // a ratchet: the view never goes back left but to keep the player in sight (the glide
+    // starts again from where the view stands), nor past the zone's right edge (the view
+    // widened as the cave opens)
+    if (!this.camSnap && !fresh)
+      this.camOffset = Math.min(
+        Math.max(0, this.zoneCols - this.win.cols),
+        ratchetLeft(this.camX, this.zoneLeft + this.camOffset, at) - this.zoneLeft,
       );
     this.camSnap = false;
     const offset = this.camOffset;

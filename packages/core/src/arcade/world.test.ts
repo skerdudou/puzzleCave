@@ -522,4 +522,27 @@ describe('arcade bonuses: a key, then a clock, every 100 columns', () => {
     expect(run.redX).toBeGreaterThan(red);
     expect(run.stillMs).toBe(0);
   });
+
+  it("a clock stops the fire, not the reach's edge: what it gains on the fire is kept for good", () => {
+    const run = new ArcadeRun(1);
+    run.makeUpTo(300);
+    const { x, y } = run.player;
+    const things = (run as unknown as { things: (string | null)[][] }).things;
+    things[x + 1]![y] = 'clock';
+    const limit = run.limitX;
+    run.move('right');
+    let paced = 0;
+    for (let i = 0; i < CLOCK_TICKS; i++) {
+      run.advance();
+      paced += redSpeed(run.seconds) * (TICK_MS / 1000);
+    }
+    // the fire still, the edge on at the fire's pace
+    expect(run.gained).toBeCloseTo(paced, 9);
+    expect(run.limitX).toBeGreaterThan(limit);
+    // the fire on again: the gain stays, the edge as far ahead of the fire as it got
+    const ahead = run.limitX - run.redX;
+    for (let i = 0; i < 400; i++) run.advance();
+    expect(run.gained).toBeCloseTo(paced, 9);
+    expect(run.limitX - run.redX).toBeGreaterThan(ahead - 1);
+  });
 });

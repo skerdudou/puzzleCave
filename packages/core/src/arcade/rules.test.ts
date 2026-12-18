@@ -82,6 +82,7 @@ describe('arcade rules', () => {
 });
 
 const PINNED = { rules: 2, behaviour: '02ecf22a' };
-// rules 2 changed in place on 2026-12-18 (a fallen rock bars its cell 1 s, not 2 s): the arcade
+// rules 2 changed in place on 2026-12-18 (a fallen rock bars its cell 1 s, not 2 s; a clock
+// stops the fire, not the reach's edge, its gain kept): the arcade
 // is in the preview only, so no frozen copy of the 2 s rules (the user's choice)
-const PINNED_CODE = { rules: 2, code: '73463776' };
+const PINNED_CODE = { rules: 2, code: 'ad84c9ae' };

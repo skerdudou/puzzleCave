@@ -72,7 +72,7 @@ const THING_OF: Record<string, Thing> = { B: 'block', k: 'key', D: 'door', c: 'c
 export const BONUS_EVERY = 100;
 /** The bonus of the k-th step (k from 1): a key, then a clock, in turn. */
 export const bonusOf = (k: number): Thing => (k % 2 === 1 ? 'key' : 'clock');
-/** How long a clock stops the fire (and the reach, tied to it): 5 s. */
+/** How long a clock stops the fire (the reach's edge goes on: ArcadeRun.gained): 5 s. */
 export const CLOCK_TICKS = 200;
 export type DeathCause = 'red' | 'water' | 'rock';
 export interface Pos {
@@ -277,6 +277,12 @@ export class ArcadeRun {
   keys = 0;
   /** the fire stands still up to this tick (clocks picked), included */
   stillUntil = 0;
+  /**
+   * Columns the reach has gained on the fire, for good: while the fire stands still (a clock),
+   * the reach's edge goes on at the fire's pace (the user, 2026-12-18: the first clock above all
+   * helps the player ahead, who gained nothing when the edge stood still too).
+   */
+  gained = 0;
   /** the next bonus step (BONUS_EVERY × it is the column its piece is laid from) */
   private nextBonus = 1;
   /** the strip, column by column: cells[x][y], and what stands on them, things[x][y] */
@@ -348,9 +354,9 @@ export class ArcadeRun {
     return Math.max(0, this.stillUntil - this.tick) * TICK_MS;
   }
 
-  /** The first column the player may not enter yet (reachAt ahead of the red front). */
+  /** The first column the player may not enter yet (reachAt and what the clocks gained, ahead of the red front). */
   get limitX(): number {
-    return Math.floor(this.redX + reachAt(this.redX));
+    return Math.floor(this.redX + reachAt(this.redX) + this.gained);
   }
 
   /** A move may be made now (alive, and the last one far enough back). */
@@ -426,7 +432,9 @@ export class ArcadeRun {
     this.events = null;
     this.tick++;
     // a clock picked: the fire stands still (the time, the rocks go on)
-    if (this.tick > this.stillUntil) this.redX += redSpeed(this.seconds) * (TICK_MS / 1000);
+    const step = redSpeed(this.seconds) * (TICK_MS / 1000);
+    if (this.tick > this.stillUntil) this.redX += step;
+    else this.gained += step;
     if (this.rocks.length) this.landRocks();
     if (this.fallen.length) this.breakRocks();
     this.checkRed();
