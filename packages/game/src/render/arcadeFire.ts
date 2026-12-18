@@ -31,16 +31,8 @@ const FLAMES_BACK = 12;
  * left edge (the view shows BEHIND of a column behind the front) with its tongues and its glow.
  */
 export const FIRE_SLIDE = 48;
-const FLAMES_PALETTE = ((): Uint8Array => {
-  // heat → colour: clear, deep red, red, orange, yellow, pale yellow; alpha rising early
-  const stops: [number, number, number, number, number][] = [
-    [0, 0, 0, 0, 0],
-    [4, 90, 8, 10, 140],
-    [10, 196, 34, 28, 230],
-    [18, 255, 106, 31, 255],
-    [27, 255, 194, 58, 255],
-    [FLAMES_MAX, 255, 244, 190, 255],
-  ];
+/** A heat → colour palette from its stops: [heat, r, g, b, alpha], blended between them. */
+const palette = (stops: [number, number, number, number, number][]): Uint8Array => {
   const out = new Uint8Array((FLAMES_MAX + 1) * 4);
   for (let v = 0; v <= FLAMES_MAX; v++) {
     let i = 0;
@@ -51,7 +43,32 @@ const FLAMES_PALETTE = ((): Uint8Array => {
       out[v * 4 + c] = Math.round(a[c + 1]! + (b[c + 1]! - a[c + 1]!) * k);
   }
   return out;
-})();
+};
+// heat → colour: clear, deep red, red, orange, yellow, pale yellow; alpha rising early
+const FLAMES_PALETTE = palette([
+  [0, 0, 0, 0, 0],
+  [4, 90, 8, 10, 140],
+  [10, 196, 34, 28, 230],
+  [18, 255, 106, 31, 255],
+  [27, 255, 194, 58, 255],
+  [FLAMES_MAX, 255, 244, 190, 255],
+]);
+/**
+ * The fire frozen (a clock picked), in master mode's cold (its colour #9be7ff): deep blue, blue,
+ * ice, pale ice, white.
+ */
+const FROST_PALETTE = palette([
+  [0, 0, 0, 0, 0],
+  [4, 18, 40, 110, 140],
+  [10, 40, 110, 205, 230],
+  [18, 110, 200, 255, 255],
+  [27, 190, 236, 255, 255],
+  [FLAMES_MAX, 240, 252, 255, 255],
+]);
+/** The frozen fire's simulation pace, of FLAMES_RATE: none (an ice statue of the flames). */
+const FROZEN_RATE = 0;
+const FIRE_COLD_TEX = 'ARCADE_FIRE_COLD';
+
 /** An ember flying off the fire: art px, art px a second, seconds left of `span`. */
 interface Ember {
   x: number;
@@ -82,13 +99,19 @@ export class ArcadeFire {
   private readonly fireBody = new Float32Array(FLAMES_H).fill(0.6);
   private embers: Ember[] = [];
   private lastFrame = 0;
+  /** how frozen the fire is, 0 (burning) to 1 (frozen: a clock picked); setFrost */
+  private frost = 0;
+  /** the palette the flames are painted with (FLAMES_PALETTE, or blended towards FROST_PALETTE) */
+  private readonly palette = Uint8Array.from(FLAMES_PALETTE);
+  private readonly coldHeat: Phaser.GameObjects.Image;
 
   constructor(private readonly scene: Phaser.Scene) {
     ArcadeFire.makeTextures(scene);
     this.heat = scene.add.image(0, 0, FIRE_TEX).setOrigin(0);
+    this.coldHeat = scene.add.image(0, 0, FIRE_COLD_TEX).setOrigin(0).setVisible(false);
     this.flames = scene.add.image(0, 0, FLAMES_TEX).setOrigin(0, 0);
     this.sparks = scene.add.graphics().setBlendMode(Phaser.BlendModes.ADD);
-    this.objects = [this.heat, this.flames, this.sparks];
+    this.objects = [this.heat, this.coldHeat, this.flames, this.sparks];
     // the flames already burning at the first frame: run ahead FLAMES_WARM steps (from cold,
     // they would grow a straight, even front for most of a second)
     for (let i = 0; i < FLAMES_WARM; i++) this.stepFlames();
@@ -101,9 +124,25 @@ export class ArcadeFire {
    */
   hide(): void {
     this.heat.setVisible(false);
+    this.coldHeat.setVisible(false);
     this.flames.setVisible(false);
     this.sparks.clear().setVisible(false);
     this.embers = [];
+  }
+
+  /**
+   * How frozen the fire is (a clock picked), 0 (burning) to 1 (frozen): its flames' colours
+   * blended towards ice, their pace slowed to none (an ice statue of the flames), its glow cold, no embers.
+   */
+  setFrost(k: number): void {
+    k = Math.min(1, Math.max(0, k));
+    if (k === this.frost) return;
+    this.frost = k;
+    for (let i = 0; i < this.palette.length; i++)
+      this.palette[i] = Math.round(
+        FLAMES_PALETTE[i]! + (FROST_PALETTE[i]! - FLAMES_PALETTE[i]!) * k,
+      );
+    this.paintFlames();
   }
 
   /**
@@ -125,15 +164,22 @@ export class ArcadeFire {
       const breath = 0.5 + 0.5 * Math.sin(t * 3.1);
       const reach = GLOW * (0.8 + 0.35 * breath);
       // the glow about the front (nothing behind the flames: only them)
+      const glowAlpha = 0.8 + 0.2 * breath;
       this.heat
         .setPosition(front - FLAMES_BACK, 0)
         .setDisplaySize(FLAMES_BACK + reach, h)
-        .setAlpha(0.8 + 0.2 * breath);
+        .setAlpha(glowAlpha * (1 - this.frost));
+      this.coldHeat
+        .setPosition(front - FLAMES_BACK, 0)
+        .setDisplaySize(FLAMES_BACK + reach, h)
+        .setAlpha(glowAlpha * this.frost);
       // the flames: their simulation stepped at its pace, drawn soft from their root
-      this.fireClock += dt;
+      // freezing: the flames' pace slowing down, to none once frozen (an ice statue)
+      const rate = FLAMES_RATE * (1 - (1 - FROZEN_RATE) * this.frost);
+      this.fireClock = rate > 0 ? this.fireClock + dt : 0;
       let stepped = false;
-      while (this.fireClock >= 1 / FLAMES_RATE) {
-        this.fireClock -= 1 / FLAMES_RATE;
+      while (this.fireClock >= 1 / rate) {
+        this.fireClock -= 1 / rate;
         this.stepFlames();
         stepped = true;
       }
@@ -141,8 +187,8 @@ export class ArcadeFire {
       this.flames
         .setPosition(front - FLAMES_BACK - FLAMES_BODY * 2, 0)
         .setDisplaySize(FLAMES_W * 2, h);
-      // embers: born at the front, drifting right and up, fading
-      if (Math.random() < dt * 28)
+      // embers: born at the front, drifting right and up, fading (none once frozen)
+      if (Math.random() < dt * 28 * (1 - this.frost))
         this.embers.push({
           x: front + Math.random() * 4,
           y: Math.random() * h,
@@ -153,6 +199,7 @@ export class ArcadeFire {
         });
     }
     this.flames.setVisible(shown);
+    this.coldHeat.setVisible(shown && this.frost > 0);
     // the embers glow: a soft halo, then the spark itself (added light, so they shine)
     const s = this.sparks.clear();
     this.embers = this.embers.filter((e) => (e.life += dt) < e.span);
@@ -225,7 +272,7 @@ export class ArcadeFire {
     const img = tex.getContext().createImageData(FLAMES_W, FLAMES_H);
     const heat = this.fireHeat;
     for (let i = 0; i < heat.length; i++)
-      img.data.set(FLAMES_PALETTE.subarray(heat[i]! * 4, heat[i]! * 4 + 4), i * 4);
+      img.data.set(this.palette.subarray(heat[i]! * 4, heat[i]! * 4 + 4), i * 4);
     tex.getContext().putImageData(img, 0, 0);
     tex.refresh();
   }
@@ -240,19 +287,23 @@ export class ArcadeFire {
         .createCanvas(FLAMES_TEX, FLAMES_W, FLAMES_H)!
         .setFilter(Phaser.Textures.FilterMode.LINEAR);
     }
-    if (scene.textures.exists(FIRE_TEX)) return;
-    const w = 64;
-    const tex = scene.textures.createCanvas(FIRE_TEX, w, 4)!;
-    const ctx = tex.getContext();
-    const grad = ctx.createLinearGradient(0, 0, w, 0);
     // from the flames' root (clear: only the flames behind the front), the front at
-    // FLAMES_BACK / (FLAMES_BACK + GLOW) of the way, fading out past it
+    // FLAMES_BACK / (FLAMES_BACK + GLOW) of the way, fading out past it; warm, and frozen (cold)
     const f = FLAMES_BACK / (FLAMES_BACK + GLOW);
-    grad.addColorStop(0, 'rgba(255, 120, 35, 0)');
-    grad.addColorStop(f, 'rgba(255, 130, 40, 0.45)');
-    grad.addColorStop(1, 'rgba(255, 110, 30, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, 4);
-    tex.refresh();
+    const glow = (key: string, [back, atFront, past]: [string, string, string]) => {
+      if (scene.textures.exists(key)) return;
+      const w = 64;
+      const tex = scene.textures.createCanvas(key, w, 4)!;
+      const ctx = tex.getContext();
+      const grad = ctx.createLinearGradient(0, 0, w, 0);
+      grad.addColorStop(0, `rgba(${back}, 0)`);
+      grad.addColorStop(f, `rgba(${atFront}, 0.45)`);
+      grad.addColorStop(1, `rgba(${past}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, 4);
+      tex.refresh();
+    };
+    glow(FIRE_TEX, ['255, 120, 35', '255, 130, 40', '255, 110, 30']);
+    glow(FIRE_COLD_TEX, ['110, 200, 255', '130, 210, 255', '100, 190, 255']);
   }
 }

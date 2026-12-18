@@ -94,3 +94,7 @@ export function fireGlow(behind: number): number {
   const on = k * k * (3 - 2 * k);
   return on * Math.max(0, 1 - behind / FIRE_GLOW_FADE);
 }
+
+/** Moves `from` towards `to` by at most `step` (a fade coming and going). */
+export const approach = (from: number, to: number, step: number): number =>
+  from < to ? Math.min(to, from + step) : Math.max(to, from - step);

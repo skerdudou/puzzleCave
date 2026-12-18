@@ -4,9 +4,17 @@ import { KeyHunt, arcadeEarned, atTheEdge } from '../achievements';
 import { app } from '../app';
 import { ArcadeClock, type CountStep } from '../arcadeClock';
 import { ArcadeInput } from '../arcadeInput';
-import { cameraOffset, fireGlow, fitWindow, followOffset, ratchetLeft } from '../arcadeView';
+import {
+  approach,
+  cameraOffset,
+  fireGlow,
+  fitWindow,
+  followOffset,
+  ratchetLeft,
+} from '../arcadeView';
 import { setDebug } from '../debug';
 import { formatTime } from '../format';
+import { prefersReducedMotion } from '../medalReveal';
 import { getLang, t, type MessageKey } from '../i18n';
 import { DpadControl } from '../input/dpadControl';
 import { onSceneKeyDown } from '../input/sceneKeys';
@@ -81,6 +89,20 @@ const GLOW_CELLS = 2.5;
 const GLOW_ALPHA = 0.6;
 /** Its texture: a smooth gradient (orange at the edge, red, fading into the cave), stretched. */
 const GLOW_TEX = 'ARCADE_EDGE_GLOW';
+/** The same, cold: while a clock holds the fire (master mode's colour). */
+const GLOW_COLD_TEX = 'ARCADE_EDGE_GLOW_COLD';
+/** Master mode's colour: the cold of a clock holding the fire (the seconds left, the player's trail). */
+const FROST_COLOR = '#9be7ff';
+/** The cold comes and goes over this long, ms (a clock picked, the fire on again). */
+const FROST_FADE_MS = 300;
+/**
+ * While a clock holds the fire the player moves as if time stood still for all else: a trail of
+ * afterimages behind them, cold, one every GHOST_EVERY art px walked, each fading over GHOST_MS.
+ */
+const GHOST_EVERY = 4;
+const GHOST_MS = 280;
+const GHOST_ALPHA = 0.5;
+const GHOST_TINT = 0x9be7ff;
 /**
  * Columns shown past the reach (darkened: a glimpse of what comes), none at first, PREVIEW_MAX
  * once the cave is at its widest (where the reach stops growing too).
@@ -216,6 +238,13 @@ export class ArcadeScene extends Phaser.Scene {
   private world!: Phaser.GameObjects.Container;
   private pages: ArcadePages | null = null;
   private fire!: ArcadeFire;
+  /** how cold, 0 to 1: a clock holding the fire */
+  private frostK = 0;
+  /** motion reduced (the system's setting, read at each run): no trail */
+  private reducedMotion = false;
+  /** where the player's last afterimage was left (art px) */
+  private ghostAt = { x: 0, y: 0 };
+  private glowCold!: Phaser.GameObjects.Image;
   private blocks = new Map<string, Phaser.GameObjects.Image>();
   /** the barrels sunk in the water (the cell stays drawn as water), their splashes and ripples */
   private sunk: SunkBarrels | null = null;
@@ -448,6 +477,9 @@ export class ArcadeScene extends Phaser.Scene {
     // the fire out of sight: its glow on the view's edge, over the cave, under all the rest
     this.makeGlowTexture();
     this.glow = this.add.image(0, 0, GLOW_TEX).setOrigin(0).setDepth(3).setVisible(false);
+    this.glowCold = this.add.image(0, 0, GLOW_COLD_TEX).setOrigin(0).setDepth(3).setVisible(false);
+    this.frostK = 0;
+    this.reducedMotion = prefersReducedMotion();
     const band = this.add.rectangle(0, 0, 1, 1, COLORS.bg).setOrigin(0).setName('band');
     this.timeText = this.add.text(px(12), px(10), '', textStyle(16, COLORS.accent));
     this.keysText = this.add
@@ -456,7 +488,7 @@ export class ArcadeScene extends Phaser.Scene {
       .setDepth(6);
     this.stillIcon = this.add.image(0, px(20), 'CLOCK').setOrigin(0, 0.5).setDepth(6);
     this.stillText = this.add
-      .text(0, px(20), '', textStyle(12, COLORS.accent))
+      .text(0, px(20), '', textStyle(12, FROST_COLOR))
       .setOrigin(0, 0.5)
       .setDepth(6);
     this.bestText = this.add.text(0, px(12), '', textStyle(11, COLORS.dim)).setOrigin(1, 0);
@@ -1155,6 +1187,11 @@ export class ArcadeScene extends Phaser.Scene {
     // during the countdown the flames slide in from the window's left edge, in place at "GO !"
     // (drawn only: the run's fire has not moved); none on the menu over a cave not played yet
     const slide = FIRE_SLIDE * (1 - easeOut(this.clock.progress));
+    // the cold while a clock holds the fire: coming and going over FROST_FADE_MS
+    const cold = !fresh && r.status === 'playing' && r.stillMs > 0 ? 1 : 0;
+    this.frostK = approach(this.frostK, cold, dt / FROST_FADE_MS);
+    this.fire.setFrost(this.frostK);
+    this.trail();
     if (!fresh) this.fire.draw(redNow * TILE - slide, (this.camX - 1) * TILE);
     const glow = fresh ? 0 : fireGlow(this.camX - redNow);
     this.drawGlow(glow);
@@ -1193,6 +1230,34 @@ export class ArcadeScene extends Phaser.Scene {
   }
 
   /**
+   * While a clock holds the fire, the player's trail: an afterimage left every GHOST_EVERY art px
+   * walked, cold, fading (under the player, who stays sharp). None when motion is reduced.
+   */
+  private trail(): void {
+    const p = this.player;
+    const walked = Math.hypot(p.x - this.ghostAt.x, p.y - this.ghostAt.y);
+    if (this.frostK <= 0 || this.reducedMotion || walked < GHOST_EVERY) {
+      if (walked >= GHOST_EVERY || this.frostK <= 0) this.ghostAt = { x: p.x, y: p.y };
+      return;
+    }
+    this.ghostAt = { x: p.x, y: p.y };
+    const ghost = this.add
+      .image(p.x, p.y, p.texture.key)
+      .setOrigin(p.originX, p.originY)
+      .setScale(p.scaleX, p.scaleY)
+      .setFlipX(p.flipX)
+      .setTint(GHOST_TINT)
+      .setAlpha(GHOST_ALPHA * this.frostK);
+    this.world.addAt(ghost, this.world.getIndex(p));
+    this.tweens.add({
+      targets: ghost,
+      alpha: 0,
+      duration: GHOST_MS,
+      onComplete: () => ghost.destroy(),
+    });
+  }
+
+  /**
    * The red glow on the view's left edge while the fire is out of sight (`strength` 0 to 1,
    * fireGlow), breathing as the fire's own: a smooth gradient over the window's left cells
    * (GLOW_TEX, stretched, filtered soft), fading into the cave. Screen space, in the window:
@@ -1201,33 +1266,52 @@ export class ArcadeScene extends Phaser.Scene {
   private drawGlow(strength: number): void {
     if (strength <= 0) {
       this.glow.setVisible(false);
+      this.glowCold.setVisible(false);
       return;
     }
     const breath = 0.5 + 0.5 * Math.sin((this.time.now / 1000) * 3.1);
     const w = Math.min(this.win.w / 3, GLOW_CELLS * TILE * this.scale16);
-    this.glow
-      .setVisible(true)
-      .setPosition(Math.ceil(this.win.x), this.win.y)
-      .setDisplaySize(w, this.win.h)
-      .setAlpha(GLOW_ALPHA * strength * (0.8 + 0.2 * breath));
+    const alpha = GLOW_ALPHA * strength * (0.8 + 0.2 * breath);
+    // warm, or cold while a clock holds the fire (the two blended as the cold comes and goes)
+    for (const [img, k] of [
+      [this.glow, 1 - this.frostK],
+      [this.glowCold, this.frostK],
+    ] as const)
+      img
+        .setVisible(k > 0)
+        .setPosition(Math.ceil(this.win.x), this.win.y)
+        .setDisplaySize(w, this.win.h)
+        .setAlpha(alpha * k);
   }
 
-  /** The edge glow's gradient: orange at the edge, red, its alpha falling as (1 − x)². */
+  /**
+   * The edge glow's gradient: orange at the edge, red, its alpha falling as (1 − x)²; and its
+   * cold one (GLOW_COLD_TEX): pale ice at the edge, deep blue further in.
+   */
   private makeGlowTexture(): void {
-    if (this.textures.exists(GLOW_TEX)) return;
+    this.makeGlowGradient(GLOW_TEX, [255, 74, 28], [196, 34, 28]);
+    this.makeGlowGradient(GLOW_COLD_TEX, [190, 236, 255], [60, 130, 220]);
+  }
+
+  private makeGlowGradient(
+    key: string,
+    [r0, g0, b0]: [number, number, number],
+    [r1, g1, b1]: [number, number, number],
+  ): void {
+    if (this.textures.exists(key)) return;
     const w = 64;
-    const tex = this.textures.createCanvas(GLOW_TEX, w, 4)!;
+    const tex = this.textures.createCanvas(key, w, 4)!;
     tex.setFilter(Phaser.Textures.FilterMode.LINEAR);
     const ctx = tex.getContext();
     const grad = ctx.createLinearGradient(0, 0, w, 0);
     for (let i = 0; i <= 8; i++) {
       const x = i / 8;
       const k = (1 - x) * (1 - x);
-      // orange at the very edge, red further in
+      // the edge's colour at the very edge, the deeper one further in
       const t = Math.min(1, x * 3);
-      const r = Math.round(255 + (196 - 255) * t);
-      const g = Math.round(74 + (34 - 74) * t);
-      const b = Math.round(28 + (28 - 28) * t);
+      const r = Math.round(r0 + (r1 - r0) * t);
+      const g = Math.round(g0 + (g1 - g0) * t);
+      const b = Math.round(b0 + (b1 - b0) * t);
       grad.addColorStop(x, `rgba(${r}, ${g}, ${b}, ${k.toFixed(3)})`);
     }
     ctx.fillStyle = grad;

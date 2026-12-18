@@ -8,6 +8,7 @@ import {
   followOffset,
   ratchetLeft,
   RATCHET_ROOM,
+  approach,
 } from './arcadeView';
 
 describe('fitWindow', () => {
@@ -150,5 +151,15 @@ describe('ratchetLeft', () => {
   test('goes back only as far as keeps the player RATCHET_ROOM in from its left edge', () => {
     expect(ratchetLeft(10, 5, 9.5)).toBe(9.5 - RATCHET_ROOM);
     expect(ratchetLeft(10, 9, 9.5)).toBe(9);
+  });
+});
+
+describe('approach', () => {
+  test('moves towards the target by the step, never past it', () => {
+    expect(approach(0, 1, 0.25)).toBe(0.25);
+    expect(approach(0.9, 1, 0.25)).toBe(1);
+    expect(approach(1, 0, 0.25)).toBe(0.75);
+    expect(approach(0.1, 0, 0.25)).toBe(0);
+    expect(approach(0.5, 0.5, 0.25)).toBe(0.5);
   });
 });
