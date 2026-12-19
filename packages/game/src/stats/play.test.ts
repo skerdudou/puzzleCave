@@ -270,6 +270,27 @@ describe('arcade runs', () => {
     expect(a.pieces).toEqual({ maze11: 1 });
   });
 
+  test('a run given up counts as a run, its cause quit: never the best, never its piece', () => {
+    const d = defaultSave();
+    countArcadeRun(d, A, { ms: 9000, cause: 'rock', phase: 0, piece: 'maze11' }, NOW);
+    countArcadeRun(d, A, { ms: 47_000, cause: 'quit', phase: 2, piece: 'ford7' }, NOW + 1);
+    const a = d.play!.devices[A]!.arcade!;
+    expect(a.runs).toBe(2);
+    expect(a.bestMs).toBe(9000);
+    expect(a.byDay).toEqual({ [day(NOW)]: 2 });
+    expect(a.durations[3]).toBe(1);
+    expect(a.deaths).toEqual({ 'rock:0': 1, 'quit:2': 1 });
+    expect(a.deathTimes).toEqual({ 'rock:0': 1, 'quit:3': 1 });
+    expect(a.pieces).toEqual({ maze11: 1 });
+    // given up on the start: nowhere, as a death there
+    countArcadeRun(d, A, { ms: 2000, cause: 'quit', phase: 0, piece: arcade.START_PIECE }, NOW + 2);
+    expect(d.play!.devices[A]!.arcade!.runs).toBe(2);
+    // read back from a save: the quit keys kept
+    const back = sanitisePlay(JSON.parse(JSON.stringify(d.play)))!.devices[A]!.arcade!;
+    expect(back.deaths).toEqual(a.deaths);
+    expect(back.deathTimes).toEqual(a.deathTimes);
+  });
+
   test("the run's end as the core has it: the cause, the phase and the piece under the player", () => {
     const run = new arcade.ArcadeRun(7);
     run.makeUpTo(200);
@@ -284,6 +305,10 @@ describe('arcade runs', () => {
       piece: run.pieceAt(150),
     });
     expect(arcadeRunEnd(run).piece).not.toBe('');
+    // given up: the cause quit, whatever the core says
+    run.status = 'playing';
+    run.cause = null;
+    expect(arcadeRunEnd(run, true).cause).toBe('quit');
   });
 
   test('byDay keeps the last 30 days only', () => {

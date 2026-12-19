@@ -293,7 +293,7 @@ test('standing still, the fire ends the run; R starts a new run; Escape gives it
   await waitScene(page, 'Menu');
 });
 
-test('a run given up counts nowhere: no best, nothing sent, no statistics; a death on the start counts in no statistics', async ({
+test('a run given up: no best, nothing sent; given up or lost on the start, no statistics', async ({
   page,
 }) => {
   await preload(page, participating);
@@ -363,6 +363,73 @@ test('the arcade menu: Ranking and back return to it, Menu and Escape go to the 
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await waitScene(page, 'ArcadeRanking');
+});
+
+test("the heading's ✕ gives the run up, as Escape; past the start, counted as a run given up", async ({
+  page,
+}) => {
+  await preload(page);
+  await openArcadeMenu(page);
+  // on the menu: no ✕ (its panel has Menu)
+  expect(((await field(page, 'arcadeHud')) as Pc).quit).toBeUndefined();
+  await clickButton(page, 'arcadePlay');
+  await live(page, 40);
+  // the player put on a piece (the console's run): a run given up there counts
+  const piece = await page.evaluate(() => {
+    const run = (window as unknown as { arcadeRun: arcade.ArcadeRun }).arcadeRun;
+    run.player.x = 60;
+    return run.pieceAt(60);
+  });
+  expect(piece).not.toBe(arcade.START_PIECE);
+  const [x, y] = ((await field(page, 'arcadeHud')) as Record<string, [number, number]>).quit!;
+  await page.mouse.click(x, y);
+  await expect
+    .poll(async () => ((await field(page, 'arcadeOver')) as Over | null)?.cause)
+    .toBe('quit');
+  await waitMenu(page);
+  expect(((await field(page, 'arcadeHud')) as Pc).quit).toBeUndefined();
+  // the statistics: one run, given up (no best, no piece)
+  await expect
+    .poll(async () => {
+      const save = await storedSave(page);
+      return Object.values(save?.play?.devices ?? {}).map((d) => d.arcade);
+    })
+    .toEqual([
+      expect.objectContaining({ runs: 1, bestMs: 0, pieces: {}, deathTimes: { 'quit:0': 1 } }),
+    ]);
+});
+
+test('the arcade ranking, a phone turned: the board fetched shown again, still scrolling', async ({
+  page,
+}) => {
+  const rows = Array.from({ length: 40 }, (_, i) => ({
+    by: 'ABC',
+    ticks: 9000 - i * 100,
+    at: AT + i,
+  }));
+  await mockWorker(page, { rows });
+  await page.setViewportSize({ width: 360, height: 740 });
+  await preload(page);
+  await openArcadeMenu(page);
+  await clickButton(page, 'arcadeRanking');
+  await waitScene(page, 'ArcadeRanking');
+  await expect.poll(() => field(page, 'arcadeRankingState')).toBe('rows');
+  // landscape, then portrait again: laid out again at once each time (not left loading)
+  for (const size of [
+    { width: 740, height: 360 },
+    { width: 360, height: 740 },
+  ]) {
+    // marked stale: only the layout made for the new size writes it again
+    await page.evaluate(() => {
+      (window as unknown as { __pc: Pc }).__pc.arcadeRankingState = 'stale';
+    });
+    await page.setViewportSize(size);
+    await expect.poll(() => field(page, 'arcadeRankingState')).toBe('rows');
+    expect(((await field(page, 'arcadeRankingRows')) as unknown[]).length).toBe(40);
+  }
+  // the list still scrolls (End: to its bottom)
+  await page.keyboard.press('End');
+  await expect.poll(() => field(page, 'arcadeRankingScrollY')).toBeGreaterThan(0);
 });
 
 test('the arcade menu shows the best after a run, with its place', async ({ page }) => {

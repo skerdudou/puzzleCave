@@ -86,6 +86,17 @@ const PODIUM = [
   '###.#####.###',
   '#############',
 ];
+/** The saved solution's lightbulb ('#'), where its word does not fit the row (author mode). */
+const BULB = [
+  '...#####...',
+  '..#######..',
+  '..#######..',
+  '..#######..',
+  '...#####...',
+  '....###....',
+  '...........',
+  '....###....',
+];
 /** The camera's width without the "+" (its small copy on a level's tile). */
 const CAMERA_W = 11;
 
@@ -527,6 +538,8 @@ export class SelectScene extends Phaser.Scene {
     let ranking: Phaser.GameObjects.Text | undefined;
     /** a button added to the row later (the saved solution's, read asynchronously); null: the band */
     let addToRow: ((b: Phaser.GameObjects.Text) => boolean) | null = null;
+    /** the row's Ranking word made its podium, for room on the row; false: nothing to shrink */
+    let shrinkRow: () => boolean = () => false;
     if (side) {
       // a low screen: in the band, from its right edge: Master, Play, the camera, Ranking
       if (master === 'open') inBand(this.button(0, 0, t('master'), () => this.play('master'), 14));
@@ -559,8 +572,8 @@ export class SelectScene extends Phaser.Scene {
           b.setX(x + b.width / 2);
           x += b.width + gap;
         }
-        camera.emit('placed');
-        ranking?.emit('placed');
+        // the icons drawn where their buttons now stand
+        for (const b of row) b.emit('placed');
       };
       place();
       // on the row too when it fits the column, the row laid out again (else in the band)
@@ -572,6 +585,15 @@ export class SelectScene extends Phaser.Scene {
         }
         row.pop();
         return false;
+      };
+      shrinkRow = () => {
+        if (ranking?.name !== 'ranking') return false;
+        const i = row.indexOf(ranking);
+        ranking.destroy();
+        row[i] = ranking = this.rankingIconButton(y);
+        place();
+        setDebug({ rankingIcon: true });
+        return true;
       };
       playButton = row[0]!;
     }
@@ -599,9 +621,25 @@ export class SelectScene extends Phaser.Scene {
       const id = level.id;
       void savedSolution(id).then((sol) => {
         if (!sol || !this.sys.isActive() || this.currentId() !== id) return;
-        const b = this.button(icx, y, t('replaySaved'), () => this.replaySaved(), 12);
-        if (!addToRow?.(b)) inBand(b);
+        let b = this.button(icx, y, t('replaySaved'), () => this.replaySaved(), 12);
+        if (addToRow && !addToRow(b)) {
+          // too wide for the row with its word (a phone held upright): a lightbulb (the band at
+          // the top has no room for it either there)
+          b.destroy();
+          b = this.iconButton(
+            y,
+            'replaySaved',
+            () => void this.replaySaved(),
+            BULB,
+            (ch) => ch === '#',
+            COLORS.text,
+            COLORS.accent,
+          );
+          // still too wide: Ranking's word a podium too
+          if (!addToRow(b) && !(shrinkRow() && addToRow(b))) inBand(b).emit('placed');
+        } else if (!addToRow) inBand(b);
         b.setName('replaySaved');
+        setDebug({ replaySavedIcon: b.text === ' ' });
         publish();
       });
     }

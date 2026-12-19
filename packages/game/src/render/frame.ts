@@ -27,7 +27,7 @@ export function steppedFrame(w: number, h: number, u: number, pressed = false): 
   ];
 }
 
-/** The 7×7 pixel icons of the HUD's Undo and Restart, a row per line ('#': filled). */
+/** The 7×7 pixel icons of the HUD's buttons, a row per line ('#': filled). */
 const ICONS = {
   // a hooked arrow pointing back (left), its tail curling down and back under it
   undo: ['..#....', '.#####.', '..#...#', '......#', '......#', '.....#.', '.####..'],
@@ -36,6 +36,8 @@ const ICONS = {
   // full screen: four corners pointing out; leaving it: four corners pointing in
   fullscreen: ['###.###', '#.....#', '#.....#', '.......', '#.....#', '#.....#', '###.###'],
   fullscreenExit: ['.#...#.', '.#...#.', '##...##', '.......', '##...##', '.#...#.', '.#...#.'],
+  // the arcade's run given up: a cross
+  quit: ['#.....#', '.#...#.', '..#.#..', '...#...', '..#.#..', '.#...#.', '#.....#'],
 } as const;
 
 /** The filled [column, row] cells of a 7×7 HUD icon. */

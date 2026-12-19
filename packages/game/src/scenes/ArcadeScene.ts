@@ -16,6 +16,7 @@ import { setDebug } from '../debug';
 import { formatTime } from '../format';
 import { prefersReducedMotion } from '../medalReveal';
 import { getLang, t, type MessageKey } from '../i18n';
+import { fullscreenEnv, isFullscreen, offersFullscreen, toggleFullscreen } from '../fullscreen';
 import { DpadControl } from '../input/dpadControl';
 import { onSceneKeyDown } from '../input/sceneKeys';
 import { syncMusic } from '../music';
@@ -26,6 +27,7 @@ import { arcadeRows } from '../records/arcadeBoard';
 import { arcadeSubmission, sendArcadeRun, type ArcadeSendOutcome } from '../records/arcadeSend';
 import { ArcadeFire, FIRE_SLIDE } from '../render/arcadeFire';
 import { ArcadePages } from '../render/arcadePages';
+import { iconPixels } from '../render/frame';
 import { playerArt } from '../render/playerArt';
 import { SunkBarrels } from '../render/sunkBarrels';
 import { SMOOTH_FACTOR, SPRITE_PAD, addPixels, smoothKey, smoothSprite } from '../render/smoothing';
@@ -39,6 +41,7 @@ import {
   KeyFocus,
   copyToClipboard,
   dpr,
+  hex,
   makeButton,
   px,
   sameWidth,
@@ -191,9 +194,9 @@ const easeOut = (p: number): number => 1 - (1 - p) ** 3;
  * The scene opens on its menu: the next run's cave already drawn, the player at the start, no
  * fire and nothing ticking, under a panel like the end screen's (the title, the player's best and
  * place, Play, Ranking and Menu). Play starts the countdown on that same cave. Escape during a
- * run gives it up (a rock falls on the player; it counts nowhere), and the menu shows over the
- * cave as it is; Play then starts a new run on a new cave. The run's end screen leaves for the
- * main menu.
+ * run, or the heading's ✕, gives it up (a rock falls on the player; counted in the statistics
+ * only), and the menu shows over the cave as it is; Play then starts a new run on a new cave. The
+ * run's end screen leaves for the main menu.
  */
 export class ArcadeScene extends Phaser.Scene {
   private run!: Run;
@@ -265,6 +268,8 @@ export class ArcadeScene extends Phaser.Scene {
   private stillIcon!: Phaser.GameObjects.Image;
   private stillText!: Phaser.GameObjects.Text;
   private bestText!: Phaser.GameObjects.Text;
+  /** the heading's buttons on its right (full screen, the run given up): made again by layout */
+  private hudButtons: Phaser.GameObjects.GameObject[] = [];
   private seedText: Phaser.GameObjects.Text | null = null;
   /** the countdown's number in the middle, and how to play under it */
   private countText!: Phaser.GameObjects.Text;
@@ -554,10 +559,56 @@ export class ArcadeScene extends Phaser.Scene {
     this.keysText.setFontSize(`${px(12)}px`).setY(px(20));
     this.stillIcon.setY(px(20));
     this.stillText.setFontSize(`${px(12)}px`).setY(px(20));
-    this.bestText.setFontSize(`${px(11)}px`).setPosition(w - px(12), px(12));
+    this.bestText.setFontSize(`${px(11)}px`).setPosition(this.makeHudButtons() - px(8), px(12));
     this.seedText?.setFontSize(`${px(9)}px`);
     this.seedText?.setPosition(px(8), h - px(6));
     this.zoomTo(this.visRows);
+  }
+
+  /**
+   * The heading's buttons, from its right edge: ✕, the run given up as with Escape (during a run
+   * or its countdown only), then full screen (a phone's browser tab only, as in the levels; its
+   * icon follows the state, the resize after it laying the heading out again). Gives the left
+   * edge of what they take (the record goes left of it).
+   */
+  private makeHudButtons(): number {
+    for (const o of this.hudButtons) o.destroy();
+    this.hudButtons = [];
+    const at: Record<string, [number, number]> = {};
+    const size = px(30);
+    const y = px(HUD_H) / 2;
+    let left = this.scale.width - px(6);
+    const add = (id: string, icon: Parameters<typeof iconPixels>[0], press: () => void) => {
+      const b = makeButton(this, 0, y, ' ', press, 12).setName(id);
+      b.setPadding(0, 0, 0, 0);
+      const padX = Math.max(0, Math.ceil((size - b.width) / 2));
+      const padY = Math.max(0, Math.ceil((size - b.height) / 2));
+      b.setPadding(padX, padY, padX, padY).setOrigin(1, 0.5).setPosition(left, y).setDepth(7);
+      const g = this.add.graphics().setDepth(8);
+      const paint = (color: string) => {
+        const r = b.getBounds();
+        const cell =
+          Math.max(1, Math.round((0.42 * Math.min(r.width, r.height)) / 7 / px(2))) * px(2);
+        const gx = r.x + (r.width - 7 * cell) / 2;
+        const gy = r.y + (r.height - 7 * cell) / 2;
+        g.clear().fillStyle(hex(color), 1);
+        for (const [c, row] of iconPixels(icon))
+          g.fillRect(Math.round(gx + c * cell), Math.round(gy + row * cell), cell, cell);
+      };
+      paint(COLORS.text);
+      b.on('pointerover', () => paint(COLORS.accent));
+      b.on('pointerout', () => paint(COLORS.text));
+      this.hudButtons.push(b, g);
+      const r = b.getBounds();
+      at[id] = [r.centerX / dpr(), r.centerY / dpr()];
+      left -= b.width + px(6);
+    };
+    const playing = !this.menu && !this.over && !this.quitting;
+    if (playing) add('quit', 'quit', () => this.abandon());
+    if (offersFullscreen(fullscreenEnv(isTouchDevice())))
+      add('fullscreen', isFullscreen() ? 'fullscreenExit' : 'fullscreen', () => toggleFullscreen());
+    setDebug({ arcadeHud: at });
+    return left + px(6);
   }
 
   /**
@@ -738,7 +789,8 @@ export class ArcadeScene extends Phaser.Scene {
   /**
    * Escape during a run or its countdown: the run given up. A rock falls on the player (its
    * shadow growing, then the rock, as the run's rocks), the run stops there, then the menu shows
-   * over the cave as it is. It counts nowhere: no death, no statistics, no best, nothing sent.
+   * over the cave as it is. Counted in the statistics as a run given up (the cause 'quit'), but
+   * no best and nothing sent.
    */
   private abandon(): void {
     const r = this.run;
@@ -746,6 +798,8 @@ export class ArcadeScene extends Phaser.Scene {
     if (r.status !== 'playing' || this.over || this.menu || this.quitting) return;
     this.quitting = true;
     statsGame(false);
+    statsArcadeRun(arcadeRunEnd(r, true));
+    app.persist();
     this.dpad?.destroy();
     this.dpad = null;
     setDebug({ dpad: null });
@@ -1366,7 +1420,10 @@ export class ArcadeScene extends Phaser.Scene {
       x += this.stillText.width + px(12);
     }
     const room =
-      (this.bestText.text ? this.bestText.x - this.bestText.width : this.scale.width) - px(12) - x;
+      // the record, else the heading's buttons (the record's place is just left of them)
+      (this.bestText.text ? this.bestText.x - this.bestText.width : this.bestText.x + px(8)) -
+      px(12) -
+      x;
     const fits = r.keys * (size + gap) <= room;
     const shown = r.keys === 0 ? 0 : fits ? r.keys : 1;
     while (this.keyIcons.length < shown)

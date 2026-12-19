@@ -55,16 +55,20 @@ export const ARCADE_BUCKETS = 40;
 export const ARCADE_DAYS = 30;
 /** At most this many piece ids in the totals (the Worker's cap; the game has far fewer pieces). */
 export const ARCADE_MAX_PIECES = 120;
-const DEATH_KEY = /^(red|water|rock):[0-3]$/;
+/** the causes a run ends by: the core's deaths, and a run given up (Escape, the heading's ✕) */
+const DEATH_KEY = /^(red|water|rock|quit):[0-3]$/;
+/** how many causes, for the caps on the keyed counts */
+const CAUSES = 4;
 /** a cause and a duration bucket, 0 to ARCADE_BUCKETS − 1 */
-const DEATH_TIME_KEY = /^(red|water|rock):([0-9]|[1-3][0-9])$/;
+const DEATH_TIME_KEY = /^(red|water|rock|quit):([0-9]|[1-3][0-9])$/;
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const PIECE_KEY = /^[A-Za-z0-9_-]{1,32}$/;
 
 /** How an arcade run ended, as the statistics count it. */
 export interface ArcadeRunEnd {
   ms: number;
-  cause: arcade.DeathCause;
+  /** the core's death, or 'quit': the run given up */
+  cause: arcade.DeathCause | 'quit';
   /** the band the player died in (phaseOfColumn) */
   phase: number;
   /** the id of the piece under the player (pieceAt) */
@@ -125,11 +129,11 @@ function sanitiseArcade(raw: unknown): ArcadeCounts | undefined {
   if (!durations.every(isCount)) return undefined;
   // a device's own byDay is pruned to ARCADE_DAYS at each run: a few more are tolerated
   const byDay = keyedCounts(raw.byDay, DAY_KEY, 2 * ARCADE_DAYS);
-  const deaths = keyedCounts(raw.deaths, DEATH_KEY, 12);
+  const deaths = keyedCounts(raw.deaths, DEATH_KEY, CAUSES * 4);
   const pieces = keyedCounts(raw.pieces, PIECE_KEY, ARCADE_MAX_PIECES);
   if (!byDay || !deaths || !pieces) return undefined;
   // added later: a bad one is dropped alone
-  const deathTimes = keyedCounts(raw.deathTimes, DEATH_TIME_KEY, 3 * ARCADE_BUCKETS);
+  const deathTimes = keyedCounts(raw.deathTimes, DEATH_TIME_KEY, CAUSES * ARCADE_BUCKETS);
   return withoutStartRuns({
     runs: raw.runs,
     bestMs: raw.bestMs,
@@ -447,12 +451,12 @@ const DAY_MS = 24 * 3600 * 1000;
 /** The UTC date of `ms`, YYYY-MM-DD. */
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
-/** How a run of the core ended: its length, its cause, where the player died. */
-export function arcadeRunEnd(run: arcade.ArcadeRun): ArcadeRunEnd {
+/** How a run of the core ended (`quit`: given up): its length, its cause, where the player was. */
+export function arcadeRunEnd(run: arcade.ArcadeRun, quit = false): ArcadeRunEnd {
   const x = run.player.x;
   return {
     ms: run.elapsedMs,
-    cause: run.cause ?? 'red',
+    cause: quit ? 'quit' : (run.cause ?? 'red'),
     phase: arcade.phaseOfColumn(x),
     piece: run.pieceAt(x),
   };
@@ -461,8 +465,10 @@ export function arcadeRunEnd(run: arcade.ArcadeRun): ArcadeRunEnd {
 /**
  * An arcade run ended on this device: counted in its day (the days older than ARCADE_DAYS
  * dropped), its duration bucket, its death (cause and phase) and the piece it died on; the best
- * raised only when beaten. A run that ended on the start (the player still on its open stretch: no
- * game played) counts nowhere: no run, no duration, no death, no piece.
+ * raised only when beaten. A run given up counts as a run with the cause 'quit', but never raises
+ * the best nor counts on its piece (no death there). A run that ended on the start (the player
+ * still on its open stretch: no game played) counts nowhere: no run, no duration, no death, no
+ * piece.
  */
 export function countArcadeRun(d: SaveData, device: string, run: ArcadeRunEnd, now: number): void {
   if (run.piece === arcade.START_PIECE) return;
@@ -470,7 +476,7 @@ export function countArcadeRun(d: SaveData, device: string, run: ArcadeRunEnd, n
   const a = (c.arcade ??= { runs: 0, bestMs: 0, byDay: {}, durations: [], deaths: {}, pieces: {} });
   const ms = Math.max(0, Math.round(run.ms));
   a.runs++;
-  a.bestMs = Math.max(a.bestMs, ms);
+  if (run.cause !== 'quit') a.bestMs = Math.max(a.bestMs, ms);
   const today = dayOf(now);
   a.byDay[today] = (a.byDay[today] ?? 0) + 1;
   const oldest = dayOf(now - (ARCADE_DAYS - 1) * DAY_MS);
@@ -482,7 +488,8 @@ export function countArcadeRun(d: SaveData, device: string, run: ArcadeRunEnd, n
   if (DEATH_KEY.test(death)) a.deaths[death] = (a.deaths[death] ?? 0) + 1;
   const timed = `${run.cause}:${bucket}`;
   if (DEATH_TIME_KEY.test(timed)) (a.deathTimes ??= {})[timed] = (a.deathTimes[timed] ?? 0) + 1;
-  if (PIECE_KEY.test(run.piece)) a.pieces[run.piece] = (a.pieces[run.piece] ?? 0) + 1;
+  if (run.cause !== 'quit' && PIECE_KEY.test(run.piece))
+    a.pieces[run.piece] = (a.pieces[run.piece] ?? 0) + 1;
 }
 
 /**

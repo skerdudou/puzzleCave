@@ -96,8 +96,12 @@ export class ArcadeRankingScene extends Phaser.Scene {
       buttons: { back: [back.getBounds().centerX / dpr(), back.y / dpr()] },
     });
 
+    // the scene left (Back): an answer arriving fills nothing. Not sys.isActive(), false during
+    // create, where a re-layout (a resize, a phone turned) shows the board already fetched
+    let live = true;
+    this.events.once('shutdown', () => (live = false));
     const show = (entries: ArcadeBoardRow[] | null) => {
-      if (gen !== this.gen || !this.sys.isActive()) return;
+      if (gen !== this.gen || !live) return;
       if (entries === null) {
         status.setText(t('rankingOffline'));
         setDebug({ arcadeRankingState: 'offline' });

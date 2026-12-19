@@ -416,8 +416,9 @@ test.describe('320×568 arcade', () => {
       // standing still, the fire ends it
       await expect.poll(() => field(page, 'arcadeOver'), { timeout: 45_000 }).toBeTruthy();
       const end = await check('arcade end', false, true);
-      // the ranking screen, from the end screen's second button (Play again, Ranking, Menu)
-      const [, ranking] = end.filter((b) => b.button).sort((a, b) => a.y - b.y);
+      // the ranking screen, from the end screen's second button (Play again, Ranking, Menu; the
+      // heading's full screen button, above the panel, left out)
+      const [, ranking] = end.filter((b) => b.button && b.y >= 40).sort((a, b) => a.y - b.y);
       await page.touchscreen.tap(ranking!.x + ranking!.w / 2, ranking!.y + ranking!.h / 2);
       await sceneIs(page, 'ArcadeRanking');
       await expect.poll(() => field(page, 'arcadeRankingState')).toBe('rows');

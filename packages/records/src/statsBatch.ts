@@ -55,7 +55,7 @@ export interface ArcadeTotals {
   durations: number[];
   /** `durations` of the touch devices and of the desktop ones; the rest did not tell */
   durationsForms?: { touch: number[]; desktop: number[] };
-  /** `${cause}:${phase}` → deaths; cause red | water | rock, phase 0 to 3 */
+  /** `${cause}:${phase}` → deaths; cause red | water | rock | quit (a run given up), phase 0 to 3 */
   deaths: Record<string, number>;
   /** piece id → deaths on it */
   pieces: Record<string, number>;
@@ -104,13 +104,15 @@ const NUMBERS = ['bestMoves', 'bestTimeMs', 'masterBestMoves', 'masterBestTimeMs
 /** The caps on the arcade totals: the game's buckets, its days kept, the deaths' keys, pieces. */
 export const ARCADE_BUCKETS = 40;
 export const ARCADE_DAYS = 30;
-const ARCADE_DEATH_KEYS = 12;
+/** the causes: the three deaths and a run given up */
+const ARCADE_CAUSES = 4;
+const ARCADE_DEATH_KEYS = ARCADE_CAUSES * 4;
 const ARCADE_PIECES = 120;
 const MAX_ARCADE_RUNS = 10_000_000;
-const DEATH_KEY = /^(red|water|rock):[0-3]$/;
+const DEATH_KEY = /^(red|water|rock|quit):[0-3]$/;
 /** a cause and a duration bucket, 0 to ARCADE_BUCKETS − 1 */
-const DEATH_TIME_KEY = /^(red|water|rock):([0-9]|[1-3][0-9])$/;
-const ARCADE_DEATH_TIME_KEYS = 3 * ARCADE_BUCKETS;
+const DEATH_TIME_KEY = /^(red|water|rock|quit):([0-9]|[1-3][0-9])$/;
+const ARCADE_DEATH_TIME_KEYS = ARCADE_CAUSES * ARCADE_BUCKETS;
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const PIECE_KEY = /^[A-Za-z0-9_-]{1,32}$/;
 

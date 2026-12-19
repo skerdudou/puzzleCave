@@ -255,7 +255,7 @@ function arcadeSection(agg: StatsAggregates): HTMLElement[] | null {
       `Les parties par jour comptent les 30 derniers jours. Le meilleur temps, la partie médiane, les morts et les morceaux comptent ${lifetime} (depuis leur première partie).`,
     ),
     ul,
-    el('h3', undefined, 'Morts par cause selon le temps de partie'),
+    el('h3', undefined, 'Morts et abandons selon le temps de partie'),
     deaths,
     el('h3', undefined, 'Morceaux les plus meurtriers'),
     pieces,
@@ -308,7 +308,7 @@ function deathsBlock(v: DeathTimes | null, lifetime: string): HTMLElement {
     holder.replaceChildren(deathsChart(v, mode, drawnWidth));
     note.textContent =
       mode === 'count'
-        ? `Morts de chaque cause par tranche de 15 s de partie, sur ${v.runs} parties (${lifetime}, celles jouées depuis que le jeu note le moment de la mort). Moins de joueurs vont loin : les courbes baissent aussi pour cela, le taux le corrige.`
+        ? `Morts de chaque cause et abandons (Échap, ✕) par tranche de 15 s de partie, sur ${v.runs} parties (${lifetime}, celles jouées depuis que le jeu note le moment de la mort). Moins de joueurs vont loin : les courbes baissent aussi pour cela, le taux le corrige.`
         : `Parmi les parties encore en cours au début de chaque tranche de 15 s, la part qui y meurt de chaque cause (${v.runs} parties). Le taux n’est tracé que sur au moins ${RATE_MIN_RUNS} parties en cours (sur moins, une mort le fait bondir) : le survol et les valeurs le donnent partout.`;
   };
   // drawn once in the page (a width), then at each change of width only

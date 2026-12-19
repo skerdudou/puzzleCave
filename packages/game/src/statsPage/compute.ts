@@ -99,14 +99,16 @@ export function arcadeBucket(i: number): { tick: string; range: string } {
 }
 
 /**
- * The arcade's phases after the first (the bands of the cave: arcade.BANDS) and causes of death,
- * in French.
+ * The arcade's phases after the first (the bands of the cave: arcade.BANDS) and the causes a run
+ * ends by (the deaths, a run given up), in French.
  */
 export const ARCADE_PHASES = ['Eau', 'Clés et portes', '13 rangées'] as const;
 export const ARCADE_CAUSES = [
   { cause: 'red', label: 'feu' },
   { cause: 'water', label: 'eau' },
   { cause: 'rock', label: 'rocher' },
+  // not a death: a run given up (Escape, the heading's ✕), its own line
+  { cause: 'quit', label: 'abandon' },
 ] as const;
 export type ArcadeCause = (typeof ARCADE_CAUSES)[number]['cause'];
 

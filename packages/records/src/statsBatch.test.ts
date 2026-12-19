@@ -113,14 +113,14 @@ describe('parseTotals', () => {
   it('keeps the arcade totals', () => {
     const t = totals({ arcade: arcade() });
     expect(parseTotals(t, all)).toEqual(t);
-    // at the caps: 40 buckets, 30 days, 12 death keys, 120 pieces
+    // at the caps: 40 buckets, 30 days, 16 death keys (a run given up too), 120 pieces
     const full = arcade({
       durations: new Array(40).fill(1),
       byDay: Object.fromEntries(
         Array.from({ length: 30 }, (_, i) => [`2026-11-${String(i + 1).padStart(2, '0')}`, 1]),
       ),
       deaths: Object.fromEntries(
-        ['red', 'water', 'rock'].flatMap((c) => [0, 1, 2, 3].map((p) => [`${c}:${p}`, 1])),
+        ['red', 'water', 'rock', 'quit'].flatMap((c) => [0, 1, 2, 3].map((p) => [`${c}:${p}`, 1])),
       ),
       pieces: Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`p${i}`, 1])),
     });
@@ -204,6 +204,8 @@ describe('the device of the times', () => {
   it('the deaths by cause and duration bucket are kept when good, else dropped', () => {
     const times = (deathTimes: unknown) => parse({ arcade: { ...arcade, deathTimes } }).arcade!;
     expect(times({ 'rock:39': 1, 'red:0': 2 }).deathTimes).toEqual({ 'red:0': 2, 'rock:39': 1 });
+    // a run given up: its own cause
+    expect(times({ 'quit:5': 1 }).deathTimes).toEqual({ 'quit:5': 1 });
     // a bad key, a bad count, more deaths than runs: dropped, the arcade totals kept
     for (const bad of [{ 'rock:40': 1 }, { 'fire:0': 1 }, { 'red:0': 1.5 }, { 'red:0': 4 }, 'x'])
       expect(times(bad)).toEqual(arcade);

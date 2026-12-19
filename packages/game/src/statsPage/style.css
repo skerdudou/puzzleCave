@@ -368,6 +368,9 @@ h3 {
 .cause-rock {
   background: #00a888;
 }
+.cause-quit {
+  background: #9a94a8;
+}
 .deaths-chart .line {
   fill: none;
   stroke-width: 2;
@@ -385,6 +388,14 @@ h3 {
 .deaths-chart .line.cause-rock,
 .deaths-chart .dot.cause-rock {
   stroke: #00a888;
+}
+/* a run given up, not a death: grey, dashed */
+.deaths-chart .line.cause-quit,
+.deaths-chart .dot.cause-quit {
+  stroke: #9a94a8;
+}
+.deaths-chart .line.cause-quit {
+  stroke-dasharray: 5 4;
 }
 /* (the page's background: a ring around the line) */
 .deaths-chart .dot {

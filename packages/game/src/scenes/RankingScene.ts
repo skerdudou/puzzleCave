@@ -74,8 +74,12 @@ export class RankingScene extends Phaser.Scene {
     status.setOrigin(0.5, 0);
     setDebug({ scene: 'Ranking', rankingState: 'loading', rankingRows: null });
 
+    // the scene left (Back): an answer arriving fills nothing. Not sys.isActive(), false during
+    // create, where a re-layout (a resize, a phone turned) shows the board already fetched
+    let live = true;
+    this.events.once('shutdown', () => (live = false));
     const show = (entries: RankedEntry[] | null) => {
-      if (gen !== this.gen || !this.sys.isActive()) return;
+      if (gen !== this.gen || !live) return;
       if (entries === null) {
         status.setText(t('rankingOffline'));
         setDebug({ rankingState: 'offline' });
