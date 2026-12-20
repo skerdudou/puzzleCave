@@ -271,8 +271,8 @@ The records Worker scores an arcade run by replaying it. `arcade.RULES`
 reach, the rocks, the bonuses. A run's text carries it (`arcade/<rules> <seed> <end> <moves>`; a text
 without it is rules 1). The Worker replays the current rules with the core and older ones with a
 frozen copy (`packages/records/src/arcadeRules/v<N>/`), each until its day in `frozen.json`, but
-only with its variable `ARCADE_GRACE` set to `1` (`wrangler.toml`; `0` until the arcade is in the
-release). Otherwise, or after that day, an older run is refused as `outdated`, and the game says
+only with its variable `ARCADE_GRACE` set to `1` (`wrangler.toml`; on since the arcade is in the
+release, 1.2.0). Otherwise, or after that day, an older run is refused as `outdated`, and the game says
 so on the end screen. A run of rules newer than the Worker's is refused as `newer` and the game
 sends it again later.
 

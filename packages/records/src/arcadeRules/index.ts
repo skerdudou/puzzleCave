@@ -1,7 +1,7 @@
 // The arcade rules the records Worker replays a run with: the core's for the current rules
 // (arcade.RULES), a frozen copy (vN/, made by `npm run arcade:freeze`) for older ones, each until
 // its day in frozen.json, and only with the Worker's ARCADE_GRACE switch on (off until the arcade
-// is in the release: the user, 2026-12-15). Without it, only the current rules are accepted.
+// was in the release, the user, 2026-12-15; on since 1.2.0). Without it, only the current rules are accepted.
 import { arcade } from '@puzzlecave/core';
 import frozenMeta from './frozen.json';
 import { FROZEN_ENGINES } from './frozen.gen';
